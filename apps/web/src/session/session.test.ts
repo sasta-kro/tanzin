@@ -161,6 +161,8 @@ describe('credential-check responses', () => {
     expect(isCredentialCheckResponse({ status: 401, url: 'http://localhost:18080/api/v1/invitations/redeem' })).toBe(true);
     expect(isCredentialCheckResponse({ status: 401, url: 'http://localhost:18080/api/v1/me' })).toBe(true);
     expect(isCredentialCheckResponse({ status: 401, url: 'http://localhost:18080/api/v1/search?q=x' })).toBe(false);
+    expect(isCredentialCheckResponse({ status: 401, url: 'http://localhost:18080/api/v1/me/sessions' })).toBe(false);
+    expect(isCredentialCheckResponse({ status: 401, url: 'http://localhost:18080/api/v1/media/tracks/example' })).toBe(false);
   });
 });
 

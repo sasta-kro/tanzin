@@ -489,40 +489,29 @@ type songEnvelope struct {
 	searchSong
 }
 
-// Artists lists catalog artists ordered by name. The engine's getArtists
-// endpoint has no offset parameter, so the full bounded list is flattened
-// from its alphabetical index sections and sliced here: offset+limit entries
-// are requested from the engine and the leading offset entries are dropped.
+// Artists returns a bounded page from the engine's alphabetical index.
 func (c *Client) Artists(ctx context.Context, username string, limit, offset int) ([]CatalogArtist, error) {
-	fetchSize := offset + limit
-	// The engine accepts up to 500 entries per request.
-	if fetchSize > 500 {
-		fetchSize = 500
-	}
 	var envelope artistsEnvelope
 	if err := c.fetchInto(ctx, "getArtists", url.Values{}, username, "artists", &envelope); err != nil {
 		return nil, err
 	}
-	all := make([]CatalogArtist, 0, fetchSize)
+	page := make([]CatalogArtist, 0, limit)
 	for _, section := range envelope.Index {
 		for _, entry := range section.Artist {
-			if len(all) >= fetchSize {
-				break
+			if offset > 0 {
+				offset--
+				continue
 			}
-			all = append(all, CatalogArtist{
+			page = append(page, CatalogArtist{
 				Artist:     Artist{ID: entry.ID, Name: entry.Name},
 				AlbumCount: entry.AlbumCount,
 			})
+			if len(page) == limit {
+				return page, nil
+			}
 		}
 	}
-	if offset >= len(all) {
-		return []CatalogArtist{}, nil
-	}
-	end := offset + limit
-	if end > len(all) {
-		end = len(all)
-	}
-	return all[offset:end], nil
+	return page, nil
 }
 
 // ArtistDetail returns one artist and its albums in the engine's ordering.

@@ -37,11 +37,11 @@ const unauthorizedListeners = new Set<UnauthorizedListener>();
 // credentials; those are form errors, never session-loss signals. The same
 // applies to the identity endpoint itself, whose query handles its own 401.
 export function isCredentialCheckResponse(info: { status: number; url?: string }): boolean {
-  const url = info.url ?? '';
+  const path = (info.url ?? '').split(/[?#]/, 1)[0];
   return (
-    url.includes('/api/v1/auth/login') ||
-    url.includes('/api/v1/invitations/redeem') ||
-    url.includes('/api/v1/me')
+    path.endsWith('/api/v1/auth/login') ||
+    path.endsWith('/api/v1/invitations/redeem') ||
+    path.endsWith('/api/v1/me')
   );
 }
 

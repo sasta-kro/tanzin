@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -243,5 +244,30 @@ func TestNewStreamRequestCarriesOnlyValidatedInputs(t *testing.T) {
 	}
 	if !strings.Contains(req.URL.RawQuery, "f=json") {
 		t.Fatal("stream request must request JSON error bodies")
+	}
+}
+
+func TestArtistsPageBeyondFiveHundred(t *testing.T) {
+	artists := make([]map[string]string, 503)
+	for index := range artists {
+		artists[index] = map[string]string{"id": fmt.Sprint(index), "name": fmt.Sprintf("Artist %03d", index)}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"subsonic-response": map[string]any{
+				"status":  "ok",
+				"artists": map[string]any{"index": []map[string]any{{"artist": artists}}},
+			},
+		})
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, "Remote-User", "tanzin-api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := client.Artists(context.Background(), "alice", 2, 501)
+	if err != nil || len(page) != 2 || page[0].ID != "501" || page[1].ID != "502" {
+		t.Fatalf("unexpected artist page: %+v, err: %v", page, err)
 	}
 }

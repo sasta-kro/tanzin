@@ -92,8 +92,9 @@ function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: numbe
 // Shared sign-out control: one pending/error treatment for the desktop
 // sidebar and the mobile header. Failure keeps the session and invites a
 // retry.
-function SignOutButton({ className, testid }: { className?: string; testid: string }) {
+function SignOutButton({ className, testid, compact = false }: { className?: string; testid: string; compact?: boolean }) {
   const signOutMutation = useSignOut();
+  const label = signOutMutation.isPending ? 'Signing out' : 'Sign out';
   return (
     <span className={className != null && className.includes('w-full') ? 'block' : undefined}>
       {signOutMutation.isError ? (
@@ -103,13 +104,14 @@ function SignOutButton({ className, testid }: { className?: string; testid: stri
       ) : null}
       <button
         type="button"
-        className={`btn btn-ghost mt-2 justify-center gap-2 py-1.5 text-xs ${className ?? ''}`}
+        className={compact ? 'icon-btn' : `btn btn-ghost mt-2 justify-center gap-2 py-1.5 text-xs ${className ?? ''}`}
         data-testid={testid}
+        aria-label={compact ? label : undefined}
         disabled={signOutMutation.isPending}
         onClick={() => signOutMutation.mutate()}
       >
         <LogoutIcon size={14} />
-        {signOutMutation.isPending ? 'Signing out' : 'Sign out'}
+        {compact ? null : label}
       </button>
     </span>
   );
@@ -173,6 +175,7 @@ export function AppShell() {
   // shell recovers visibly by returning to the sign-in view.
   useEffect(() => {
     if (user === null) {
+      player.handleSessionLost();
       void navigate({ to: '/login', search: { reason: 'expired' }, replace: true });
     }
   }, [user, navigate]);
@@ -188,7 +191,7 @@ export function AppShell() {
             <BrandGlyph size={24} />
             <p className="wordmark text-base text-paper">Tanzin</p>
             <div className="ml-auto">
-              <SignOutButton className="icon-btn ml-auto" testid="logout-mobile" />
+              <SignOutButton compact testid="logout-mobile" />
             </div>
           </header>
           <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto" data-testid="main-scroll">
