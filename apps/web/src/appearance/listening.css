@@ -215,7 +215,7 @@ a.header-icon {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   font-size: clamp(2.15rem, 4.7vw, 5rem);
-  line-height: 0.99;
+  line-height: 1.1;
   overflow-wrap: anywhere;
 }
 

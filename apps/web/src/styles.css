@@ -6,9 +6,16 @@
 /* Owner-authorized faces, served same-origin with swap so text renders on
  * the fallback stack while the files load. */
 @font-face {
-  font-family: "Sugo";
-  src: url("/fonts/sugo-regular.otf") format("opentype");
+  font-family: "Sukar";
+  src: url("/fonts/sukar-regular.ttf") format("truetype");
   font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Sukar";
+  src: url("/fonts/sukar-bold.ttf") format("truetype");
+  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
@@ -49,7 +56,7 @@
 }
 
 @theme {
-  --font-display: "Sugo", "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-display: "Sukar", "Neo Sans Pro", system-ui, sans-serif;
   --font-body: "Neo Sans Pro", Avenir Next, Avenir, Seravek, "Segoe UI", "Trebuchet MS", Verdana, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 
@@ -102,12 +109,12 @@ body {
 
 .display {
   font-family: var(--font-display);
-  letter-spacing: -0.01em;
+  letter-spacing: 0.015em;
 }
 
 .wordmark {
   font-family: var(--font-display);
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.02em;
 }
 
