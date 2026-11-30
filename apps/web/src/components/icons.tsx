@@ -202,14 +202,18 @@ export function ErrorIcon({ size, className }: IconProps) {
   );
 }
 
-// Brand glyph: three brass bars on ink, mirroring the favicon.
+// Brand glyph: a provisional music note on ink, mirroring the favicon and
+// the stroke conventions used across the icon set. Final branding arrives
+// later.
 export function BrandGlyph({ size = 26, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden>
       <rect width="64" height="64" rx="14" fill="#141823" />
-      <rect x="18" y="26" width="6" height="16" rx="3" fill="#e3b269" />
-      <rect x="29" y="18" width="6" height="28" rx="3" fill="#f0cf8e" />
-      <rect x="40" y="23" width="6" height="18" rx="3" fill="#e3b269" />
+      <g stroke="#e3b269" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <path d="M40 15v22.5" />
+        <path d="M40 15l9 2.5" />
+      </g>
+      <circle cx="35.5" cy="39.5" r="5.5" fill="#f0cf8e" />
     </svg>
   );
 }

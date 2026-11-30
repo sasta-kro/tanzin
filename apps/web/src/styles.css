@@ -2,9 +2,36 @@
 
 /*
  * Tanzin visual system: ink surfaces, warm paper text, a single brass
- * accent. Serif display type for titles, a quiet humanist body face, tabular
- * mono timecodes. All assets are local so the strict CSP stays intact.
+ * accent. Sugo carries display titles and the wordmark, Neo Sans Pro the UI
+ * face (Medium for emphasized controls), tabular mono timecodes. All assets
+ * are local so the strict CSP stays intact.
  */
+
+/* Owner-authorized faces, served same-origin with swap so text renders on
+ * the fallback stack while the files load. */
+@font-face {
+  font-family: "Sugo";
+  src: url("/fonts/sugo-regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Neo Sans Pro";
+  src: url("/fonts/neo-sans-pro-regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Neo Sans Pro";
+  src: url("/fonts/neo-sans-pro-medium.otf") format("opentype");
+  /* Medium covers the emphasized range so semibold utility classes pick the
+   * real face instead of synthetic bolding. */
+  font-weight: 500 700;
+  font-style: normal;
+  font-display: swap;
+}
 
 @theme {
   --color-ink-950: #0a0c10;
@@ -27,8 +54,8 @@
   --color-sage-400: #93b89d;
   --color-clay-400: #cd8068;
 
-  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
-  --font-body: "Avenir Next", Avenir, Seravek, "Segoe UI", "Trebuchet MS", Verdana, sans-serif;
+  --font-display: "Sugo", "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-body: "Neo Sans Pro", Avenir Next, Avenir, Seravek, "Segoe UI", "Trebuchet MS", Verdana, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 
   --radius-cover: 10px;
@@ -145,7 +172,8 @@ body {
   gap: 0.5rem;
   border-radius: 999px;
   padding: 0.55rem 1.25rem;
-  font-weight: 600;
+  /* Emphasized controls carry the Medium face. */
+  font-weight: 500;
   font-size: 0.9rem;
   transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
