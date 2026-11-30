@@ -82,11 +82,15 @@ func run() error {
 		slog.String("addr", cfg.ListenAddr),
 		slog.String("navidrome", cfg.NavidromeBaseURL))
 	serveErr := server.ListenAndServe()
+	if !errors.Is(serveErr, http.ErrServerClosed) {
+		// Startup failures (e.g. a bound port) must return immediately
+		// instead of waiting for a shutdown signal that never arrives.
+		stop()
+		return serveErr
+	}
+	// Graceful shutdown was initiated; wait for it to complete.
 	if err := <-shutdownErr; err != nil {
 		return err
-	}
-	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-		return serveErr
 	}
 	return nil
 }

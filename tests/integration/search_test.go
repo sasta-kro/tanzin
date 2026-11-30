@@ -3,6 +3,8 @@ package integration
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -45,9 +47,29 @@ func TestSearchIsBounded(t *testing.T) {
 		t.Fatalf("limit not clamped: %d", results.Limit)
 	}
 
-	// Missing q fails as a client error.
+	// Nonpositive limits are rejected.
+	for _, limit := range []string{"0", "-5"} {
+		resp, body = authedRequest(t, http.MethodGet, "/api/v1/search?q=Wool&limit="+limit, cookie, nil)
+		expectStatus(t, resp, http.StatusBadRequest, "nonpositive limit "+limit, body)
+	}
+
+	// The 100-character query bound is measured in Unicode characters: 100
+	// two-byte runes are accepted, 101 are rejected.
+	hundredRunes := strings.Repeat("あ", 100)
+	resp, body = authedRequest(t, http.MethodGet, "/api/v1/search?q="+url.QueryEscape(hundredRunes), cookie, nil)
+	expectStatus(t, resp, http.StatusOK, "100-rune query", body)
+	hundredOneRunes := strings.Repeat("あ", 101)
+	resp, body = authedRequest(t, http.MethodGet, "/api/v1/search?q="+url.QueryEscape(hundredOneRunes), cookie, nil)
+	expectStatus(t, resp, http.StatusBadRequest, "101-rune query", body)
+
+	// Missing q fails as a Problem Details client error from the generated
+	// request validation callback.
 	resp, body = authedRequest(t, http.MethodGet, "/api/v1/search", cookie, nil)
 	expectStatus(t, resp, http.StatusBadRequest, "missing q", body)
+	missing := readProblem(t, resp)
+	if missing.Title != "Bad Request" || missing.Status != http.StatusBadRequest {
+		t.Fatalf("expected problem details for missing q, got %+v", missing)
+	}
 
 	// Empty results are a 200 with empty sections, not an error.
 	resp, body = authedRequest(t, http.MethodGet, "/api/v1/search?q=zzzzno-such-artist-zzzz", cookie, nil)

@@ -8,10 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"tanzin/api/internal/config"
+	"tanzin/api/internal/httpx"
 	"tanzin/api/internal/navidrome"
 )
 
@@ -158,4 +162,100 @@ func TestMediaProxyMapsEngineDown(t *testing.T) {
 
 func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+// A controlled slow internal fixture proves that bytes reach the client
+// while the upstream is still producing them, and that canceling the client
+// cancels the upstream request.
+func TestMediaProxyFlushesIncrementallyAndCancelsUpstream(t *testing.T) {
+	const chunkCount = 8
+	const chunkDelay = 120 * time.Millisecond
+
+	var upstreamCanceled atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flusher, _ := w.(http.Flusher)
+		for i := 0; i < chunkCount; i++ {
+			select {
+			case <-r.Context().Done():
+				upstreamCanceled.Store(true)
+				return
+			case <-time.After(chunkDelay):
+			}
+			_, _ = w.Write([]byte("chunk"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+	}))
+	defer upstream.Close()
+
+	nav, err := navidrome.NewClient(upstream.URL, "Remote-User", "tanzin-api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := newMediaProxy(nav, testConfig(), testLogger())
+	mw := &httpx.Middleware{Logger: testLogger(), TrustedProxyCIDRs: []netip.Prefix{netip.MustParsePrefix("172.28.0.10/32")}}
+
+	// The proxy runs behind the shared middleware exactly like the real
+	// router: the logging writer sits between the proxy and the client.
+	media := mw.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		navReq, err := nav.NewStreamRequest(r.Context(), "alice", "mf-1")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		proxy.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), upstreamRequestKey{}, navReq)))
+	}))
+
+	server := httptest.NewServer(media)
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("media request failed: %v", err)
+	}
+	// Read the first chunk and record its arrival time before the upstream
+	// has finished producing.
+	buf := make([]byte, 16)
+	var firstChunkArrival time.Duration
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 && firstChunkArrival == 0 {
+			firstChunkArrival = time.Since(start)
+		}
+		if rerr != nil || (n > 0 && firstChunkArrival > 0) {
+			break
+		}
+	}
+
+	// First bytes must arrive well before the upstream would finish if the
+	// response were buffered to completion (chunkCount * chunkDelay).
+	if firstChunkArrival > time.Duration(chunkCount)*chunkDelay/2 {
+		t.Fatalf("first chunk arrived after %s, expected incremental delivery well before %s",
+			firstChunkArrival, time.Duration(chunkCount)*chunkDelay/2)
+	}
+
+	// Cancel mid-stream; the upstream must observe the cancellation.
+	cancel()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if upstreamCanceled.Load() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !upstreamCanceled.Load() {
+		t.Fatal("upstream did not observe the client cancellation")
+	}
 }

@@ -83,6 +83,7 @@ probe() {
     local token cookie
     cookie=$(curl -fsS -D - -o /dev/null -X POST http://127.0.0.1:18080/api/v1/auth/login \
         -H 'Content-Type: application/json' \
+        -H 'Origin: http://localhost:18080' \
         -d '{"username":"alice","password":"tanzin-alice-local"}' | tr -d '\r' | awk 'tolower($1)=="set-cookie:" {print $2}' | cut -d';' -f1)
     [ -n "$cookie" ] || return 1
     curl -fsS -H "Cookie: $cookie" 'http://127.0.0.1:18080/api/v1/search?q=Wool' | grep -q 'Wool and Neon'

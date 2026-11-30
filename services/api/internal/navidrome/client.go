@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 )
 
@@ -24,6 +26,15 @@ const (
 	subsonicCodeWrongCredentials = 40
 	// Subsonic error code for missing data, e.g. an unknown stream identifier.
 	subsonicCodeDataNotFound = 70
+
+	// credentialCheckTimeout bounds the whole credential verification,
+	// including the engine round trip, so login never hangs on a stalled
+	// upstream.
+	credentialCheckTimeout = 10 * time.Second
+
+	// maxUpstreamMessageLen bounds upstream error text kept in internal error
+	// values, so unbounded or hostile upstream strings never grow logs.
+	maxUpstreamMessageLen = 200
 )
 
 var (
@@ -65,10 +76,14 @@ func (e *SubsonicError) Error() string {
 // with the trusted user header from the API's own address, and credential
 // checks use transient Subsonic token authentication. Passwords never persist
 // anywhere in Tanzin; they live only inside a single credential check call.
+// Transport failures are sanitized before they become errors: raw transport
+// errors embed the full request URL, which for credential checks carries the
+// Subsonic token and salt in the query string.
 type Client struct {
 	baseURL    *url.URL
 	userHeader string
 	clientName string
+	transport  *http.Transport
 	http       *http.Client
 }
 
@@ -80,23 +95,71 @@ func NewClient(baseURL, userHeader, clientName string) (*Client, error) {
 	if parsed.Scheme == "" || parsed.Host == "" {
 		return nil, fmt.Errorf("navidrome base url %q is not absolute", baseURL)
 	}
+	// Bounded connection and response-header waits, unrestricted response
+	// body lifetime: stream responses live for the whole playback while
+	// metadata calls bound themselves through request contexts.
+	transport := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ResponseHeaderTimeout: 15 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConnsPerHost:   16,
+	}
 	return &Client{
 		baseURL:    parsed,
 		userHeader: userHeader,
 		clientName: clientName,
-		http: &http.Client{
-			// No overall timeout: stream responses live for the whole
-			// playback. Shorter budgets apply to connection setup and to
-			// metadata responses via the request context.
-			Transport: &http.Transport{
-				Proxy:                 nil,
-				DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-				ResponseHeaderTimeout: 15 * time.Second,
-				IdleConnTimeout:       90 * time.Second,
-				MaxIdleConnsPerHost:   16,
-			},
-		},
+		transport:  transport,
+		http:       &http.Client{Transport: transport},
 	}, nil
+}
+
+// Transport returns the private transport shared with the media proxy so
+// both paths apply identical connection budgets.
+func (c *Client) Transport() *http.Transport { return c.transport }
+
+// sanitizeTransportError maps a transport failure to a category without
+// retaining the request URL, its query string or any credential material.
+func sanitizeTransportError(err error) error {
+	switch {
+	case err == nil:
+		return fmt.Errorf("%w: unknown transport failure", ErrUpstream)
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("%w: request canceled", ErrUpstream)
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%w: deadline exceeded", ErrUpstream)
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return fmt.Errorf("%w: connection refused", ErrUpstream)
+	case errors.Is(err, syscall.ECONNRESET):
+		return fmt.Errorf("%w: connection reset", ErrUpstream)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return fmt.Errorf("%w: timeout", ErrUpstream)
+	}
+	return fmt.Errorf("%w: connection failure", ErrUpstream)
+}
+
+// sanitizeUpstreamMessage bounds upstream error text: it strips control
+// characters, guarantees valid UTF-8 and caps the length. Upstream messages
+// are never forwarded to public responses.
+func sanitizeUpstreamMessage(message string) string {
+	message = strings.ToValidUTF8(message, "�")
+	message = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, message)
+	runes := []rune(message)
+	if len(runes) > maxUpstreamMessageLen {
+		runes = runes[:maxUpstreamMessageLen]
+	}
+	return string(runes)
+}
+
+func newSubsonicError(code int, message string) *SubsonicError {
+	return &SubsonicError{Code: code, Message: sanitizeUpstreamMessage(message)}
 }
 
 type subsonicEnvelope struct {
@@ -126,7 +189,9 @@ func (c *Client) do(ctx context.Context, endpoint string, query url.Values, user
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUpstream, err)
+		// Never surface transport error text: it embeds the full request URL
+		// including credential query parameters.
+		return nil, sanitizeTransportError(err)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
@@ -151,7 +216,7 @@ func (c *Client) do(ctx context.Context, endpoint string, query url.Values, user
 		code = sr.Error.Code
 		message = sr.Error.Message
 	}
-	return nil, &SubsonicError{Code: code, Message: message}
+	return nil, newSubsonicError(code, message)
 }
 
 // newRequest builds a Subsonic GET request. When username is empty the
@@ -188,8 +253,12 @@ func (c *Client) newRequest(ctx context.Context, endpoint string, query url.Valu
 // Subsonic ping using token authentication, so the password itself never
 // crosses the network. Navidrome answers wrong credentials with HTTP 200 and
 // a failed body; both that pattern and plain HTTP failures are treated as
-// rejections or engine faults as appropriate.
+// rejections or engine faults as appropriate. The check runs under a bounded
+// context so a stalled engine cannot extend login indefinitely.
 func (c *Client) CheckCredentials(ctx context.Context, username, password string) (bool, error) {
+	checkCtx, cancel := context.WithTimeout(ctx, credentialCheckTimeout)
+	defer cancel()
+
 	salt := make([]byte, 8)
 	if _, err := rand.Read(salt); err != nil {
 		return false, fmt.Errorf("navidrome: salt generation: %w", err)
@@ -202,7 +271,7 @@ func (c *Client) CheckCredentials(ctx context.Context, username, password string
 	query.Set("t", hex.EncodeToString(digest[:]))
 	query.Set("s", saltHex)
 
-	_, err := c.do(ctx, "ping", query, "")
+	_, err := c.do(checkCtx, "ping", query, "")
 	if err == nil {
 		return true, nil
 	}
@@ -304,7 +373,7 @@ func (c *Client) Search(ctx context.Context, username, query string, songCount, 
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("%w: %v", ErrUpstream, err)
+		return nil, nil, nil, sanitizeTransportError(err)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
@@ -327,7 +396,7 @@ func (c *Client) Search(ctx context.Context, username, query string, songCount, 
 			code = sr.Error.Code
 			message = sr.Error.Message
 		}
-		return nil, nil, nil, &SubsonicError{Code: code, Message: message}
+		return nil, nil, nil, newSubsonicError(code, message)
 	}
 
 	result := sr.SearchResult3
@@ -370,9 +439,11 @@ func (c *Client) Search(ctx context.Context, username, query string, songCount, 
 func (c *Client) NewStreamRequest(ctx context.Context, username, trackID string) (*http.Request, error) {
 	query := url.Values{}
 	// Error responses are requested as JSON so the media handler can detect
-	// the Subsonic failure-in-a-200-body pattern; successful streams ignore
-	// the format parameter and deliver raw bytes.
+	// the Subsonic failure-in-a-200-body pattern. format=raw pins Original
+	// delivery explicitly, so per-player transcoding profiles can never
+	// silently re-encode a stream Tanzin intends to pass through untouched.
 	query.Set("id", trackID)
+	query.Set("format", "raw")
 	return c.newRequest(ctx, "stream", query, username)
 }
 
@@ -390,7 +461,7 @@ func (c *Client) PingHealth(ctx context.Context) error {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUpstream, err)
+		return sanitizeTransportError(err)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))

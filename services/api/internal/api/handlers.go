@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -52,12 +54,14 @@ func (h *Handler) requireSession(w http.ResponseWriter, r *http.Request) (auth.S
 	return session, true
 }
 
-// requireSameOrigin enforces the configured origin on cookie-authenticated
-// mutations. CSRF protection does not rely on CORS.
+// requireSameOrigin enforces the configured origin on login and on
+// cookie-authenticated mutations. CSRF protection does not rely on CORS.
+// Same-origin browser sessions and fixture HTTP clients send Origin
+// deliberately; requests without it fail closed.
 func (h *Handler) requireSameOrigin(w http.ResponseWriter, r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		problem.Write(w, r, http.StatusForbidden, "Origin header is required for mutations.")
+		problem.Write(w, r, http.StatusForbidden, "Origin header is required.")
 		return false
 	}
 	for _, allowed := range h.cfg.AllowedOrigins {
@@ -69,12 +73,21 @@ func (h *Handler) requireSameOrigin(w http.ResponseWriter, r *http.Request) bool
 	return false
 }
 
-// Login implements POST /api/v1/auth/login.
+// Login implements POST /api/v1/auth/login. It validates the configured
+// origin and JSON media type before touching credentials, so CSRF and
+// non-JSON requests fail closed without a session being issued.
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	clientAddr := httpx.ClientAddrFromContext(r.Context())
 	if allowed, retryAfter := h.limiter.Allow(clientAddr); !allowed {
 		w.Header().Set("Retry-After", formatSeconds(retryAfter))
 		problem.Write(w, r, http.StatusTooManyRequests, "Too many login attempts. Try again later.")
+		return
+	}
+	if !h.requireSameOrigin(w, r) {
+		return
+	}
+	if !isJSONContentType(r.Header.Get("Content-Type")) {
+		problem.Write(w, r, http.StatusUnsupportedMediaType, "Content-Type must be application/json.")
 		return
 	}
 
@@ -172,12 +185,18 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, params genapi.S
 	}
 
 	rawQuery := strings.TrimSpace(params.Q)
-	if len(rawQuery) < 1 || len(rawQuery) > searchQueryMax {
+	// The 100-character bound is measured in Unicode characters, matching the
+	// OpenAPI maxLength semantics.
+	if runes := utf8.RuneCountInString(rawQuery); runes < 1 || runes > searchQueryMax {
 		problem.Write(w, r, http.StatusBadRequest, "Search text must be 1 to 100 characters.")
 		return
 	}
 	limit := searchLimitDef
 	if params.Limit != nil {
+		if *params.Limit < 1 {
+			problem.Write(w, r, http.StatusBadRequest, "Limit must be a positive integer.")
+			return
+		}
 		limit = *params.Limit
 	}
 	if limit > searchLimitMax {
@@ -270,12 +289,11 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
-func parsePositiveInt(raw string) (int, error) {
-	value, err := strconv.Atoi(raw)
-	if err != nil || value < 1 {
-		return 0, errors.New("not a positive integer")
-	}
-	return value, nil
+// isJSONContentType reports whether the request declares a JSON body. It
+// parses parameters (charset and such) instead of string matching.
+func isJSONContentType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	return err == nil && mediaType == "application/json"
 }
 
 func formatSeconds(d time.Duration) string {

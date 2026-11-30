@@ -148,6 +148,9 @@ type RateLimited = Problem
 // TrackNotFound RFC 9457 Problem Details.
 type TrackNotFound = Problem
 
+// UnsupportedMediaType RFC 9457 Problem Details.
+type UnsupportedMediaType = Problem
+
 // UpstreamUnavailable RFC 9457 Problem Details.
 type UpstreamUnavailable = Problem
 

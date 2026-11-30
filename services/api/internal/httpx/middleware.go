@@ -50,6 +50,20 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// Flush forwards flushes so streaming responses stay incremental through the
+// logging wrapper.
+func (w *statusWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer, which the
+// streaming media proxy uses to flush while the upstream is still sending.
+func (w *statusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 // Middleware bundles the shared cross-cutting middleware.
 type Middleware struct {
 	Logger            *slog.Logger

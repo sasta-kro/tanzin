@@ -24,10 +24,12 @@ paths:
       tags: [auth]
       summary: Sign in with a Tanzin-approved account
       description: |
-        Verifies the credential through the private music engine, checks that the
-        account exists and is approved in Tanzin, and issues a revocable server-side
-        session. Invalid credentials, unknown accounts and unapproved accounts return
-        the same 401 problem and do not disclose which check failed.
+        Requires a request whose Origin matches the configured origins and a
+        JSON body. Verifies the credential through the private music engine,
+        checks that the account exists and is approved in Tanzin, and issues a
+        revocable server-side session. Invalid credentials, unknown accounts
+        and unapproved accounts return the same 401 problem and do not
+        disclose which check failed. No session is issued on any failure.
       requestBody:
         required: true
         content:
@@ -55,6 +57,10 @@ paths:
           $ref: '#/components/responses/InvalidRequest'
         '401':
           $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
@@ -346,7 +352,13 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     OriginRejected:
-      description: Cookie-authenticated mutation from an origin outside the configured origins
+      description: Request from an origin outside the configured origins, or with no Origin header
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnsupportedMediaType:
+      description: Request body is not declared as application/json
       content:
         application/problem+json:
           schema:

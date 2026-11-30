@@ -110,11 +110,14 @@ func loginRequest(t *testing.T, username, password string, origin string) *http.
 	payload, _ := json.Marshal(map[string]string{"username": username, "password": password})
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(payload))
 	r.Header.Set("Content-Type", "application/json")
-	if origin != "" {
-		r.Header.Set("Origin", origin)
+	if origin == "" {
+		origin = allowedTestOrigin
 	}
+	r.Header.Set("Origin", origin)
 	return r
 }
+
+const allowedTestOrigin = "http://localhost:18080"
 
 func do(h *Handler, r *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
@@ -262,17 +265,68 @@ func TestLoginRateLimitReturns429(t *testing.T) {
 	h := handlerForTests(t, store, &stubChecker{ok: false}, ratelimit.New(3, time.Minute))
 
 	for i := 0; i < 3; i++ {
-		rec := do(h, loginRequest(t, "alice", "wrong", ""))
+		rec := do(h, loginRequest(t, "alice", "wrong", allowedTestOrigin))
 		if rec.Code == http.StatusTooManyRequests {
 			t.Fatalf("attempt %d unexpectedly rate limited", i+1)
 		}
 	}
-	rec := do(h, loginRequest(t, "alice", "wrong", ""))
+	rec := do(h, loginRequest(t, "alice", "wrong", allowedTestOrigin))
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 after limit, got %d", rec.Code)
 	}
 	if rec.Header().Get("Retry-After") == "" {
 		t.Fatal("429 must carry Retry-After")
+	}
+}
+
+// Login fails closed for unapproved origins and non-JSON media types, and no
+// session cookie is issued in either case.
+func TestLoginRejectsForeignOriginAndWrongMediaType(t *testing.T) {
+	checker := &stubChecker{ok: true}
+	store := newStubStore(fixtureUsers())
+	h := handlerForTests(t, store, checker, ratelimit.New(1000, time.Minute))
+
+	// Foreign origin.
+	rec := do(h, loginRequest(t, "alice", "pw", "http://evil.example"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("foreign origin must fail 403, got %d", rec.Code)
+	}
+	if len(rec.Result().Cookies()) > 0 {
+		t.Fatal("no session cookie may be issued for a rejected origin")
+	}
+
+	// Missing origin header.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader([]byte(`{"username":"alice","password":"pw"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	rec = do(h, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("missing origin must fail 403, got %d", rec.Code)
+	}
+	if len(rec.Result().Cookies()) > 0 {
+		t.Fatal("no session cookie may be issued without an origin")
+	}
+
+	// JSON declared as text/plain.
+	payload := bytes.NewReader([]byte(`{"username":"alice","password":"pw"}`))
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", payload)
+	req.Header.Set("Content-Type", "text/plain")
+	req.Header.Set("Origin", allowedTestOrigin)
+	rec = do(h, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("non-JSON media type must fail 415, got %d", rec.Code)
+	}
+	if len(rec.Result().Cookies()) > 0 {
+		t.Fatal("no session cookie may be issued for a rejected media type")
+	}
+
+	// JSON with parameters (charset) is still accepted.
+	payload = bytes.NewReader([]byte(`{"username":"alice","password":"pw"}`))
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", payload)
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("Origin", allowedTestOrigin)
+	rec = do(h, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("json with parameters must be accepted, got %d (%s)", rec.Code, rec.Body.String())
 	}
 }
 

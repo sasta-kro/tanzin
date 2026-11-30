@@ -26,11 +26,12 @@ logs:
 
 ## Unit tests for the API module.
 test:
-	cd services/api && go test ./...
+	cd services/api && go test ./... -count=1
 
-## Integration tests against the running stack (requires `make up`).
+## Integration tests against the running stack (requires `make up`). Always
+## uncached so a replay exercises the live stack.
 test-integration:
-	cd tests/integration && go test ./... -v
+	cd tests/integration && go test ./... -count=1 -v
 
 ## Docker-requiring smoke checks (requires `make up`).
 smoke:

@@ -38,6 +38,10 @@ type mediaProxy struct {
 func newMediaProxy(nav *navidrome.Client, cfg config.Config, logger *slog.Logger) *mediaProxy {
 	p := &mediaProxy{logger: logger}
 	p.proxy = &httputil.ReverseProxy{
+		// The proxy bypasses the navidrome.Client request helpers, so it must
+		// still use the same private transport with its bounded connection
+		// and response-header waits and unrestricted body lifetime.
+		Transport: nav.Transport(),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			// The stored request was constructed from validated inputs only:
 			// the mapped identity and the opaque-decoded track ID. Replacing
@@ -96,7 +100,6 @@ func (p *mediaProxy) mapUpstreamErrors(resp *http.Response) error {
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	_ = resp.Body.Close()
 	if err != nil {
 		return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", false)
 	}
@@ -130,7 +133,13 @@ func (p *mediaProxy) mapUpstreamErrors(resp *http.Response) error {
 	return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", false)
 }
 
+// replaceWithProblem swaps an upstream error response for a Problem Details
+// response. The original upstream body is drained and closed first so the
+// connection returns to the pool instead of leaking.
 func (p *mediaProxy) replaceWithProblem(resp *http.Response, status int, detail string, keepRetryAfter bool) error {
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+
 	requestID := ""
 	if resp.Request != nil {
 		requestID = requestid.FromContext(resp.Request.Context())

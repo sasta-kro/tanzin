@@ -95,6 +95,7 @@ func TestAuthenticationFailuresAreUniform(t *testing.T) {
 		payload, _ := json.Marshal(map[string]string{"username": creds[0], "password": creds[1]})
 		resp, body := doRequest(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
 			"Content-Type": "application/json",
+			"Origin":       allowedOrgn,
 		}, payload)
 		problem := readProblem(t, resp)
 		if resp.StatusCode != http.StatusUnauthorized {
@@ -114,6 +115,52 @@ func TestAuthenticationFailuresAreUniform(t *testing.T) {
 	if !strings.Contains(responses["wrongPassword"].Detail, "Invalid credentials or unapproved account") {
 		t.Fatalf("unexpected failure detail: %s", responses["wrongPassword"].Detail)
 	}
+}
+
+// Login requires the configured origin and a JSON body, and never issues a
+// session on a rejected request.
+func TestLoginOriginAndMediaTypeEnforcement(t *testing.T) {
+	payload, _ := json.Marshal(map[string]string{"username": userAlice, "password": passAlice})
+
+	// Foreign origin.
+	resp, body := doRequest(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"Content-Type": "application/json",
+		"Origin":       "http://evil.example",
+	}, payload)
+	expectStatus(t, resp, http.StatusForbidden, "login with foreign origin", body)
+	if len(resp.Cookies()) != 0 {
+		t.Fatal("no session cookie may be issued for a rejected origin")
+	}
+
+	// Missing origin.
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"Content-Type": "application/json",
+	}, payload)
+	expectStatus(t, resp, http.StatusForbidden, "login without origin", body)
+	if len(resp.Cookies()) != 0 {
+		t.Fatal("no session cookie may be issued without an origin")
+	}
+
+	// Non-JSON media type.
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"Content-Type": "text/plain",
+		"Origin":       allowedOrgn,
+	}, payload)
+	expectStatus(t, resp, http.StatusUnsupportedMediaType, "login with wrong media type", body)
+	if len(resp.Cookies()) != 0 {
+		t.Fatal("no session cookie may be issued for a rejected media type")
+	}
+	problem := readProblem(t, resp)
+	if problem.Title != "Unsupported Media Type" {
+		t.Fatalf("unexpected problem: %+v", problem)
+	}
+
+	// A same-origin login still succeeds.
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"Content-Type": "application/json",
+		"Origin":       allowedOrgn,
+	}, payload)
+	expectStatus(t, resp, http.StatusOK, "same-origin login", body)
 }
 
 func TestLogoutRevokesSession(t *testing.T) {

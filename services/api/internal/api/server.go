@@ -13,6 +13,7 @@ import (
 	"tanzin/api/internal/config"
 	"tanzin/api/internal/httpx"
 	"tanzin/api/internal/navidrome"
+	"tanzin/api/internal/problem"
 	"tanzin/api/internal/ratelimit"
 )
 
@@ -77,9 +78,26 @@ func NewRouter(h *Handler, mw *httpx.Middleware) http.Handler {
 	root := http.NewServeMux()
 	root.HandleFunc("/healthz", handleHealthz)
 	root.HandleFunc("/readyz", handleReadyz(h))
-	root.Handle("/", mw.Wrap(genapi.Handler(h)))
+	root.Handle("/", mw.Wrap(genapi.HandlerWithOptions(h, genapi.ChiServerOptions{
+		// Generated request validation failures (missing or malformed
+		// parameters) become Problem Details instead of plain-text errors.
+		ErrorHandlerFunc: handleValidationError,
+	})))
 	return root
 }
+
+// handleValidationError renders generated parameter binding failures as
+// Problem Details. The messages come from local binding logic only and are
+// bounded before being echoed.
+func handleValidationError(w http.ResponseWriter, r *http.Request, err error) {
+	detail := err.Error()
+	if len(detail) > maxValidationDetailLen {
+		detail = detail[:maxValidationDetailLen]
+	}
+	problem.Write(w, r, http.StatusBadRequest, detail)
+}
+
+const maxValidationDetailLen = 200
 
 func handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")

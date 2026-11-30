@@ -97,6 +97,81 @@ func TestCheckCredentialsMapsEngineFault(t *testing.T) {
 	}
 }
 
+// Transport failures embed the full request URL, which for credential checks
+// carries the Subsonic token and salt. The error that reaches logging must
+// retain none of that material.
+func TestCredentialCheckFailureErrorIsSafe(t *testing.T) {
+	client, err := NewClient("http://127.0.0.1:1", "Remote-User", "tanzin-api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	username := "secret-username-material"
+	password := "super-secret-credential-material-42"
+	_, err = client.CheckCredentials(context.Background(), username, password)
+	if err == nil {
+		t.Fatal("expected an error from a closed upstream")
+	}
+	if !errors.Is(err, ErrUpstream) {
+		t.Fatalf("expected ErrUpstream, got %v", err)
+	}
+	safe := []string{
+		username,
+		password,
+		"rest/ping",
+		"http://",
+		"url.Values",
+		"t=",
+		"s=",
+		"u=",
+		"&",
+	}
+	rendered := err.Error()
+	for _, leak := range safe {
+		if strings.Contains(rendered, leak) {
+			t.Fatalf("error text retains forbidden material %q: %s", leak, rendered)
+		}
+	}
+}
+
+// Upstream error messages are bounded and sanitized before they are kept in
+// internal errors.
+func TestUpstreamMessageIsBoundedAndSanitized(t *testing.T) {
+	hostile := strings.Repeat("A\x00B", 500) // 1500 bytes including control characters
+	body, err := json.Marshal(map[string]any{
+		"subsonic-response": map[string]any{
+			"status": "failed",
+			"error": map[string]any{
+				"code":    0,
+				"message": hostile,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, "Remote-User", "tanzin-api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = client.Search(context.Background(), "alice", "x", 5, 5, 5)
+	var subErr *SubsonicError
+	if !errors.As(err, &subErr) {
+		t.Fatalf("expected SubsonicError, got %v", err)
+	}
+	if runeCount := len([]rune(subErr.Message)); runeCount > maxUpstreamMessageLen {
+		t.Fatalf("upstream message not bounded: %d runes", runeCount)
+	}
+	if strings.ContainsRune(subErr.Message, 0x00) {
+		t.Fatal("upstream message retains control characters")
+	}
+}
+
 func TestSearchParsesResultsAndSendsIdentityHeader(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Remote-User") != "alice" {
@@ -173,6 +248,9 @@ func TestNewStreamRequestCarriesOnlyValidatedInputs(t *testing.T) {
 	}
 	if req.URL.Path != "/rest/stream" || req.URL.Query().Get("id") != "mf-1" {
 		t.Fatalf("unexpected stream URL: %s", req.URL)
+	}
+	if req.URL.Query().Get("format") != "raw" {
+		t.Fatalf("Original delivery must pin format=raw, got %q", req.URL.Query().Get("format"))
 	}
 	if req.Header.Get("Remote-User") != "alice" {
 		t.Fatalf("expected mapped identity header, got %q", req.Header.Get("Remote-User"))
