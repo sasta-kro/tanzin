@@ -187,10 +187,12 @@ export const getPlaylist = <ThrowOnError extends boolean = false>(options: Optio
  * Rename a private playlist
  *
  * Requires a request whose Origin matches the configured origins and a
- * JSON body. Renames the owned playlist. When the request carries a
- * revision that no longer matches the current playlist state, the
- * rename is refused with 409 and the current playlist is returned so
- * the caller can recover on the fresh state.
+ * JSON body carrying the revision that accompanied the rendered
+ * playlist. Edits are serialized per playlist, so a rename whose
+ * revision no longer matches the current state is refused with 409
+ * without any state change while the other edit wins; the caller
+ * recovers by reading the current playlist and reapplying. An omitted
+ * revision is rejected.
  *
  */
 export const renamePlaylist = <ThrowOnError extends boolean = false>(options: Options<RenamePlaylistData, ThrowOnError>): RequestResult<RenamePlaylistResponses, RenamePlaylistErrors, ThrowOnError> => (options.client ?? client).patch<RenamePlaylistResponses, RenamePlaylistErrors, ThrowOnError>({
@@ -210,10 +212,15 @@ export const renamePlaylist = <ThrowOnError extends boolean = false>(options: Op
  * list. The list carries track identifiers in play order; repeating an
  * identifier keeps a distinct entry per occurrence, so adding,
  * removing and reordering are all expressed as one new ordered list.
- * Unknown track identifiers fail without any state change. When the
- * request carries a revision that no longer matches the current
- * playlist state, the edit is refused with 409 and the current
- * playlist is returned so the caller can recover on the fresh state.
+ * Unknown track identifiers fail without any state change. The request
+ * must carry the revision that accompanied the rendered playlist.
+ * Edits are serialized per playlist, so an edit whose revision no
+ * longer matches the current state is refused with 409 without any
+ * state change while the other edit wins; the caller recovers by
+ * reading the current playlist and reapplying its intended edit on
+ * the fresh order. An omitted or null trackIds field is rejected
+ * without any state change; an empty array clears the list
+ * deliberately.
  *
  */
 export const setPlaylistTracks = <ThrowOnError extends boolean = false>(options: Options<SetPlaylistTracksData, ThrowOnError>): RequestResult<SetPlaylistTracksResponses, SetPlaylistTracksErrors, ThrowOnError> => (options.client ?? client).put<SetPlaylistTracksResponses, SetPlaylistTracksErrors, ThrowOnError>({

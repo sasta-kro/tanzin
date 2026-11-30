@@ -92,6 +92,9 @@ function NewPlaylistControl() {
           setError(outcome.message);
         }
       },
+      onError: () => {
+        setError('The playlist could not be created. Check the connection and try again.');
+      },
     });
   };
 

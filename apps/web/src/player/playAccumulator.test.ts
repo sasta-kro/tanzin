@@ -2,10 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   applyPositionSample,
   createOccurrence,
-  markReportFailed,
   markReported,
   markSeeked,
-  needsDelivery,
   qualifies,
   qualifyingThresholdMs,
 } from './playAccumulator';
@@ -91,19 +89,31 @@ describe('applyPositionSample', () => {
     expect(qualifies(occurrence)).toBe(true);
     occurrence = markReported(occurrence);
     expect(qualifies(occurrence)).toBe(false);
-    expect(needsDelivery(occurrence)).toBe(false);
   });
 
-  it('keeps qualified occurrences pending delivery after a failed report', () => {
+  it('excludes a small seek when the timeupdate lands before seeked', () => {
     let occurrence = shortTrack();
+    ({ occurrence } = applyPositionSample(occurrence, 4000, true));
     ({ occurrence } = applyPositionSample(occurrence, 5000, true));
-    for (let position = 7000; position <= 15000; position += 2000) {
-      ({ occurrence } = applyPositionSample(occurrence, position, true));
-    }
-    expect(qualifies(occurrence)).toBe(true);
-    const failed = markReportFailed(occurrence, false);
-    expect(needsDelivery(failed)).toBe(true);
-    const rejected = markReportFailed(occurrence, true);
-    expect(needsDelivery(rejected)).toBe(false);
+    // The seeking event starts before a timeupdate can fire mid-seek: the
+    // controller feeds playing=false while a seek is in flight, so the
+    // jump is not bridged even though it fits the delta window. Only the
+    // jump is excluded; listening before and after it counts.
+    ({ occurrence } = applyPositionSample(occurrence, 6400, false));
+    // seeked lands and re-baselines the position.
+    occurrence = markSeeked(occurrence, 6400);
+    ({ occurrence } = applyPositionSample(occurrence, 7400, true));
+    // 1000 before the seek plus 1000 after; a bridged jump would be 3400.
+    expect(occurrence.accumulatedMs).toBe(2000);
+  });
+
+  it('excludes a small seek when seeked lands before the next timeupdate', () => {
+    let occurrence = shortTrack();
+    ({ occurrence } = applyPositionSample(occurrence, 4000, true));
+    ({ occurrence } = applyPositionSample(occurrence, 5000, true));
+    // seeked arrives with no timeupdate in between.
+    occurrence = markSeeked(occurrence, 6400);
+    ({ occurrence } = applyPositionSample(occurrence, 7400, true));
+    expect(occurrence.accumulatedMs).toBe(2000);
   });
 });

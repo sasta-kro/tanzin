@@ -31,9 +31,6 @@ export interface OccurrenceState {
   thresholdMs: number;
   accumulatedMs: number;
   reported: boolean;
-  // When the last report attempt failed and may be retried.
-  failed: boolean;
-  failedPermanent: boolean;
   lastPositionMs: number | null;
 }
 
@@ -45,8 +42,6 @@ export function createOccurrence(occurrenceId: string, trackId: string, duration
     thresholdMs: qualifyingThresholdMs(durationMs),
     accumulatedMs: 0,
     reported: false,
-    failed: false,
-    failedPermanent: false,
     lastPositionMs: null,
   };
 }
@@ -54,7 +49,8 @@ export function createOccurrence(occurrenceId: string, trackId: string, duration
 // Applies one playback position sample. Returns the occurrence and the
 // listening time this sample contributed (0 unless it counts).
 // positionMs is the reported playback position; playing must be true only
-// when audio is actually being produced and no seek is in flight.
+// when audio is actually being produced and no seek is in flight, because
+// a timeupdate can arrive between the seeking and seeked events.
 export function applyPositionSample(
   occurrence: OccurrenceState,
   positionMs: number,
@@ -82,25 +78,9 @@ export function markSeeked(occurrence: OccurrenceState, positionMs: number): Occ
 }
 
 export function qualifies(occurrence: OccurrenceState): boolean {
-  return !occurrence.reported && !occurrence.failedPermanent && occurrence.accumulatedMs >= occurrence.thresholdMs;
+  return !occurrence.reported && occurrence.accumulatedMs >= occurrence.thresholdMs;
 }
 
 export function markReported(occurrence: OccurrenceState): OccurrenceState {
   return { ...occurrence, reported: true };
-}
-
-// A permanent failure (rejected report) drops the occurrence; a transient
-// one stays eligible for retries.
-export function markReportFailed(occurrence: OccurrenceState, permanent: boolean): OccurrenceState {
-  return { ...occurrence, failed: true, failedPermanent: permanent };
-}
-
-export function markReportRecovered(occurrence: OccurrenceState): OccurrenceState {
-  return { ...occurrence, failed: false };
-}
-
-// Occurrences that qualified but have no confirmed report must survive a
-// track change so the qualifying listen is still delivered.
-export function needsDelivery(occurrence: OccurrenceState): boolean {
-  return occurrence.accumulatedMs >= occurrence.thresholdMs && !occurrence.reported && !occurrence.failedPermanent;
 }

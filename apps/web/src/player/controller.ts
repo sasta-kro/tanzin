@@ -34,13 +34,12 @@ import {
   createOccurrence,
   markReported,
   markSeeked,
-  needsDelivery,
   qualifies,
   type OccurrenceState,
 } from './playAccumulator';
+import { ReportQueue, type ReportOutcome } from './reportQueue';
 
 const SAVE_INTERVAL_MS = 5000;
-const REPORT_RETRY_MS = 5000;
 
 // Every occurrence reports under a fresh UUID; the server deduplicates
 // retries by that identifier.
@@ -69,14 +68,12 @@ class PlayerController {
   // superseded request (autoplay rejections, sign-out races) are recognized
   // as stale and dropped instead of clobbering newer playback state.
   private loadGeneration = 0;
-  // The listening occurrence being accumulated, and occurrences that
-  // qualified but have no confirmed report yet. Outgoing occurrences
-  // survive track changes until delivered; an account switch drops them so
-  // one listener's play can never be reported under another account.
+  // The listening occurrence being accumulated. Occurrences that qualify
+  // move into the report queue, which survives track changes until
+  // delivered and binds every report to the originating Tanzin account.
   private occurrence: OccurrenceState | null = null;
-  private outgoing: OccurrenceState[] = [];
-  private flushing = false;
-  private retryTimer: number | null = null;
+  private seekingInFlight = false;
+  private reports = new ReportQueue((report) => this.sendReport(report));
 
   // The element is created lazily so imports stay safe in non-browser tests.
   ensureAudio(): HTMLAudioElement {
@@ -113,7 +110,7 @@ class PlayerController {
       playerStore.setState({ status: 'playing', error: null });
       this.syncMediaSession(true);
       // Resumed playback is a delivery opportunity for pending reports.
-      void this.flushOutgoing();
+      void this.reports.flush();
     });
     audio.addEventListener('waiting', () => {
       const { status } = playerStore.getState();
@@ -129,9 +126,15 @@ class PlayerController {
       this.syncMediaSession(false);
       this.persistSnapshot();
     });
-    audio.addEventListener('seeked', () => {
+    audio.addEventListener('seeking', () => {
       // A seek must not bridge its jump as listening time, even when the
-      // jump is small enough to look like an ordinary delta.
+      // jump is small enough to look like an ordinary delta. The seeking
+      // state gates accumulation because a timeupdate can land between
+      // the seeking and seeked events.
+      this.seekingInFlight = true;
+    });
+    audio.addEventListener('seeked', () => {
+      this.seekingInFlight = false;
       if (this.occurrence != null) {
         this.occurrence = markSeeked(this.occurrence, Math.round(audio.currentTime * 1000));
       }
@@ -178,7 +181,7 @@ class PlayerController {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         save();
-        void this.flushOutgoing();
+        void this.reports.flush();
       }
     });
   }
@@ -186,7 +189,7 @@ class PlayerController {
   // Listening occurrence accounting -----------------------------------------
 
   // Starts a fresh occurrence for the newly loaded entry. The previous
-  // occurrence stays pending delivery when it qualified; otherwise it is
+  // occurrence stays queued for delivery when it qualified; otherwise it is
   // simply dropped.
   private beginOccurrence(entry: QueueEntry): void {
     this.occurrence = createOccurrence(newOccurrenceId(), entry.track.id, entry.track.durationMs);
@@ -195,88 +198,61 @@ class PlayerController {
   private recordListeningProgress(positionMs: number): void {
     const occurrence = this.occurrence;
     if (occurrence == null) return;
-    const playing = playerStore.getState().status === 'playing';
+    // Accumulation requires audio that is actually producing sound and no
+    // seek in flight: the seeking gate covers the ordering where a
+    // timeupdate lands between the seeking and seeked events.
+    const playing = playerStore.getState().status === 'playing' && !this.seekingInFlight;
     const result = applyPositionSample(occurrence, positionMs, playing);
     this.occurrence = result.occurrence;
     if (qualifies(this.occurrence)) {
       const delivery = markReported(this.occurrence);
       this.occurrence = delivery;
-      this.outgoing.push(delivery);
-      void this.flushOutgoing();
+      this.reports.enqueue({
+        occurrenceId: delivery.occurrenceId,
+        trackId: delivery.trackId,
+        accountId: this.accountId ?? '',
+        listenedMs: Math.round(delivery.accumulatedMs),
+      });
+      void this.reports.flush();
     }
   }
 
-  // Reports qualified occurrences. Reported occurrences are marked before
-  // the request resolves so a later position sample cannot start a second
-  // report for the same occurrence while the first is in flight; the server
-  // deduplicates by occurrence identifier regardless.
-  private async flushOutgoing(): Promise<void> {
-    if (this.flushing) return;
-    this.flushing = true;
-    try {
-      while (this.outgoing.length > 0) {
-        const outcome = await this.reportOccurrence(this.outgoing[0]);
-        if (outcome !== 'transient') {
-          this.outgoing.shift();
-        } else {
-          break;
-        }
-      }
-    } finally {
-      this.flushing = false;
-    }
-    if (this.outgoing.length > 0) {
-      this.scheduleOutgoingRetry();
-    }
-  }
-
-  private scheduleOutgoingRetry(): void {
-    if (this.retryTimer != null || typeof window === 'undefined') return;
-    this.retryTimer = window.setTimeout(() => {
-      this.retryTimer = null;
-      void this.flushOutgoing();
-    }, REPORT_RETRY_MS);
-  }
-
-  // Returns whether the report settled. Rejections (4xx) are permanent: a
-  // rejected threshold or vanished track can never succeed on retry, and a
-  // lost session ends this occurrence's delivery. Network and engine
-  // failures stay transient so the report retries.
-  private async reportOccurrence(occurrence: OccurrenceState): Promise<'settled' | 'transient'> {
-    if (this.accountId == null) return 'settled';
+  // Sends one queued report and classifies the outcome. Rejections (other
+  // 4xx) can never succeed on retry, a lost session ends the delivery, and
+  // rate limiting or engine and network failures stay retryable with
+  // bounded backoff in the queue. Reports whose originating account no
+  // longer matches the bound identity are dropped here and refused by the
+  // server anyway, which keeps the session identity authoritative.
+  private async sendReport(report: {
+    occurrenceId: string;
+    trackId: string;
+    accountId: string;
+    listenedMs: number;
+  }): Promise<ReportOutcome> {
+    if (this.accountId == null || report.accountId !== this.accountId) return 'rejected';
     try {
       const { response } = await recordPlaybackEvent({
         body: {
-          occurrenceId: occurrence.occurrenceId,
-          trackId: occurrence.trackId,
-          listenedMs: Math.round(occurrence.accumulatedMs),
+          accountId: report.accountId,
+          occurrenceId: report.occurrenceId,
+          trackId: report.trackId,
+          listenedMs: report.listenedMs,
         },
       });
       const status = response?.status ?? 0;
-      if (status === 200 || status === 201) return 'settled';
-      if (status >= 400 && status < 500) return 'settled';
-      return 'transient';
+      if (status === 200 || status === 201) return 'accepted';
+      if (status === 429) return 'retry';
+      if (status >= 400 && status < 500) return 'rejected';
+      return 'retry';
     } catch {
-      return 'transient';
+      return 'retry';
     }
   }
 
   private clearOccurrenceTracking(): void {
     this.occurrence = null;
-    this.outgoing = [];
-    if (this.retryTimer != null && typeof window !== 'undefined') {
-      window.clearTimeout(this.retryTimer);
-      this.retryTimer = null;
-    }
-  }
-
-  // True while at least one qualified occurrence has no confirmed report.
-  pendingReportsForInspection(): number {
-    let pending = this.outgoing.length;
-    if (this.occurrence != null && needsDelivery(this.occurrence) && !this.outgoing.includes(this.occurrence)) {
-      pending += 1;
-    }
-    return pending;
+    this.seekingInFlight = false;
+    this.reports.reset();
   }
 
   private setQueueState(nextQueue: ReturnType<typeof playerStore.getState>['queue']): void {

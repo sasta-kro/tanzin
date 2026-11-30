@@ -130,42 +130,64 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
   };
 
   const applyEditOut = (promise: Promise<PlaylistEditOutcome>) => {
-    void promise.then((outcome) => {
-      applyEdit(outcome);
-    });
+    void promise
+      .then((outcome) => {
+        applyEdit(outcome);
+      })
+      .catch(() => {
+        // A network failure rejects the mutation instead of returning an
+        // outcome; the surface must still offer a recoverable retry.
+        setLastFailure({ ok: false, conflict: false, message: 'The playlist could not be changed. Check the connection and try again.' });
+      });
   };
 
+  // Every edit carries the revision that accompanied the rendered list, so
+  // the server compares against the state the listener actually saw.
   const moveEntryTo = (index: number, direction: 'up' | 'down') => {
     const tracks = detail.data?.tracks;
-    if (tracks == null || setTracks.isPending) return;
+    const revision = detail.data?.revision;
+    if (tracks == null || revision == null || setTracks.isPending) return;
     const target = direction === 'up' ? index - 1 : index + 1;
     if (target < 0 || target >= tracks.length) return;
     const ids = tracks.map((track) => track.id);
     const [moved] = ids.splice(index, 1);
     ids.splice(target, 0, moved);
-    applyEditOut(setTracks.mutateAsync(ids));
+    applyEditOut(setTracks.mutateAsync({ trackIds: ids, revision }));
   };
 
   const removeEntryAt = (index: number) => {
     const tracks = detail.data?.tracks;
-    if (tracks == null || setTracks.isPending) return;
-    applyEditOut(setTracks.mutateAsync(tracks.filter((_, position) => position !== index).map((track) => track.id)));
+    const revision = detail.data?.revision;
+    if (tracks == null || revision == null || setTracks.isPending) return;
+    applyEditOut(
+      setTracks.mutateAsync({
+        trackIds: tracks.filter((_, position) => position !== index).map((track) => track.id),
+        revision,
+      }),
+    );
   };
 
   const addTrack = (trackId: string) => {
     const tracks = detail.data?.tracks;
-    if (tracks == null || setTracks.isPending) return;
-    applyEditOut(setTracks.mutateAsync([...tracks.map((track) => track.id), trackId]));
+    const revision = detail.data?.revision;
+    if (tracks == null || revision == null || setTracks.isPending) return;
+    applyEditOut(setTracks.mutateAsync({ trackIds: [...tracks.map((track) => track.id), trackId], revision }));
   };
 
   const submitRename = () => {
     const trimmed = nameDraft.trim();
-    if (trimmed.length === 0 || rename.isPending) return;
-    void rename.mutateAsync(trimmed).then((outcome) => {
-      if (applyEdit(outcome)) {
-        setEditingName(false);
-      }
-    });
+    const revision = detail.data?.revision;
+    if (trimmed.length === 0 || revision == null || rename.isPending) return;
+    void rename
+      .mutateAsync({ name: trimmed, revision })
+      .then((outcome) => {
+        if (applyEdit(outcome)) {
+          setEditingName(false);
+        }
+      })
+      .catch(() => {
+        setLastFailure({ ok: false, conflict: false, message: 'The playlist could not be renamed. Check the connection and try again.' });
+      });
   };
 
   const submitDelete = () => {

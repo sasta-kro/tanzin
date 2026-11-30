@@ -80,6 +80,9 @@ type Handler struct {
 	media         *mediaProxy
 	artwork       *mediaProxy
 	history       HistoryStore
+	// playlistEdits serializes playlist mutations per playlist so the
+	// revision check and the mutation it guards cannot interleave.
+	playlistEdits *playlistEditLocks
 	logger        *slog.Logger
 }
 
@@ -108,6 +111,7 @@ func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, check
 		media:         newMediaProxy(nav, cfg, logger),
 		artwork:       newArtworkProxy(nav, cfg, logger),
 		history:       historyStore,
+		playlistEdits: newPlaylistEditLocks(),
 		logger:        logger,
 	}
 }

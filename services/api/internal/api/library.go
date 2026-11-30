@@ -8,6 +8,7 @@ package api
 import (
 	"log/slog"
 	"net/http"
+	"sync"
 	"unicode/utf8"
 
 	genapi "tanzin/api/gen/api"
@@ -23,6 +24,37 @@ const (
 	playlistEntryMax    = 1000
 	maxLibraryBodyBytes = 1 << 20
 )
+
+// playlistEditLocks serializes playlist edits in-process, matching the
+// supported single-process deployment (the Compose stack runs exactly one
+// API process). Each playlist carries its own mutex so independent
+// playlists edit concurrently, while the ownership read, revision check,
+// mutation and authoritative reload of one edit run inside the critical
+// section. Two writers presenting the same observed revision therefore
+// yield exactly one accepted edit and one conflict with the winner's
+// contents preserved. A multi-process deployment would need a shared lock
+// before these semantics hold across processes.
+type playlistEditLocks struct {
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+func newPlaylistEditLocks() *playlistEditLocks {
+	return &playlistEditLocks{locks: map[string]*sync.Mutex{}}
+}
+
+// lock acquires the playlist's edit mutex and returns its release func.
+func (l *playlistEditLocks) lock(engineID string) func() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	editMu, ok := l.locks[engineID]
+	if !ok {
+		editMu = &sync.Mutex{}
+		l.locks[engineID] = editMu
+	}
+	editMu.Lock()
+	return editMu.Unlock
+}
 
 // isEngineDataNotFound reports whether the engine answered its
 // data-not-found code, which covers unknown playlists and unknown tracks,
@@ -152,14 +184,21 @@ func (h *Handler) ownedPlaylist(w http.ResponseWriter, r *http.Request, session 
 }
 
 // revisionMatches reports whether the client's observed revision still
-// matches the playlist state. An absent revision skips the check, which
-// keeps single-writer clients simple without weakening protection: every
-// multi-surface edit carries the revision it read.
-func revisionMatches(detail navidrome.PlaylistEntries, revision *genapi.Revision) bool {
-	if revision == nil {
-		return true
+// matches the playlist state. The contract requires the revision on every
+// state-changing edit, so an empty value is a client error caught before
+// this check runs.
+func revisionMatches(detail navidrome.PlaylistEntries, revision genapi.Revision) bool {
+	return string(revision) == navidrome.PlaylistRevision(detail.Changed)
+}
+
+// requireObservedRevision validates the contract-required revision field
+// before any state-dependent work runs.
+func requireObservedRevision(w http.ResponseWriter, r *http.Request, revision genapi.Revision) bool {
+	if string(revision) == "" {
+		problem.Write(w, r, http.StatusBadRequest, "The request must carry the playlist revision it was composed against.")
+		return false
 	}
-	return string(*revision) == navidrome.PlaylistRevision(detail.Changed)
+	return true
 }
 
 // GetPlaylist implements GET /api/v1/playlists/{id}.
@@ -175,7 +214,10 @@ func (h *Handler) GetPlaylist(w http.ResponseWriter, r *http.Request, id genapi.
 	writeJSON(w, http.StatusOK, toAPIPlaylistDetail(detail))
 }
 
-// RenamePlaylist implements PATCH /api/v1/playlists/{id}.
+// RenamePlaylist implements PATCH /api/v1/playlists/{id}. The ownership
+// read, revision check, mutation and authoritative reload run inside the
+// per-playlist edit lock, so a rename cannot interleave with another edit
+// of the same playlist between checking the state and changing it.
 func (h *Handler) RenamePlaylist(w http.ResponseWriter, r *http.Request, id genapi.OpaquePlaylistId) {
 	session, ok := h.requireSession(w, r)
 	if !ok {
@@ -192,6 +234,16 @@ func (h *Handler) RenamePlaylist(w http.ResponseWriter, r *http.Request, id gena
 		problem.Write(w, r, http.StatusBadRequest, "Playlist name must be 1 to 100 characters.")
 		return
 	}
+	if !requireObservedRevision(w, r, body.Revision) {
+		return
+	}
+	kind, engineID, err := navidrome.DecodeOpaqueID(string(id))
+	if err != nil || kind != navidrome.KindPlaylist {
+		problem.Write(w, r, http.StatusNotFound, "Playlist not found.")
+		return
+	}
+	unlock := h.playlistEdits.lock(engineID)
+	defer unlock()
 	detail, ok := h.ownedPlaylist(w, r, session, id)
 	if !ok {
 		return
@@ -213,9 +265,14 @@ func (h *Handler) RenamePlaylist(w http.ResponseWriter, r *http.Request, id gena
 
 // SetPlaylistTracks implements PUT /api/v1/playlists/{id}/tracks. The edit
 // replaces the whole ordered entry list, so add, remove and reorder all
-// arrive as one new order. Every track identifier is resolved before the
-// replacement is relayed because the engine silently drops unrecognized
-// identifiers, which would empty the playlist instead of failing.
+// arrive as one new order. An omitted or null trackIds field is a client
+// error and changes nothing; an explicit empty array is the deliberate
+// clearing. Every track identifier is resolved before the replacement is
+// relayed because the engine silently drops unrecognized identifiers,
+// which would empty the playlist instead of failing. Track resolution
+// happens before the edit lock since it does not read playlist state; the
+// ownership read, revision check, mutation and authoritative reload are
+// serialized per playlist.
 func (h *Handler) SetPlaylistTracks(w http.ResponseWriter, r *http.Request, id genapi.OpaquePlaylistId) {
 	session, ok := h.requireSession(w, r)
 	if !ok {
@@ -228,19 +285,20 @@ func (h *Handler) SetPlaylistTracks(w http.ResponseWriter, r *http.Request, id g
 	if !decodeJSONBody(w, r, &body, maxLibraryBodyBytes) {
 		return
 	}
-	detail, ok := h.ownedPlaylist(w, r, session, id)
-	if !ok {
+	// The common decoder maps an omitted and a null field to the same nil
+	// slice, and both must be rejected: only an explicit empty array may
+	// clear the playlist.
+	if body.TrackIds == nil {
+		problem.Write(w, r, http.StatusBadRequest, "The request must carry the trackIds field; an empty array clears the playlist deliberately.")
 		return
 	}
-	if !revisionMatches(detail, body.Revision) {
-		problem.Write(w, r, http.StatusConflict, "The playlist changed since it was read. Reload it and reapply.")
+	if !requireObservedRevision(w, r, body.Revision) {
 		return
 	}
 	if len(body.TrackIds) > playlistEntryMax {
 		problem.Write(w, r, http.StatusBadRequest, "A playlist holds at most 1000 entries.")
 		return
 	}
-
 	trackIDs := make([]string, 0, len(body.TrackIds))
 	resolved := make(map[string]bool, len(body.TrackIds))
 	for _, trackID := range body.TrackIds {
@@ -266,6 +324,21 @@ func (h *Handler) SetPlaylistTracks(w http.ResponseWriter, r *http.Request, id g
 		}
 	}
 
+	kind, engineID, err := navidrome.DecodeOpaqueID(string(id))
+	if err != nil || kind != navidrome.KindPlaylist {
+		problem.Write(w, r, http.StatusNotFound, "Playlist not found.")
+		return
+	}
+	unlock := h.playlistEdits.lock(engineID)
+	defer unlock()
+	detail, ok := h.ownedPlaylist(w, r, session, id)
+	if !ok {
+		return
+	}
+	if !revisionMatches(detail, body.Revision) {
+		problem.Write(w, r, http.StatusConflict, "The playlist changed since it was read. Reload it and reapply.")
+		return
+	}
 	if err := h.nav.ReplacePlaylistEntries(r.Context(), session.Username, detail.ID, trackIDs); err != nil {
 		h.writePlaylistUpstreamFailure(w, r, err)
 		return
@@ -277,7 +350,9 @@ func (h *Handler) SetPlaylistTracks(w http.ResponseWriter, r *http.Request, id g
 	writeJSON(w, http.StatusOK, toAPIPlaylistDetail(updated))
 }
 
-// DeletePlaylist implements DELETE /api/v1/playlists/{id}.
+// DeletePlaylist implements DELETE /api/v1/playlists/{id}. Deletion takes
+// the same per-playlist edit lock as rename and entry replacement, so it
+// cannot interleave with an edit that read the state before the delete.
 func (h *Handler) DeletePlaylist(w http.ResponseWriter, r *http.Request, id genapi.OpaquePlaylistId) {
 	session, ok := h.requireSession(w, r)
 	if !ok {
@@ -286,6 +361,13 @@ func (h *Handler) DeletePlaylist(w http.ResponseWriter, r *http.Request, id gena
 	if !h.requireSameOrigin(w, r) {
 		return
 	}
+	kind, engineID, err := navidrome.DecodeOpaqueID(string(id))
+	if err != nil || kind != navidrome.KindPlaylist {
+		problem.Write(w, r, http.StatusNotFound, "Playlist not found.")
+		return
+	}
+	unlock := h.playlistEdits.lock(engineID)
+	defer unlock()
 	detail, ok := h.ownedPlaylist(w, r, session, id)
 	if !ok {
 		return

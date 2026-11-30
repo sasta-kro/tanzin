@@ -414,10 +414,12 @@ paths:
       summary: Rename a private playlist
       description: |
         Requires a request whose Origin matches the configured origins and a
-        JSON body. Renames the owned playlist. When the request carries a
-        revision that no longer matches the current playlist state, the
-        rename is refused with 409 without any state change; the caller
-        recovers by reading the current playlist and reapplying.
+        JSON body carrying the revision that accompanied the rendered
+        playlist. Edits are serialized per playlist, so a rename whose
+        revision no longer matches the current state is refused with 409
+        without any state change while the other edit wins; the caller
+        recovers by reading the current playlist and reapplying. An omitted
+        revision is rejected.
       parameters:
         - $ref: '#/components/parameters/OpaquePlaylistId'
       requestBody:
@@ -479,11 +481,15 @@ paths:
         list. The list carries track identifiers in play order; repeating an
         identifier keeps a distinct entry per occurrence, so adding,
         removing and reordering are all expressed as one new ordered list.
-        Unknown track identifiers fail without any state change. When the
-        request carries a revision that no longer matches the current
-        playlist state, the edit is refused with 409 without any state
-        change; the caller recovers by reading the current playlist and
-        reapplying its intended edit on the fresh order.
+        Unknown track identifiers fail without any state change. The request
+        must carry the revision that accompanied the rendered playlist.
+        Edits are serialized per playlist, so an edit whose revision no
+        longer matches the current state is refused with 409 without any
+        state change while the other edit wins; the caller recovers by
+        reading the current playlist and reapplying its intended edit on
+        the fresh order. An omitted or null trackIds field is rejected
+        without any state change; an empty array clears the list
+        deliberately.
       parameters:
         - $ref: '#/components/parameters/OpaquePlaylistId'
       requestBody:
@@ -1566,10 +1572,13 @@ components:
     Revision:
       type: string
       description: |
-        Opaque state token of a playlist, computed by Tanzin from the
-        engine's change marker and ordered entries. Callers echo the
-        revision they last observed so a concurrent edit is refused instead
-        of silently overwritten. Treat it as an opaque value.
+        Opaque state token of a playlist. Tanzin derives it as a digest of
+        the engine's per-playlist change marker, which advances with
+        nanosecond precision on every mutation. Callers echo the revision
+        that accompanied the list they rendered or the draft they edited;
+        an edit whose revision no longer matches the current state is
+        refused with 409 instead of silently overwriting a newer order.
+        Treat it as an opaque value.
       maxLength: 128
     PlaylistSummary:
       type: object
@@ -1626,7 +1635,7 @@ components:
       additionalProperties: false
     PlaylistRenameRequest:
       type: object
-      required: [name]
+      required: [name, revision]
       properties:
         name:
           type: string
@@ -1637,11 +1646,15 @@ components:
       additionalProperties: false
     PlaylistTracksRequest:
       type: object
-      required: [trackIds]
+      required: [trackIds, revision]
       properties:
         trackIds:
           type: array
-          description: Track identifiers in the new play order. Repeats are kept as distinct entries.
+          description: |
+            Track identifiers in the new play order. Repeats are kept as
+            distinct entries. An empty array clears the playlist
+            deliberately; an omitted or null field is rejected without any
+            state change.
           maxItems: 1000
           items:
             $ref: '#/components/schemas/OpaqueId'
@@ -1659,12 +1672,21 @@ components:
             $ref: '#/components/schemas/Track'
     PlaybackEventRequest:
       type: object
-      required: [occurrenceId, trackId, listenedMs]
+      required: [accountId, occurrenceId, trackId, listenedMs]
       properties:
+        accountId:
+          type: string
+          format: uuid
+          description: |
+            The Tanzin account the occurrence belongs to, as the reporting
+            client observed it at occurrence creation. The session identity
+            stays authoritative: a report whose account does not match the
+            signed-in session is refused, so a stale tab cannot deposit
+            another listener's occurrence after a shared-cookie sign-in.
         occurrenceId:
           type: string
           format: uuid
-          description: Client-generated identifier of this listening occurrence, reused by every retry of one report.
+          description: Client-generated identifier of this listening occurrence, reused by every retry of one report. An omitted or zero identifier is rejected.
         trackId:
           $ref: '#/components/schemas/OpaqueId'
         listenedMs:

@@ -195,10 +195,13 @@ export type SearchResponse = {
 };
 
 /**
- * Opaque state token of a playlist, computed by Tanzin from the
- * engine's change marker and ordered entries. Callers echo the
- * revision they last observed so a concurrent edit is refused instead
- * of silently overwritten. Treat it as an opaque value.
+ * Opaque state token of a playlist. Tanzin derives it as a digest of
+ * the engine's per-playlist change marker, which advances with
+ * nanosecond precision on every mutation. Callers echo the revision
+ * that accompanied the list they rendered or the draft they edited;
+ * an edit whose revision no longer matches the current state is
+ * refused with 409 instead of silently overwriting a newer order.
+ * Treat it as an opaque value.
  *
  */
 export type Revision = string;
@@ -236,15 +239,19 @@ export type PlaylistCreateRequest = {
 
 export type PlaylistRenameRequest = {
     name: string;
-    revision?: Revision;
+    revision: Revision;
 };
 
 export type PlaylistTracksRequest = {
     /**
-     * Track identifiers in the new play order. Repeats are kept as distinct entries.
+     * Track identifiers in the new play order. Repeats are kept as
+     * distinct entries. An empty array clears the playlist
+     * deliberately; an omitted or null field is rejected without any
+     * state change.
+     *
      */
     trackIds: Array<OpaqueId>;
-    revision?: Revision;
+    revision: Revision;
 };
 
 export type LikeList = {
@@ -256,7 +263,16 @@ export type LikeList = {
 
 export type PlaybackEventRequest = {
     /**
-     * Client-generated identifier of this listening occurrence, reused by every retry of one report.
+     * The Tanzin account the occurrence belongs to, as the reporting
+     * client observed it at occurrence creation. The session identity
+     * stays authoritative: a report whose account does not match the
+     * signed-in session is refused, so a stale tab cannot deposit
+     * another listener's occurrence after a shared-cookie sign-in.
+     *
+     */
+    accountId: string;
+    /**
+     * Client-generated identifier of this listening occurrence, reused by every retry of one report. An omitted or zero identifier is rejected.
      */
     occurrenceId: string;
     trackId: OpaqueId;

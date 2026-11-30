@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   createPlaylist,
   deletePlaylist,
@@ -16,10 +16,6 @@ import { apiErrorMessage, playlistDetailQuery, playlistListQuery } from '../api/
 export type PlaylistEditOutcome =
   | { ok: true; detail: PlaylistDetail }
   | { ok: false; conflict: boolean; message: string };
-
-function detailOf(queryClient: QueryClient, playlistId: string): PlaylistDetail | null {
-  return queryClient.getQueryData(playlistDetailQuery(playlistId).queryKey) ?? null;
-}
 
 async function toOutcome(
   call: () => Promise<{ data?: PlaylistDetail; error?: unknown; response?: Response }>,
@@ -51,8 +47,12 @@ export function useCreatePlaylist() {
   });
 }
 
-// Edits one playlist. The revision always comes from the cached detail, so
-// consecutive edits chain on the server state the client has actually seen.
+// Edits one playlist. Every mutating call carries the revision that
+// accompanied the rendered list or the draft being edited, not a freshly
+// read cache value: a background refetch must never silently upgrade the
+// client's observed state. A conflict surfaces as recoverable state and
+// every success writes the fresh server detail into the cache so the next
+// edit chains on what the client now sees.
 export function usePlaylistEdits(playlistId: string) {
   const queryClient = useQueryClient();
   const writeBack = (detail: PlaylistDetail) => {
@@ -61,20 +61,16 @@ export function usePlaylistEdits(playlistId: string) {
   };
 
   const rename = useMutation({
-    mutationFn: async (name: string): Promise<PlaylistEditOutcome> => {
-      const outcome = await toOutcome(() =>
-        renamePlaylist({ path: { id: playlistId }, body: { name, revision: detailOf(queryClient, playlistId)?.revision } }),
-      );
+    mutationFn: async ({ name, revision }: { name: string; revision: string }): Promise<PlaylistEditOutcome> => {
+      const outcome = await toOutcome(() => renamePlaylist({ path: { id: playlistId }, body: { name, revision } }));
       if (outcome.ok) writeBack(outcome.detail);
       return outcome;
     },
   });
 
   const setTracks = useMutation({
-    mutationFn: async (trackIds: string[]): Promise<PlaylistEditOutcome> => {
-      const outcome = await toOutcome(() =>
-        setPlaylistTracks({ path: { id: playlistId }, body: { trackIds, revision: detailOf(queryClient, playlistId)?.revision } }),
-      );
+    mutationFn: async ({ trackIds, revision }: { trackIds: string[]; revision: string }): Promise<PlaylistEditOutcome> => {
+      const outcome = await toOutcome(() => setPlaylistTracks({ path: { id: playlistId }, body: { trackIds, revision } }));
       if (outcome.ok) writeBack(outcome.detail);
       return outcome;
     },

@@ -261,6 +261,7 @@ func libraryHandler(t *testing.T, stub *subsonicStub, historyStore HistoryStore)
 		media:         newMediaProxy(stub.navClient, cfg, testLogger()),
 		artwork:       newArtworkProxy(stub.navClient, cfg, testLogger()),
 		history:       historyStore,
+		playlistEdits: newPlaylistEditLocks(),
 		logger:        testLogger(),
 	}
 	return h, token
@@ -345,7 +346,7 @@ func TestPlaylistLifecycleKeepsDuplicatesAndOrder(t *testing.T) {
 	}
 
 	ids := []string{trackOpaqueID("nd-t1"), trackOpaqueID("nd-t2"), trackOpaqueID("nd-t1")}
-	body := `{"trackIds":["` + strings.Join(ids, `","`) + `"]}`
+	body := `{"trackIds":["` + strings.Join(ids, `","`) + `"],"revision":"` + created.Revision + `"}`
 	updated := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", body))
 	if updated.TrackCount != 3 {
 		t.Fatalf("expected 3 entries with the duplicate kept, got %d", updated.TrackCount)
@@ -358,7 +359,7 @@ func TestPlaylistLifecycleKeepsDuplicatesAndOrder(t *testing.T) {
 	}
 
 	// Reorder: the duplicate moves, the count stays.
-	body = `{"trackIds":["` + strings.Join([]string{ids[2], ids[1], ids[0]}, `","`) + `"]}`
+	body = `{"trackIds":["` + strings.Join([]string{ids[2], ids[1], ids[0]}, `","`) + `"],"revision":"` + updated.Revision + `"}`
 	updated = decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", body))
 	if updated.TrackCount != 3 || updated.Tracks[2].Title != "Tideglass" {
 		t.Fatalf("unexpected order after reorder: %+v", updated.Tracks)
@@ -366,10 +367,46 @@ func TestPlaylistLifecycleKeepsDuplicatesAndOrder(t *testing.T) {
 	if !strings.HasPrefix(string(updated.Id), "pl-") {
 		t.Fatalf("playlist ids must keep the pl- prefix: %q", updated.Id)
 	}
-	// An empty list is a valid edit: it removes every entry.
-	updated = decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", `{"trackIds":[]}`))
+	// An explicit empty list is a valid edit: it removes every entry.
+	updated = decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", `{"trackIds":[],"revision":"`+updated.Revision+`"}`))
 	if updated.TrackCount != 0 {
 		t.Fatalf("empty replacement must clear the playlist, got %d", updated.TrackCount)
+	}
+
+	// An omitted or null trackIds field must never clear the playlist.
+	restored := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", `{"trackIds":["`+ids[0]+`"],"revision":"`+updated.Revision+`"}`))
+	for _, rawBody := range []string{
+		`{"revision":"` + restored.Revision + `"}`,
+		`{"trackIds":null,"revision":"` + restored.Revision + `"}`,
+	} {
+		rec := libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", rawBody)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("omitted or null trackIds must fail with 400, got %d", rec.Code)
+		}
+		current := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodGet, "/api/v1/playlists/"+string(created.Id), ""))
+		if current.TrackCount != 1 {
+			t.Fatalf("a rejected body must not change the playlist, got %d entries", current.TrackCount)
+		}
+	}
+}
+
+func TestPlaylistRenameAndEditsRequireRevision(t *testing.T) {
+	stub, _ := newLibraryStub(t)
+	h, token := libraryHandler(t, stub, newStubHistoryStore())
+
+	created := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPost, "/api/v1/playlists", `{"name":"Needs Revision"}`))
+
+	rec := libraryRequest(t, h, token, http.MethodPatch, "/api/v1/playlists/"+string(created.Id), `{"name":"No Revision"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("rename without revision must fail with 400, got %d", rec.Code)
+	}
+	rec = libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", `{"trackIds":[]}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("replacement without revision must fail with 400, got %d", rec.Code)
+	}
+	current := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodGet, "/api/v1/playlists/"+string(created.Id), ""))
+	if current.Name != "Needs Revision" || current.TrackCount != 0 {
+		t.Fatalf("rejected edits must not change the playlist: %+v", current)
 	}
 }
 
@@ -378,9 +415,9 @@ func TestPlaylistUnknownTrackFailsWithoutStateChange(t *testing.T) {
 	h, token := libraryHandler(t, stub, newStubHistoryStore())
 
 	created := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPost, "/api/v1/playlists", `{"name":"Guarded"}`))
-	libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", `{"trackIds":["`+trackOpaqueID("nd-t1")+`"]}`)
+	updated := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", `{"trackIds":["`+trackOpaqueID("nd-t1")+`"],"revision":"`+created.Revision+`"}`))
 
-	rec := libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", `{"trackIds":["`+trackOpaqueID("bogus")+`"]}`)
+	rec := libraryRequest(t, h, token, http.MethodPut, "/api/v1/playlists/"+string(created.Id)+"/tracks", `{"trackIds":["`+trackOpaqueID("bogus")+`"],"revision":"`+updated.Revision+`"}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for an unknown track, got %d", rec.Code)
 	}
@@ -399,7 +436,7 @@ func TestPlaylistRenameRevisionConflict(t *testing.T) {
 	created := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPost, "/api/v1/playlists", `{"name":"Stale"}`))
 	staleRevision := created.Revision
 
-	renamed := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPatch, "/api/v1/playlists/"+string(created.Id), `{"name":"Renamed"}`))
+	renamed := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPatch, "/api/v1/playlists/"+string(created.Id), `{"name":"Renamed","revision":"`+staleRevision+`"}`))
 	if renamed.Name != "Renamed" {
 		t.Fatalf("rename failed: %+v", renamed)
 	}
@@ -429,8 +466,8 @@ func TestPlaylistForeignOwnerIsInvisible(t *testing.T) {
 
 	for _, request := range []struct{ method, target, body string }{
 		{http.MethodGet, "/api/v1/playlists/" + string(created.Id), ""},
-		{http.MethodPatch, "/api/v1/playlists/" + string(created.Id), `{"name":"Hijack"}`},
-		{http.MethodPut, "/api/v1/playlists/" + string(created.Id) + "/tracks", `{"trackIds":[]}`},
+		{http.MethodPatch, "/api/v1/playlists/" + string(created.Id), `{"name":"Hijack","revision":"stale"}`},
+		{http.MethodPut, "/api/v1/playlists/" + string(created.Id) + "/tracks", `{"trackIds":[],"revision":"stale"}`},
 		{http.MethodDelete, "/api/v1/playlists/" + string(created.Id), ""},
 	} {
 		rec := libraryRequest(t, h, token, request.method, request.target, request.body)
@@ -504,9 +541,31 @@ func TestPlaybackEventThresholdAndDedup(t *testing.T) {
 	store := newStubHistoryStore()
 	h, token := libraryHandler(t, stub, store)
 
+	aliceID := fixtureAliceID.String()
 	post := func(index int, trackID string, listenedMs int) *httptest.ResponseRecorder {
-		body := `{"occurrenceId":"` + occurrenceID(index) + `","trackId":"` + trackID + `","listenedMs":` + strconv.Itoa(listenedMs) + `}`
+		body := `{"accountId":"` + aliceID + `","occurrenceId":"` + occurrenceID(index) + `","trackId":"` + trackID + `","listenedMs":` + strconv.Itoa(listenedMs) + `}`
 		return libraryRequest(t, h, token, http.MethodPost, "/api/v1/playback/events", body)
+	}
+	postRaw := func(rawBody string) *httptest.ResponseRecorder {
+		return libraryRequest(t, h, token, http.MethodPost, "/api/v1/playback/events", rawBody)
+	}
+
+	// An omitted or zero occurrence identifier is rejected before any
+	// upstream call or storage.
+	if rec := postRaw(`{"accountId":"` + aliceID + `","trackId":"` + trackOpaqueID("nd-t1") + `","listenedMs":30000}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("omitted occurrence identifier must fail with 400, got %d", rec.Code)
+	}
+	if rec := postRaw(`{"accountId":"` + aliceID + `","occurrenceId":"00000000-0000-0000-0000-000000000000","trackId":"` + trackOpaqueID("nd-t1") + `","listenedMs":30000}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("zero occurrence identifier must fail with 400, got %d", rec.Code)
+	}
+	if rec := postRaw(`{"occurrenceId":"` + occurrenceID(50) + `","trackId":"` + trackOpaqueID("nd-t1") + `","listenedMs":30000}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("omitted account must fail with 400, got %d", rec.Code)
+	}
+	if rec := postRaw(`{"accountId":"00000000-0000-0000-0000-000000000099","occurrenceId":"` + occurrenceID(50) + `","trackId":"` + trackOpaqueID("nd-t1") + `","listenedMs":30000}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("a mismatched account must fail with 403, got %d", rec.Code)
+	}
+	if len(store.events) != 0 {
+		t.Fatalf("rejected reports must store nothing, got %d", len(store.events))
 	}
 
 	// The 72 second track qualifies at 30 seconds; below that is refused.
@@ -641,4 +700,53 @@ func genapiOpaquePlaylist(raw string) genapi.OpaquePlaylistId {
 
 func genapiOpaqueTrack(raw string) genapi.LikeTrackId {
 	return genapi.LikeTrackId(raw)
+}
+
+// Two writers presenting the same observed revision must produce exactly
+// one accepted edit and one conflict, with the winner's contents
+// preserved. The per-playlist lock makes this deterministic regardless of
+// goroutine scheduling.
+func TestPlaylistConcurrentEditsWithSameRevisionYieldOneWinner(t *testing.T) {
+	stub, _ := newLibraryStub(t)
+	h, token := libraryHandler(t, stub, newStubHistoryStore())
+
+	created := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPost, "/api/v1/playlists", `{"name":"Race"}`))
+	observed := created.Revision
+
+	type editResult struct {
+		status int
+		name   string
+	}
+	results := make(chan editResult, 2)
+	edits := []string{"Winner A", "Winner B"}
+	for _, name := range edits {
+		go func(name string) {
+			body := `{"name":"` + name + `","revision":"` + observed + `"}`
+			rec := libraryRequest(t, h, token, http.MethodPatch, "/api/v1/playlists/"+string(created.Id), body)
+			results <- editResult{status: rec.Code, name: name}
+		}(name)
+	}
+
+	accepted := 0
+	conflicts := 0
+	winner := ""
+	for range 2 {
+		result := <-results
+		switch result.status {
+		case http.StatusOK:
+			accepted++
+			winner = result.name
+		case http.StatusConflict:
+			conflicts++
+		default:
+			t.Fatalf("unexpected edit status %d for %s", result.status, result.name)
+		}
+	}
+	if accepted != 1 || conflicts != 1 {
+		t.Fatalf("expected exactly one accepted edit and one conflict, got %d accepted and %d conflicts", accepted, conflicts)
+	}
+	current := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodGet, "/api/v1/playlists/"+string(created.Id), ""))
+	if current.Name != winner {
+		t.Fatalf("the playlist must carry the winner's contents, got %q want %q", current.Name, winner)
+	}
 }

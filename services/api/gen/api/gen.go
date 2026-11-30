@@ -308,10 +308,17 @@ type PlaybackEvent struct {
 
 // PlaybackEventRequest defines model for PlaybackEventRequest.
 type PlaybackEventRequest struct {
+	// AccountId The Tanzin account the occurrence belongs to, as the reporting
+	// client observed it at occurrence creation. The session identity
+	// stays authoritative: a report whose account does not match the
+	// signed-in session is refused, so a stale tab cannot deposit
+	// another listener's occurrence after a shared-cookie sign-in.
+	AccountId openapi_types.UUID `json:"accountId"`
+
 	// ListenedMs Accumulated playback time of this occurrence, in milliseconds, excluding paused, buffering, seeking and preloading time.
 	ListenedMs int `json:"listenedMs"`
 
-	// OccurrenceId Client-generated identifier of this listening occurrence, reused by every retry of one report.
+	// OccurrenceId Client-generated identifier of this listening occurrence, reused by every retry of one report. An omitted or zero identifier is rejected.
 	OccurrenceId openapi_types.UUID `json:"occurrenceId"`
 
 	// TrackId Opaque Tanzin resource identifier.
@@ -329,10 +336,13 @@ type PlaylistDetail struct {
 	Id   OpaqueId `json:"id"`
 	Name string   `json:"name"`
 
-	// Revision Opaque state token of a playlist, computed by Tanzin from the
-	// engine's change marker and ordered entries. Callers echo the
-	// revision they last observed so a concurrent edit is refused instead
-	// of silently overwritten. Treat it as an opaque value.
+	// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
+	// the engine's per-playlist change marker, which advances with
+	// nanosecond precision on every mutation. Callers echo the revision
+	// that accompanied the list they rendered or the draft they edited;
+	// an edit whose revision no longer matches the current state is
+	// refused with 409 instead of silently overwriting a newer order.
+	// Treat it as an opaque value.
 	Revision   Revision `json:"revision"`
 	TrackCount int      `json:"trackCount"`
 
@@ -350,11 +360,14 @@ type PlaylistList struct {
 type PlaylistRenameRequest struct {
 	Name string `json:"name"`
 
-	// Revision Opaque state token of a playlist, computed by Tanzin from the
-	// engine's change marker and ordered entries. Callers echo the
-	// revision they last observed so a concurrent edit is refused instead
-	// of silently overwritten. Treat it as an opaque value.
-	Revision *Revision `json:"revision,omitempty"`
+	// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
+	// the engine's per-playlist change marker, which advances with
+	// nanosecond precision on every mutation. Callers echo the revision
+	// that accompanied the list they rendered or the draft they edited;
+	// an edit whose revision no longer matches the current state is
+	// refused with 409 instead of silently overwriting a newer order.
+	// Treat it as an opaque value.
+	Revision Revision `json:"revision"`
 }
 
 // PlaylistSummary defines model for PlaylistSummary.
@@ -363,10 +376,13 @@ type PlaylistSummary struct {
 	Id   OpaqueId `json:"id"`
 	Name string   `json:"name"`
 
-	// Revision Opaque state token of a playlist, computed by Tanzin from the
-	// engine's change marker and ordered entries. Callers echo the
-	// revision they last observed so a concurrent edit is refused instead
-	// of silently overwritten. Treat it as an opaque value.
+	// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
+	// the engine's per-playlist change marker, which advances with
+	// nanosecond precision on every mutation. Callers echo the revision
+	// that accompanied the list they rendered or the draft they edited;
+	// an edit whose revision no longer matches the current state is
+	// refused with 409 instead of silently overwriting a newer order.
+	// Treat it as an opaque value.
 	Revision Revision `json:"revision"`
 
 	// TrackCount Number of entries including repeated occurrences.
@@ -376,13 +392,19 @@ type PlaylistSummary struct {
 
 // PlaylistTracksRequest defines model for PlaylistTracksRequest.
 type PlaylistTracksRequest struct {
-	// Revision Opaque state token of a playlist, computed by Tanzin from the
-	// engine's change marker and ordered entries. Callers echo the
-	// revision they last observed so a concurrent edit is refused instead
-	// of silently overwritten. Treat it as an opaque value.
-	Revision *Revision `json:"revision,omitempty"`
+	// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
+	// the engine's per-playlist change marker, which advances with
+	// nanosecond precision on every mutation. Callers echo the revision
+	// that accompanied the list they rendered or the draft they edited;
+	// an edit whose revision no longer matches the current state is
+	// refused with 409 instead of silently overwriting a newer order.
+	// Treat it as an opaque value.
+	Revision Revision `json:"revision"`
 
-	// TrackIds Track identifiers in the new play order. Repeats are kept as distinct entries.
+	// TrackIds Track identifiers in the new play order. Repeats are kept as
+	// distinct entries. An empty array clears the playlist
+	// deliberately; an omitted or null field is rejected without any
+	// state change.
 	TrackIds []OpaqueId `json:"trackIds"`
 }
 
@@ -405,10 +427,13 @@ type RedeemResponse struct {
 	Account Account `json:"account"`
 }
 
-// Revision Opaque state token of a playlist, computed by Tanzin from the
-// engine's change marker and ordered entries. Callers echo the
-// revision they last observed so a concurrent edit is refused instead
-// of silently overwritten. Treat it as an opaque value.
+// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
+// the engine's per-playlist change marker, which advances with
+// nanosecond precision on every mutation. Callers echo the revision
+// that accompanied the list they rendered or the draft they edited;
+// an edit whose revision no longer matches the current state is
+// refused with 409 instead of silently overwriting a newer order.
+// Treat it as an opaque value.
 type Revision = string
 
 // SearchResponse defines model for SearchResponse.

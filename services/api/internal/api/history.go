@@ -88,6 +88,25 @@ func (h *Handler) RecordPlaybackEvent(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &body, maxLoginBodyBytes) {
 		return
 	}
+	// The common decoder maps an omitted UUID field to the zero value; a
+	// report without an occurrence identifier would otherwise be accepted
+	// and stored before any validation could reject its retries.
+	if uuid.UUID(body.OccurrenceId) == uuid.Nil {
+		problem.Write(w, r, http.StatusBadRequest, "The occurrence identifier is required.")
+		return
+	}
+	// The session identity stays authoritative: the reported account only
+	// guards against a stale tab whose shared cookie now belongs to another
+	// listener. A zero account is a malformed report; a mismatched one is
+	// refused without any storage or upstream call.
+	if uuid.UUID(body.AccountId) == uuid.Nil {
+		problem.Write(w, r, http.StatusBadRequest, "The reporting account is required.")
+		return
+	}
+	if uuid.UUID(body.AccountId).String() != session.UserID {
+		problem.Write(w, r, http.StatusForbidden, "The report does not match the signed-in account.")
+		return
+	}
 
 	kind, engineID, err := navidrome.DecodeOpaqueID(string(body.TrackId))
 	if err != nil || kind != navidrome.KindTrack {

@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -63,12 +64,17 @@ func createPlaylist(t *testing.T, cookie *http.Cookie, name string) playlistDeta
 
 func setPlaylistTracks(t *testing.T, cookie *http.Cookie, playlistID string, trackIDs []string, revision string) (*http.Response, []byte) {
 	t.Helper()
-	requestBody := map[string]any{"trackIds": trackIDs}
-	if revision != "" {
-		requestBody["revision"] = revision
-	}
+	requestBody := map[string]any{"trackIds": trackIDs, "revision": revision}
 	payload, _ := json.Marshal(requestBody)
 	return authedJSON(t, http.MethodPut, "/api/v1/playlists/"+playlistID+"/tracks", cookie, payload)
+}
+
+// readRevision fetches the current revision of a playlist.
+func readRevision(t *testing.T, cookie *http.Cookie, playlistID string) string {
+	t.Helper()
+	resp, body := getPlaylist(t, cookie, playlistID)
+	expectStatus(t, resp, http.StatusOK, "read revision", body)
+	return decodePlaylist(t, body).Revision
 }
 
 func getPlaylist(t *testing.T, cookie *http.Cookie, playlistID string) (*http.Response, []byte) {
@@ -129,7 +135,7 @@ func TestPlaylistLifecycleOwnershipAndConflict(t *testing.T) {
 
 	// Duplicate entries are preserved as distinct occurrences.
 	ordered := []string{woolID, copperID, woolID, staticID}
-	resp, body := setPlaylistTracks(t, alice, created.ID, ordered, "")
+	resp, body := setPlaylistTracks(t, alice, created.ID, ordered, created.Revision)
 	expectStatus(t, resp, http.StatusOK, "set tracks", body)
 	updated := decodePlaylist(t, body)
 	if updated.TrackCount != 4 {
@@ -162,7 +168,7 @@ func TestPlaylistLifecycleOwnershipAndConflict(t *testing.T) {
 	if problem := readProblem(t, resp); problem.Status != 404 {
 		t.Fatalf("foreign read must be a problem detail, got %+v", problem)
 	}
-	resp, body = setPlaylistTracks(t, bob, created.ID, []string{copperID}, "")
+	resp, body = setPlaylistTracks(t, bob, created.ID, []string{copperID}, "stale-revision")
 	expectStatus(t, resp, http.StatusNotFound, "foreign edit", body)
 	resp, body = authedRequest(t, http.MethodDelete, "/api/v1/playlists/"+created.ID, bob, map[string]string{"Origin": allowedOrgn})
 	expectStatus(t, resp, http.StatusNotFound, "foreign delete", body)
@@ -203,6 +209,23 @@ func TestPlaylistLifecycleOwnershipAndConflict(t *testing.T) {
 	if !titlesEqual(trackTitles(recovered), []string{"Static Bouquet", "Wool and Neon"}) {
 		t.Fatalf("recovered edit not applied: %v", trackTitles(recovered))
 	}
+
+	// An omitted or null trackIds field is rejected without changing the
+	// entries, while an explicit empty array with a valid revision clears
+	// the list deliberately. Restore first so the clearing is observable.
+	resp, body = authedJSON(t, http.MethodPut, "/api/v1/playlists/"+created.ID+"/tracks", alice, []byte(`{"trackIds":null,"revision":"`+recovered.Revision+`"}`))
+	expectStatus(t, resp, http.StatusBadRequest, "null trackIds", body)
+	resp, body = authedJSON(t, http.MethodPut, "/api/v1/playlists/"+created.ID+"/tracks", alice, []byte(`{"revision":"`+recovered.Revision+`"}`))
+	expectStatus(t, resp, http.StatusBadRequest, "omitted trackIds", body)
+	resp, body = getPlaylist(t, alice, created.ID)
+	if renamed := decodePlaylist(t, body); renamed.TrackCount != 2 {
+		t.Fatalf("rejected bodies must not change the playlist, got %d entries", renamed.TrackCount)
+	}
+	resp, body = setPlaylistTracks(t, alice, created.ID, []string{}, readRevision(t, alice, created.ID))
+	expectStatus(t, resp, http.StatusOK, "deliberate clearing", body)
+	resp, body = setPlaylistTracks(t, alice, created.ID, []string{staticID, woolID}, readRevision(t, alice, created.ID))
+	expectStatus(t, resp, http.StatusOK, "restore after clearing", body)
+	recovered = decodePlaylist(t, body)
 
 	// Rename with a fresh revision; an unknown track id fails closed.
 	resp, body = authedJSON(t, http.MethodPatch, "/api/v1/playlists/"+created.ID, alice, []byte(fmt.Sprintf(`{"name":%q,"revision":%q}`, "Renamed Mix", recovered.Revision)))
@@ -303,9 +326,11 @@ func TestPlaybackEventThresholdDedupAndIsolation(t *testing.T) {
 
 	woolID := findTrack(t, alice, "Wool and Neon", "Wool and Neon")["id"].(string)
 	copperID := findTrack(t, alice, "Copper Kettle", "Copper Kettle")["id"].(string)
+	aliceID := mustAccountID(t, alice)
 
 	report := func(cookie *http.Cookie, occurrence, trackID string, listenedMs int) (*http.Response, []byte) {
 		payload, _ := json.Marshal(map[string]any{
+			"accountId":    aliceID,
 			"occurrenceId": occurrence,
 			"trackId":      trackID,
 			"listenedMs":   listenedMs,
@@ -325,24 +350,38 @@ func TestPlaybackEventThresholdDedupAndIsolation(t *testing.T) {
 		return list.Events
 	}
 
-	occurrence := "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+	occurrence := newOccurrence(t)
 
 	// Below the 30 second threshold for the 180 second track: refused.
 	resp, body := report(alice, occurrence, woolID, 5000)
 	expectStatus(t, resp, http.StatusBadRequest, "under-threshold report", body)
 	// The 15 second track qualifies at 7500 milliseconds; 7499 does not.
-	resp, body = report(alice, "3f2504e0-4f89-41d3-9a0c-0305e82c3301", copperID, 7499)
+	resp, body = report(alice, newOccurrence(t), copperID, 7499)
 	expectStatus(t, resp, http.StatusBadRequest, "short-track under-threshold", body)
 
 	// Reports require the allowed origin.
-	payload, _ := json.Marshal(map[string]any{"occurrenceId": occurrence, "trackId": woolID, "listenedMs": 31000})
+	payload, _ := json.Marshal(map[string]any{"accountId": aliceID, "occurrenceId": occurrence, "trackId": woolID, "listenedMs": 31000})
 	resp, body = doRequest(t, http.MethodPost, "/api/v1/playback/events", map[string]string{
 		"Cookie":       alice.Name + "=" + alice.Value,
 		"Content-Type": "application/json",
 	}, payload)
 	expectStatus(t, resp, http.StatusForbidden, "report without origin", body)
 
+	// An omitted or zero occurrence identifier is rejected before any
+	// upstream call or storage.
+	resp, body = authedJSON(t, http.MethodPost, "/api/v1/playback/events", alice, []byte(`{"accountId":"`+aliceID+`","trackId":"`+woolID+`","listenedMs":31000}`))
+	expectStatus(t, resp, http.StatusBadRequest, "omitted occurrence", body)
+	resp, body = authedJSON(t, http.MethodPost, "/api/v1/playback/events", alice, []byte(`{"accountId":"`+aliceID+`","occurrenceId":"00000000-0000-0000-0000-000000000000","trackId":"`+woolID+`","listenedMs":31000}`))
+	expectStatus(t, resp, http.StatusBadRequest, "zero occurrence", body)
+	// An omitted account and a mismatched one are rejected; the session
+	// identity stays authoritative.
+	resp, body = authedJSON(t, http.MethodPost, "/api/v1/playback/events", alice, []byte(`{"occurrenceId":"`+occurrence+`","trackId":"`+woolID+`","listenedMs":31000}`))
+	expectStatus(t, resp, http.StatusBadRequest, "omitted account", body)
+	resp, body = authedJSON(t, http.MethodPost, "/api/v1/playback/events", alice, []byte(`{"accountId":"00000000-0000-0000-0000-0000000000ff","occurrenceId":"`+occurrence+`","trackId":"`+woolID+`","listenedMs":31000}`))
+	expectStatus(t, resp, http.StatusForbidden, "mismatched account", body)
+
 	// A qualifying report records one event.
+	var aliceEvents []map[string]any
 	resp, body = report(alice, occurrence, woolID, 31000)
 	expectStatus(t, resp, http.StatusCreated, "qualifying report", body)
 	var event struct {
@@ -370,7 +409,7 @@ func TestPlaybackEventThresholdDedupAndIsolation(t *testing.T) {
 	if repeated.ListenedMs != 31000 {
 		t.Fatalf("duplicate report must return the stored event, got %d", repeated.ListenedMs)
 	}
-	aliceEvents := readHistory(alice, "")
+	aliceEvents = readHistory(alice, "")
 	occurrences := map[string]bool{}
 	for _, entry := range aliceEvents {
 		occurrences[entry["occurrenceId"].(string)] = true
@@ -380,18 +419,20 @@ func TestPlaybackEventThresholdDedupAndIsolation(t *testing.T) {
 	}
 
 	// A distinct occurrence is a distinct event.
-	resp, body = report(alice, "9b0f8a7c-1234-4cde-8a1b-99887b1560ac", woolID, 31500)
+	distinctOccurrence := newOccurrence(t)
+	resp, body = report(alice, distinctOccurrence, woolID, 31500)
 	expectStatus(t, resp, http.StatusCreated, "distinct occurrence", body)
 
 	// A short-track report at its own threshold qualifies.
-	resp, body = report(alice, "5f0ad6a8-9a65-4f7f-a1f6-85e5f4022f11", copperID, 7600)
+	shortOccurrence := newOccurrence(t)
+	resp, body = report(alice, shortOccurrence, copperID, 7600)
 	expectStatus(t, resp, http.StatusCreated, "short-track qualifying report", body)
 
 	// History is isolated between accounts: bob sees none of alice's events.
 	bobEvents := readHistory(bob, "")
 	for _, entry := range bobEvents {
 		id := entry["occurrenceId"].(string)
-		if id == occurrence || id == "9b0f8a7c-1234-4cde-8a1b-99887b1560ac" || id == "5f0ad6a8-9a65-4f7f-a1f6-85e5f4022f11" {
+		if id == occurrence || id == distinctOccurrence || id == shortOccurrence {
 			t.Fatalf("alice's event %s leaked into bob's history", id)
 		}
 	}
@@ -420,4 +461,108 @@ func TestPlaybackEventThresholdDedupAndIsolation(t *testing.T) {
 	// Unauthenticated reads fail like any other protected endpoint.
 	resp, body = doRequest(t, http.MethodGet, "/api/v1/me/history", nil, nil)
 	expectStatus(t, resp, http.StatusUnauthorized, "unauthenticated history", body)
+}
+
+// newOccurrence generates a fresh occurrence identifier per run so the
+// suite stays deterministic against a stack that already carries events.
+func newOccurrence(t *testing.T) string {
+	t.Helper()
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		t.Fatalf("occurrence generation: %v", err)
+	}
+	buf[6] = (buf[6] & 0x0f) | 0x40
+	buf[8] = (buf[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", buf[0:4], buf[4:6], buf[6:8], buf[8:10], buf[10:16])
+}
+
+// mustAccountID resolves the signed-in account's Tanzin identifier through
+// the identity endpoint.
+func mustAccountID(t *testing.T, cookie *http.Cookie) string {
+	t.Helper()
+	resp, body := authedRequest(t, http.MethodGet, "/api/v1/me", cookie, nil)
+	expectStatus(t, resp, http.StatusOK, "me lookup", body)
+	var me struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &me); err != nil || me.ID == "" {
+		t.Fatalf("identity lookup failed: %s", truncate(string(body)))
+	}
+	return me.ID
+}
+
+// Two writers presenting the same observed revision must yield exactly one
+// accepted edit and one recoverable conflict, with the winner's contents
+// preserved. Edits are serialized per playlist server-side.
+func TestPlaylistConcurrentEditsWithSameRevision(t *testing.T) {
+	alice := session(t, userAlice, passAlice)
+	woolID := findTrack(t, alice, "Wool and Neon", "Wool and Neon")["id"].(string)
+	copperID := findTrack(t, alice, "Copper Kettle", "Copper Kettle")["id"].(string)
+	staticID := findTrack(t, alice, "Static Bouquet", "Static Bouquet")["id"].(string)
+
+	created := createPlaylist(t, alice, "Race Mix")
+	defer func() {
+		resp, _ := authedRequest(t, http.MethodDelete, "/api/v1/playlists/"+created.ID, alice, map[string]string{"Origin": allowedOrgn})
+		if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
+			t.Logf("cleanup delete failed: %d", resp.StatusCode)
+		}
+	}()
+
+	observed := created.Revision
+	type outcome struct {
+		status int
+		tracks []string
+	}
+	results := make(chan outcome, 2)
+	edits := [][]string{
+		{woolID},
+		{copperID, staticID},
+	}
+	for _, trackIDs := range edits {
+		go func(trackIDs []string) {
+			resp, body := setPlaylistTracks(t, alice, created.ID, trackIDs, observed)
+			tracks := []string{}
+			if resp.StatusCode == http.StatusOK {
+				for _, track := range decodePlaylist(t, body).Tracks {
+					tracks = append(tracks, track.Title)
+				}
+			}
+			results <- outcome{status: resp.StatusCode, tracks: tracks}
+		}(trackIDs)
+	}
+
+	accepted := 0
+	conflicts := 0
+	var winningTracks []string
+	for range 2 {
+		result := <-results
+		switch result.status {
+		case http.StatusOK:
+			accepted++
+			winningTracks = result.tracks
+		case http.StatusConflict:
+			conflicts++
+		default:
+			t.Fatalf("unexpected edit status %d", result.status)
+		}
+	}
+	if accepted != 1 || conflicts != 1 {
+		t.Fatalf("expected one accepted edit and one conflict, got %d accepted, %d conflicts", accepted, conflicts)
+	}
+	body := getPlaylistBody(t, alice, created.ID)
+	final := decodePlaylist(t, body)
+	got := make([]string, 0, len(final.Tracks))
+	for _, track := range final.Tracks {
+		got = append(got, track.Title)
+	}
+	if strings.Join(got, ",") != strings.Join(winningTracks, ",") {
+		t.Fatalf("final contents must be the winner's order, got %v want %v", got, winningTracks)
+	}
+}
+
+func getPlaylistBody(t *testing.T, cookie *http.Cookie, playlistID string) []byte {
+	t.Helper()
+	resp, body := getPlaylist(t, cookie, playlistID)
+	expectStatus(t, resp, http.StatusOK, "read playlist", body)
+	return body
 }
