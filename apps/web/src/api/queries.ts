@@ -1,5 +1,18 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
-import { getAlbum, getArtist, getMe, getTrack, listAlbums, listArtists, search, type Problem } from './index';
+import {
+  getAlbum,
+  getArtist,
+  getMe,
+  getPlaylist,
+  getTrack,
+  listAlbums,
+  listArtists,
+  listLikedTracks,
+  listMyHistory,
+  listPlaylists,
+  search,
+  type Problem,
+} from './index';
 
 // Reads a human-facing message from a Problem response without leaking any
 // internal detail beyond what the contract already exposes.
@@ -126,6 +139,57 @@ export const searchQuery = (query: string) =>
     },
     staleTime: 30 * 1000,
     enabled: query.trim().length > 0,
+  });
+
+// Personal library state lives under the 'library' key namespace so an
+// account switch can drop it together with the catalog views.
+export const playlistListQuery = () =>
+  queryOptions({
+    queryKey: ['library', 'playlists'],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await listPlaylists({ signal });
+      if (error != null) throw new Error(apiErrorMessage(error));
+      return data?.playlists ?? [];
+    },
+    staleTime: 30 * 1000,
+  });
+
+export const playlistDetailQuery = (playlistId: string) =>
+  queryOptions({
+    queryKey: ['library', 'playlist', playlistId],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await getPlaylist({ path: { id: playlistId }, signal });
+      if (error != null) throw new Error(apiErrorMessage(error));
+      return data ?? null;
+    },
+    staleTime: 15 * 1000,
+  });
+
+export const likedTracksQuery = () =>
+  queryOptions({
+    queryKey: ['library', 'likes'],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await listLikedTracks({ signal });
+      if (error != null) throw new Error(apiErrorMessage(error));
+      return data?.tracks ?? [];
+    },
+    staleTime: 30 * 1000,
+  });
+
+export const HISTORY_PAGE_SIZE = 50;
+
+export const historyPagesQuery = () =>
+  infiniteQueryOptions({
+    queryKey: ['library', 'history', 'paged'],
+    queryFn: async ({ pageParam, signal }) => {
+      const { data, error } = await listMyHistory({ query: { limit: HISTORY_PAGE_SIZE, offset: pageParam }, signal });
+      if (error != null) throw new Error(apiErrorMessage(error));
+      return data?.events ?? [];
+    },
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.length < HISTORY_PAGE_SIZE ? undefined : allPages.length * HISTORY_PAGE_SIZE,
+    staleTime: 10 * 1000,
   });
 
 // Media URLs are session-cookie authorized; the audio element and <img>

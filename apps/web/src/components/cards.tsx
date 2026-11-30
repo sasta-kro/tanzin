@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { player } from '../player/controller';
 import { trackFromApi } from '../player/queue';
 import { albumDetailQuery } from '../api/queries';
-import type { Album, Artist } from '../api/client/types.gen';
+import type { Album, Artist, PlaylistSummary } from '../api/client/types.gen';
 import { Artwork } from './Artwork';
 import { PlayIcon } from './icons';
 
@@ -92,6 +92,28 @@ export function ArtistCard({ artist, albumArtworkId }: { artist: Artist; albumAr
       </div>
       <p className="mt-3 truncate text-sm font-semibold text-paper">{artist.name}</p>
       <p className="text-xs text-paper-faint">Artist</p>
+    </Link>
+  );
+}
+
+// A private playlist tile. The artwork of the first entry lends the tile a
+// cover when one exists; playlists without entries carry the note glyph.
+export function PlaylistCard({ playlist, artworkId }: { playlist: PlaylistSummary; artworkId?: string }) {
+  return (
+    <Link
+      to="/playlists/$playlistId"
+      params={{ playlistId: playlist.id }}
+      className="cover-card block text-center"
+      data-testid="playlist-card"
+      data-playlist-id={playlist.id}
+    >
+      <div className="cover aspect-square">
+        <Artwork opaqueId={artworkId} alt={`Playlist ${playlist.name}`} size={300} className="h-full w-full" />
+      </div>
+      <p className="mt-3 truncate text-sm font-semibold text-paper">{playlist.name}</p>
+      <p className="text-xs text-paper-faint">
+        {playlist.trackCount} {playlist.trackCount === 1 ? 'track' : 'tracks'}
+      </p>
     </Link>
   );
 }

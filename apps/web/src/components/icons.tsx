@@ -217,3 +217,71 @@ export function BrandGlyph({ size = 26, className }: IconProps) {
     </svg>
   );
 }
+
+export function HeartIcon({ size, className, filled = false }: IconProps & { filled?: boolean }) {
+  return (
+    <svg {...base(size, className)} fill={filled ? 'currentColor' : 'none'}>
+      <path d="M12 19.5c-.3 0-4.6-2.7-6.8-5.4C3.6 12.1 3.7 9.2 5.6 7.6c1.7-1.4 4.1-1.1 5.6.6l.8 1 .8-1c1.5-1.7 3.9-2 5.6-.6 1.9 1.6 2 4.5.4 6.5-2.2 2.7-6.5 5.4-6.8 5.4Z" />
+    </svg>
+  );
+}
+
+export function HomeIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M4.5 10.5 12 4l7.5 6.5" />
+      <path d="M6.5 9.5V20h11V9.5" />
+      <path d="M10 20v-5.5h4V20" />
+    </svg>
+  );
+}
+
+export function HistoryIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+    </svg>
+  );
+}
+
+export function PlaylistIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M4 6h12" />
+      <path d="M4 11h12" />
+      <path d="M4 16h8" />
+      <circle cx="17.5" cy="16.5" r="2.8" />
+      <path d="M20.3 16.5V8.5l1.7.7" />
+    </svg>
+  );
+}
+
+export function ShieldIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M12 3.5 5 6v5.5c0 4.4 3 7.6 7 9 4-1.4 7-4.6 7-9V6l-7-2.5Z" />
+    </svg>
+  );
+}
+
+export function TrashIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M5 7h14" />
+      <path d="M9 7V5h6v2" />
+      <path d="M7 7v12.5h10V7" />
+      <path d="M10.5 10.5v6" />
+      <path d="M13.5 10.5v6" />
+    </svg>
+  );
+}
+
+export function PencilIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="m5 19 .8-3.2L16.6 5a1.4 1.4 0 0 1 2 0l.4.4a1.4 1.4 0 0 1 0 2L8.2 18.2 5 19Z" />
+      <path d="m14.8 6.8 2.4 2.4" />
+    </svg>
+  );
+}

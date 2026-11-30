@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Tanzin API
-  version: 1.0.0-inc03
+  version: 1.0.0-inc04
   description: |
-    Tanzin private music service API, increment 03 scope.
+    Tanzin private music service API, increment 04 scope.
 
     Authentication uses an opaque session cookie issued by POST /api/v1/auth/login.
     Error responses use RFC 9457 Problem Details (application/problem+json).
@@ -39,6 +39,22 @@ info:
     resolves logins and redemptions case-insensitively, while stored bindings
     keep their bound spelling. Username and password length bounds throughout
     this contract are measured in Unicode characters.
+
+    Ownership. Playlists and liked tracks belong to the signed-in account.
+    The engine holds the authoritative state for both, keyed to the engine
+    username the account is bound to. Every operation authorizes against
+    that mapped owner; playlists and likes of other accounts are invisible
+    and fail like unknown resources. Play history is Tanzin-owned state in
+    PostgreSQL and never touches the engine.
+
+    Play events. A listening occurrence is one playback session of one queue
+    entry. The client generates an occurrence identifier per occurrence and
+    reports one event when the track has actually played for the shorter of
+    30 seconds or half the track duration, excluding paused, buffering,
+    seeking and preloading time. The occurrence identifier makes retries
+    idempotent: repeating a report returns the already recorded event and
+    never creates a second one. Distinct later listens of the same track are
+    separate occurrences and separate events.
 servers:
   - url: http://localhost:18080
     description: Local Compose stack entry point (Nginx)
@@ -49,6 +65,9 @@ tags:
   - name: sessions
   - name: catalog
   - name: media
+  - name: playlists
+  - name: likes
+  - name: history
 paths:
   /api/v1/auth/login:
     post:
@@ -173,6 +192,327 @@ paths:
           $ref: '#/components/responses/OriginRejected'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/me/likes:
+    get:
+      operationId: listLikedTracks
+      tags: [likes]
+      summary: Tracks liked by the authenticated account
+      description: |
+        Returns the account's liked tracks, newest liked first. The like
+        state lives in the music engine under the mapped owner.
+      responses:
+        '200':
+          description: Liked tracks of this account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LikeList'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/me/likes/{trackId}:
+    put:
+      operationId: likeTrack
+      tags: [likes]
+      summary: Like a track
+      description: |
+        Requires a request whose Origin matches the configured origins. Marks
+        the track liked for the mapped owner. Liking an already liked track
+        succeeds without a state change.
+      parameters:
+        - $ref: '#/components/parameters/LikeTrackId'
+      responses:
+        '204':
+          description: Track is liked
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+    delete:
+      operationId: unlikeTrack
+      tags: [likes]
+      summary: Remove a track from the liked tracks
+      description: |
+        Requires a request whose Origin matches the configured origins.
+        Unliking a track that is not liked succeeds without a state change.
+      parameters:
+        - $ref: '#/components/parameters/LikeTrackId'
+      responses:
+        '204':
+          description: Track is no longer liked
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/me/history:
+    get:
+      operationId: listMyHistory
+      tags: [history]
+      summary: Listening history of the authenticated account
+      description: |
+        Returns the account's play events, newest first. History is
+        Tanzin-owned state and is scoped to the signed-in account only.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of events. Values above 200 are clamped.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          description: Number of events to skip for continuation paging.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100000
+            default: 0
+      responses:
+        '200':
+          description: Play events of this account, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryResponse'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+  /api/v1/playback/events:
+    post:
+      operationId: recordPlaybackEvent
+      tags: [history]
+      summary: Record one qualifying listening occurrence
+      description: |
+        Requires a request whose Origin matches the configured origins and a
+        JSON body. Records one play event for the reported occurrence. The
+        report is accepted only when the reported playback time meets the
+        qualifying threshold for the track, the shorter of 30 seconds or
+        half the track duration, so preloading, seeking and skipped plays
+        cannot become events. The first accepted report returns 201 and the
+        recorded event. Repeating the same occurrence identifier returns 200
+        with the already recorded event and stores nothing new, so retries
+        are idempotent. Occurrence identifiers are per account; the same
+        identifier sent for another account is a distinct occurrence.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaybackEventRequest'
+      responses:
+        '201':
+          description: Play event recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaybackEvent'
+        '200':
+          description: Occurrence already recorded; the stored event is returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaybackEvent'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/playlists:
+    get:
+      operationId: listPlaylists
+      tags: [playlists]
+      summary: Private playlists of the authenticated account
+      description: |
+        Returns the playlists owned by the mapped owner, most recently
+        changed first. Playlists of other accounts are never listed.
+      responses:
+        '200':
+          description: Playlists of this account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistList'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+    post:
+      operationId: createPlaylist
+      tags: [playlists]
+      summary: Create a private playlist
+      description: |
+        Requires a request whose Origin matches the configured origins and a
+        JSON body. Creates an empty playlist owned by the mapped owner.
+        Playlist names need not be unique.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaylistCreateRequest'
+      responses:
+        '201':
+          description: Playlist created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistDetail'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/playlists/{id}:
+    get:
+      operationId: getPlaylist
+      tags: [playlists]
+      summary: One private playlist with its ordered entries
+      description: |
+        Returns the playlist with its entries in play order. Each occurrence
+        is a distinct entry, so a track that appears twice is listed twice.
+        Playlists of other accounts fail like unknown resources with 404.
+      parameters:
+        - $ref: '#/components/parameters/OpaquePlaylistId'
+      responses:
+        '200':
+          description: Playlist with its ordered entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistDetail'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '404':
+          $ref: '#/components/responses/PlaylistNotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+    patch:
+      operationId: renamePlaylist
+      tags: [playlists]
+      summary: Rename a private playlist
+      description: |
+        Requires a request whose Origin matches the configured origins and a
+        JSON body. Renames the owned playlist. When the request carries a
+        revision that no longer matches the current playlist state, the
+        rename is refused with 409 without any state change; the caller
+        recovers by reading the current playlist and reapplying.
+      parameters:
+        - $ref: '#/components/parameters/OpaquePlaylistId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaylistRenameRequest'
+      responses:
+        '200':
+          description: Renamed playlist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistDetail'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '404':
+          $ref: '#/components/responses/PlaylistNotFound'
+        '409':
+          $ref: '#/components/responses/PlaylistConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+    delete:
+      operationId: deletePlaylist
+      tags: [playlists]
+      summary: Delete a private playlist
+      description: |
+        Requires a request whose Origin matches the configured origins.
+        Deletes the owned playlist and its entries. Deleting an unknown or
+        foreign playlist fails with 404.
+      parameters:
+        - $ref: '#/components/parameters/OpaquePlaylistId'
+      responses:
+        '204':
+          description: Playlist deleted
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '404':
+          $ref: '#/components/responses/PlaylistNotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/playlists/{id}/tracks:
+    put:
+      operationId: setPlaylistTracks
+      tags: [playlists]
+      summary: Replace the ordered entries of a private playlist
+      description: |
+        Requires a request whose Origin matches the configured origins and a
+        JSON body. Replaces the playlist entries with the given ordered track
+        list. The list carries track identifiers in play order; repeating an
+        identifier keeps a distinct entry per occurrence, so adding,
+        removing and reordering are all expressed as one new ordered list.
+        Unknown track identifiers fail without any state change. When the
+        request carries a revision that no longer matches the current
+        playlist state, the edit is refused with 409 without any state
+        change; the caller recovers by reading the current playlist and
+        reapplying its intended edit on the fresh order.
+      parameters:
+        - $ref: '#/components/parameters/OpaquePlaylistId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaylistTracksRequest'
+      responses:
+        '200':
+          description: Playlist entries replaced
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistDetail'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '404':
+          $ref: '#/components/responses/PlaylistNotFound'
+        '409':
+          $ref: '#/components/responses/PlaylistConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
   /api/v1/invitations/redeem:
     post:
       operationId: redeemInvitation
@@ -886,11 +1226,25 @@ components:
       description: Opaque Tanzin artist or album identifier whose artwork is requested.
       schema:
         $ref: '#/components/schemas/OpaqueId'
+    OpaquePlaylistId:
+      name: id
+      in: path
+      required: true
+      description: Opaque Tanzin playlist identifier obtained from the playlist endpoints.
+      schema:
+        $ref: '#/components/schemas/OpaqueId'
+    LikeTrackId:
+      name: trackId
+      in: path
+      required: true
+      description: Opaque Tanzin track identifier to like or unlike.
+      schema:
+        $ref: '#/components/schemas/OpaqueId'
   schemas:
     OpaqueId:
       type: string
       description: Opaque Tanzin resource identifier.
-      pattern: '^(tr|ar|al)-[A-Za-z0-9_-]{1,400}$'
+      pattern: '^(tr|ar|al|pl)-[A-Za-z0-9_-]{1,400}$'
     LoginRequest:
       type: object
       required: [username, password]
@@ -1209,6 +1563,140 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Album'
+    Revision:
+      type: string
+      description: |
+        Opaque state token of a playlist, computed by Tanzin from the
+        engine's change marker and ordered entries. Callers echo the
+        revision they last observed so a concurrent edit is refused instead
+        of silently overwritten. Treat it as an opaque value.
+      maxLength: 128
+    PlaylistSummary:
+      type: object
+      required: [id, name, trackCount, revision, updatedAt]
+      properties:
+        id:
+          $ref: '#/components/schemas/OpaqueId'
+        name:
+          type: string
+        trackCount:
+          type: integer
+          description: Number of entries including repeated occurrences.
+        revision:
+          $ref: '#/components/schemas/Revision'
+        updatedAt:
+          type: string
+          format: date-time
+    PlaylistList:
+      type: object
+      required: [playlists]
+      properties:
+        playlists:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlaylistSummary'
+    PlaylistDetail:
+      type: object
+      required: [id, name, trackCount, revision, updatedAt, tracks]
+      properties:
+        id:
+          $ref: '#/components/schemas/OpaqueId'
+        name:
+          type: string
+        trackCount:
+          type: integer
+        revision:
+          $ref: '#/components/schemas/Revision'
+        updatedAt:
+          type: string
+          format: date-time
+        tracks:
+          type: array
+          description: Entries in play order; repeated tracks stay distinct entries.
+          items:
+            $ref: '#/components/schemas/Track'
+    PlaylistCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+      additionalProperties: false
+    PlaylistRenameRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        revision:
+          $ref: '#/components/schemas/Revision'
+      additionalProperties: false
+    PlaylistTracksRequest:
+      type: object
+      required: [trackIds]
+      properties:
+        trackIds:
+          type: array
+          description: Track identifiers in the new play order. Repeats are kept as distinct entries.
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/OpaqueId'
+        revision:
+          $ref: '#/components/schemas/Revision'
+      additionalProperties: false
+    LikeList:
+      type: object
+      required: [tracks]
+      properties:
+        tracks:
+          type: array
+          description: Liked tracks, newest liked first.
+          items:
+            $ref: '#/components/schemas/Track'
+    PlaybackEventRequest:
+      type: object
+      required: [occurrenceId, trackId, listenedMs]
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+          description: Client-generated identifier of this listening occurrence, reused by every retry of one report.
+        trackId:
+          $ref: '#/components/schemas/OpaqueId'
+        listenedMs:
+          type: integer
+          description: Accumulated playback time of this occurrence, in milliseconds, excluding paused, buffering, seeking and preloading time.
+          minimum: 0
+          maximum: 86400000
+      additionalProperties: false
+    PlaybackEvent:
+      type: object
+      required: [occurrenceId, occurredAt, track, listenedMs]
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+          description: When the qualifying threshold was reached and the event was recorded.
+        track:
+          $ref: '#/components/schemas/Track'
+        listenedMs:
+          type: integer
+          description: Reported accumulated playback time of the occurrence in milliseconds.
+    HistoryResponse:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlaybackEvent'
     Problem:
       type: object
       description: RFC 9457 Problem Details.
@@ -1283,6 +1771,18 @@ components:
             $ref: '#/components/schemas/Problem'
     CatalogNotFound:
       description: Unknown or malformed artist, album, track or artwork identifier
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PlaylistNotFound:
+      description: Unknown, malformed or foreign playlist identifier
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PlaylistConflict:
+      description: The playlist changed after the revision the request carried
       content:
         application/problem+json:
           schema:

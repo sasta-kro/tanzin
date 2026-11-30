@@ -21,6 +21,20 @@ type Invitation struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
+type PlayEvent struct {
+	ID              int64
+	UserID          string
+	OccurrenceID    string
+	TrackID         string
+	TrackTitle      string
+	TrackArtist     string
+	TrackAlbum      string
+	TrackDurationMs int32
+	ListenedMs      int32
+	OccurredAt      time.Time
+	CreatedAt       time.Time
+}
+
 type Session struct {
 	ID        string
 	UserID    string

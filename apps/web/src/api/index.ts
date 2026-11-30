@@ -7,16 +7,24 @@ import {
   getAlbum as getAlbumSdk,
   getArtist as getArtistSdk,
   getMe as getMeSdk,
+  getPlaylist as getPlaylistSdk,
   getTrack as getTrackSdk,
   listAlbums as listAlbumsSdk,
   listArtists as listArtistsSdk,
+  listLikedTracks as listLikedTracksSdk,
+  listMyHistory as listMyHistorySdk,
+  listPlaylists as listPlaylistsSdk,
   search as searchSdk,
   type GetAlbumData,
   type GetArtistData,
   type GetMeData,
+  type GetPlaylistData,
   type GetTrackData,
   type ListAlbumsData,
   type ListArtistsData,
+  type ListLikedTracksData,
+  type ListMyHistoryData,
+  type ListPlaylistsData,
   type Options,
   type SearchData,
 } from './client';
@@ -90,6 +98,22 @@ export function getTrack(options: WithSignal<Options<GetTrackData, false>>) {
 
 export function search(options: WithSignal<Options<SearchData, false>>) {
   return searchSdk<false>(options as Options<SearchData, false>);
+}
+
+export function listPlaylists(options?: WithSignal<Options<ListPlaylistsData, false>>) {
+  return listPlaylistsSdk<false>(options as Options<ListPlaylistsData, false>);
+}
+
+export function getPlaylist(options: WithSignal<Options<GetPlaylistData, false>>) {
+  return getPlaylistSdk<false>(options as Options<GetPlaylistData, false>);
+}
+
+export function listLikedTracks(options?: WithSignal<Options<ListLikedTracksData, false>>) {
+  return listLikedTracksSdk<false>(options as Options<ListLikedTracksData, false>);
+}
+
+export function listMyHistory(options?: WithSignal<Options<ListMyHistoryData, false>>) {
+  return listMyHistorySdk<false>(options as Options<ListMyHistoryData, false>);
 }
 
 export * from './client';

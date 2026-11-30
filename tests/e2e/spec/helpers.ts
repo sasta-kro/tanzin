@@ -7,6 +7,7 @@ export const ORIGIN = 'http://localhost:18080';
 export const ADMIN = { username: 'admin', password: 'tanzin-admin-local' };
 export const ALICE = { username: 'alice', password: 'tanzin-alice-local' };
 export const DAVE = { username: 'dave', password: 'tanzin-dave-local' };
+export const BOB = { username: 'bob', password: 'tanzin-bob-local' };
 
 const repoRoot = new URL('../../..', import.meta.url).pathname;
 
@@ -65,6 +66,63 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+// Removes one account's Tanzin row through the same controlled operator SQL
+// path, so a browser journey that creates the account through the admin UI
+// starts from a clean slate on reused stacks.
+export function deleteAccountRow(username: string): void {
+  const sql = `DELETE FROM users WHERE navidrome_username = '${username}';`;
+  execFileSync(
+    'docker',
+    [
+      'compose',
+      '-f',
+      repoRoot + 'compose.yml',
+      'exec',
+      '-T',
+      'postgres',
+      'psql',
+      '-U',
+      'tanzin',
+      '-d',
+      'tanzin',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-c',
+      sql,
+    ],
+    { stdio: 'pipe' },
+  );
+}
+
+// Clears the listening history of the named fixture accounts through the
+// same controlled operator SQL path, so history journeys measure only the
+// events they create themselves.
+export function clearPlayEvents(usernames: string[]): void {
+  const list = usernames.map((username) => `'${username}'`).join(', ');
+  const sql = `DELETE FROM play_events WHERE user_id IN (SELECT id FROM users WHERE navidrome_username IN (${list}));`;
+  execFileSync(
+    'docker',
+    [
+      'compose',
+      '-f',
+      repoRoot + 'compose.yml',
+      'exec',
+      '-T',
+      'postgres',
+      'psql',
+      '-U',
+      'tanzin',
+      '-d',
+      'tanzin',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-c',
+      sql,
+    ],
+    { stdio: 'pipe' },
+  );
 }
 
 // Rate-limited calls retry until the per-minute window clears; other runs on

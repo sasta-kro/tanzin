@@ -21,6 +21,7 @@ import (
 	"tanzin/api/internal/api"
 	"tanzin/api/internal/auth"
 	"tanzin/api/internal/config"
+	"tanzin/api/internal/history"
 	"tanzin/api/internal/httpx"
 	"tanzin/api/internal/navidrome"
 )
@@ -60,7 +61,8 @@ func run() error {
 
 	store := auth.NewStore(pool, cfg.SessionTTL)
 	accountStore := accounts.NewStore(pool, store, auth.NewToken)
-	handler := api.NewHandler(cfg, store, accountStore, nav, nav, pool, logger)
+	historyStore := history.NewStore(pool)
+	handler := api.NewHandler(cfg, store, accountStore, nav, nav, pool, historyStore, logger)
 	mw := &httpx.Middleware{Logger: logger, TrustedProxyCIDRs: cfg.TrustedProxyCIDRs}
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,

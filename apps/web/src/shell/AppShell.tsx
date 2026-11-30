@@ -4,8 +4,18 @@ import { useQuery } from '@tanstack/react-query';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { meQuery } from '../api/queries';
-import { useSignOut } from '../session/session';
-import { BrandGlyph, LibraryIcon, LogoutIcon, QueueIcon, SearchIcon } from '../components/icons';
+import { consumeIntentionalSignOut, useSignOut } from '../session/session';
+import {
+  BrandGlyph,
+  HeartIcon,
+  HistoryIcon,
+  HomeIcon,
+  LibraryIcon,
+  LogoutIcon,
+  QueueIcon,
+  SearchIcon,
+  ShieldIcon,
+} from '../components/icons';
 import { PlayerBar } from '../components/PlayerBar';
 import type { User } from '../api/client/types.gen';
 
@@ -34,7 +44,7 @@ function NavItem({
   testid,
   active,
 }: {
-  to: '/' | '/search' | '/queue';
+  to: '/' | '/library' | '/liked' | '/history' | '/admin' | '/search' | '/queue';
   label: string;
   icon: React.ReactNode;
   testid: string;
@@ -66,7 +76,14 @@ function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: numbe
         </div>
       </div>
       <nav className="flex flex-col gap-1 px-3" aria-label="Catalog">
-        <NavItem to="/" label="Library" icon={<LibraryIcon />} testid="nav-library" active={pathname === '/'} />
+        <NavItem to="/" label="Home" icon={<HomeIcon />} testid="nav-home" active={pathname === '/'} />
+        <NavItem
+          to="/library"
+          label="Library"
+          icon={<LibraryIcon />}
+          testid="nav-library"
+          active={pathname === '/library'}
+        />
         <NavItem to="/search" label="Search" icon={<SearchIcon />} testid="nav-search" active={pathname === '/search'} />
         <NavItem
           to="/queue"
@@ -75,6 +92,13 @@ function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: numbe
           testid="nav-queue"
           active={pathname === '/queue'}
         />
+      </nav>
+      <nav className="mt-6 flex flex-col gap-1 px-3" aria-label="Personal">
+        <NavItem to="/liked" label="Liked tracks" icon={<HeartIcon />} testid="nav-liked" active={pathname === '/liked'} />
+        <NavItem to="/history" label="History" icon={<HistoryIcon />} testid="nav-history" active={pathname === '/history'} />
+        {user.role === 'admin' ? (
+          <NavItem to="/admin" label="Admin" icon={<ShieldIcon />} testid="nav-admin" active={pathname === '/admin'} />
+        ) : null}
       </nav>
       <div className="mt-auto border-t border-white/8 p-4">
         <p className="truncate text-sm font-semibold text-paper" data-testid="sidebar-user-name">
@@ -122,7 +146,8 @@ function BottomNav({ pathname }: { pathname: string }) {
     <nav className="flex items-stretch border-t border-white/8 bg-ink-900/95 backdrop-blur md:hidden" aria-label="Primary">
       {(
         [
-          { to: '/', label: 'Library', icon: <LibraryIcon />, testid: 'nav-library' },
+          { to: '/', label: 'Home', icon: <HomeIcon />, testid: 'nav-home' },
+          { to: '/library', label: 'Library', icon: <LibraryIcon />, testid: 'nav-library' },
           { to: '/search', label: 'Search', icon: <SearchIcon />, testid: 'nav-search' },
           { to: '/queue', label: 'Queue', icon: <QueueIcon />, testid: 'nav-queue' },
         ] as const
@@ -171,12 +196,17 @@ export function AppShell() {
     mainRef.current?.scrollTo({ top: 0 });
   }, [pathname]);
 
-  // A session that expires mid-use flips the identity to signed-out; the
-  // shell recovers visibly by returning to the sign-in view.
+  // A session that expires mid-use or an explicit sign-out flips the
+  // identity to signed-out; the shell recovers visibly by returning to the
+  // sign-in view with the matching explanation.
   useEffect(() => {
     if (user === null) {
       player.handleSessionLost();
-      void navigate({ to: '/login', search: { reason: 'expired' }, replace: true });
+      void navigate({
+        to: '/login',
+        search: { reason: consumeIntentionalSignOut() ? 'signedout' : 'expired' },
+        replace: true,
+      });
     }
   }, [user, navigate]);
 

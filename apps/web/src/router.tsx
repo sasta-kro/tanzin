@@ -11,7 +11,12 @@ import { queryClient } from './queryClient';
 import { AppShell } from './shell/AppShell';
 import { LoginPage } from './routes/login';
 import { RedeemPage } from './routes/redeem';
+import { HomePage } from './routes/home';
 import { LibraryPage } from './routes/library';
+import { LikedPage } from './routes/liked';
+import { HistoryPage } from './routes/history';
+import { PlaylistPage } from './routes/playlist';
+import { AdminPage } from './routes/admin';
 import { SearchPage } from './routes/search';
 import { ArtistPage } from './routes/artist';
 import { AlbumPage } from './routes/album';
@@ -72,10 +77,43 @@ const protectedRoute = createRoute({
   component: AppShell,
 });
 
-const libraryRoute = createRoute({
+const homeRoute = createRoute({
   getParentRoute: () => protectedRoute,
   path: '/',
+  component: HomePage,
+});
+
+const libraryRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/library',
   component: LibraryPage,
+});
+
+const likedRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/liked',
+  component: LikedPage,
+});
+
+const historyRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/history',
+  component: HistoryPage,
+});
+
+const playlistRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/playlists/$playlistId',
+  component: function PlaylistEntry() {
+    const { playlistId } = playlistRoute.useParams();
+    return <PlaylistPage playlistId={playlistId} />;
+  },
+});
+
+const adminRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/admin',
+  component: AdminPage,
 });
 
 const searchSearch = (search: Record<string, unknown>): { q?: string } => ({
@@ -119,7 +157,12 @@ const queueRoute = createRoute({
 // Each addChildren call returns the parent with its children registered in
 // the types the router depends on; the bare routes lose that registration.
 const protectedTree = protectedRoute.addChildren([
+  homeRoute,
   libraryRoute,
+  likedRoute,
+  historyRoute,
+  playlistRoute,
+  adminRoute,
   searchRoute,
   artistRoute,
   albumRoute,
