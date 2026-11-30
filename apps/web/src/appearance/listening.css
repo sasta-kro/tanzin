@@ -177,7 +177,7 @@ a.header-icon {
 }
 
 .featured-album {
-  --hero-image: url('../assets/sakura-dusk.webp');
+  --hero-image: url('../assets/rose-dusk.webp');
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;

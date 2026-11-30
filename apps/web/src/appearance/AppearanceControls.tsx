@@ -29,7 +29,7 @@ function useAppearance() {
 }
 
 const palettes: { value: Palette; label: string; description: string }[] = [
-  { value: 'sakura', label: 'Sakura', description: 'Cherry pink and muted gold' },
+  { value: 'sakura', label: 'Rose', description: 'Warm pink and muted gold' },
   { value: 'lavender', label: 'Lavender', description: 'Soft purple and buttercream' },
 ];
 const modes: { value: Mode; label: string }[] = [
