@@ -141,7 +141,8 @@ func (q *Queries) GetAccountById(ctx context.Context, id string) (GetAccountById
 const getUserByNavidromeUsername = `-- name: GetUserByNavidromeUsername :one
 SELECT id, navidrome_username, display_name, role, status, credential_epoch, created_at
 FROM users
-WHERE LOWER(navidrome_username) = LOWER($1)
+WHERE translate(navidrome_username, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz') =
+      translate($1, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
 LIMIT 1
 `
 
@@ -159,8 +160,8 @@ type GetUserByNavidromeUsernameRow struct {
 // NOCASE, so Tanzin resolves logins against the folded spelling while the
 // stored binding keeps its bound form. The folded unique index backs this
 // scan.
-func (q *Queries) GetUserByNavidromeUsername(ctx context.Context, lower string) (GetUserByNavidromeUsernameRow, error) {
-	row := q.db.QueryRow(ctx, getUserByNavidromeUsername, lower)
+func (q *Queries) GetUserByNavidromeUsername(ctx context.Context, translate string) (GetUserByNavidromeUsernameRow, error) {
+	row := q.db.QueryRow(ctx, getUserByNavidromeUsername, translate)
 	var i GetUserByNavidromeUsernameRow
 	err := row.Scan(
 		&i.ID,

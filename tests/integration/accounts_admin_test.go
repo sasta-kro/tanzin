@@ -202,6 +202,15 @@ func TestUsernameCaseCollisionIsRefused(t *testing.T) {
 	resp, body = redeem(t, token, "DAVE", passDave)
 	expectStatus(t, resp, http.StatusOK, "case-folded redemption", body)
 	resetPendingAccount(t, userDave)
+
+	// The engine leaves non-ASCII letters untouched.
+	for _, username := range []string{"case-Ä-probe", "case-ä-probe"} {
+		deleteProbeBinding(t, username)
+		defer deleteProbeBinding(t, username)
+		payload, _ := json.Marshal(map[string]string{"username": username, "displayName": "Case Probe"})
+		resp, body := doRequest(t, http.MethodPost, "/api/v1/admin/accounts", adminJSONHeaders(adminCookie), payload)
+		expectStatus(t, resp, http.StatusCreated, "distinct non-ASCII binding", body)
+	}
 }
 
 // Username and password bounds are measured in Unicode characters, so a
@@ -236,14 +245,16 @@ func TestUsernameLengthMetricIsUnicodeRunes(t *testing.T) {
 	deleteProbeBinding(t, sixtyFourRunes)
 }
 
-// Databases migrated from increment 01 carry activated state: seeded active
-// and disabled rows have activated_at set, so their reenablement restores
-// active status; invitation fixtures reset to the never-activated state.
-func TestMigrationBackfillsActivationState(t *testing.T) {
+// The fixture state distinguishes approved accounts from a disabled account
+// that has never activated.
+func TestFixtureActivationState(t *testing.T) {
 	out := composePSQL(t, `SELECT navidrome_username || '=' || coalesce(activated_at::date::text, 'null') FROM users ORDER BY navidrome_username;`)
-	for _, want := range []string{"admin=", "alice=", "bob=", "carol="} {
+	for _, want := range []string{"admin=", "alice=", "bob="} {
 		if !containsJSONString([]byte(out), want) || containsJSONString([]byte(out), want+"null") {
 			t.Fatalf("seeded account %s must carry activation state, got %q", want, out)
 		}
+	}
+	if !strings.Contains(out, "carol=null") {
+		t.Fatalf("unapproved fixture must have no activation history, got %q", out)
 	}
 }

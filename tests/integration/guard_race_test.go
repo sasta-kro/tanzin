@@ -63,20 +63,18 @@ func copyRaceScript(t *testing.T, localPath, containerPath string) {
 func startRaceScript(t *testing.T, containerScript, containerDone string) {
 	t.Helper()
 	cmd := composeExec(t, "exec", "-T", "postgres", "sh", "-c",
-		fmt.Sprintf("psql -U tanzin -d tanzin -v ON_ERROR_STOP=1 -A -t -f %s >/tmp/race.out.%s 2>&1; touch %s",
-			containerScript, filepath.Base(containerScript), containerDone))
+		fmt.Sprintf("PGAPPNAME=%s psql -U tanzin -d tanzin -v ON_ERROR_STOP=1 -A -t -f %s >/tmp/race.out.%s 2>&1; touch %s",
+			filepath.Base(containerScript), containerScript, filepath.Base(containerScript), containerDone))
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting race script %s: %v", containerScript, err)
 	}
 	t.Cleanup(func() {
+		// Roll back only the backend opened for this named test script.
+		_, _ = composeExec(t, "exec", "-T", "postgres", "psql", "-U", "tanzin", "-d", "tanzin", "-c",
+			fmt.Sprintf("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND application_name = '%s';",
+				filepath.Base(containerScript))).Output()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		// Killing the exec client does not reliably stop the container-side
-		// process. A parked race transaction that survived the test would
-		// commit its epoch bump minutes later and corrupt the state later
-		// tests rely on, so kill it and roll it back explicitly.
-		_, _ = composeExec(t, "exec", "-T", "postgres", "sh", "-c",
-			"pkill -f 'race-a' 2>/dev/null; pkill -f 'race-b' 2>/dev/null; true").Output()
 	})
 }
 
@@ -134,9 +132,8 @@ WHERE datname = 'tanzin' AND pid <> pg_backend_pid() AND query LIKE '%%%s%%'
 }
 
 // The guarded session insert must serialize with lifecycle writes so no stale
-// session survives either interleaving. The statement below mirrors the
-// generated CreateSessionForUserState query, including its FOR SHARE row
-// lock, and runs against the live PostgreSQL of the fixture stack.
+// session survives either interleaving. The sqlc source statement runs
+// against the live PostgreSQL of the fixture stack.
 //
 // Order A: the rotation commits first; the blocked autocommit guard insert,
 // which mirrors the real login statement, re-checks the updated row under the
@@ -158,12 +155,23 @@ func TestLoginGuardSerializesWithLifecycleWrites(t *testing.T) {
 		t.Fatalf("reading epoch %q: %v", epochRow, err)
 	}
 
+	source, err := os.ReadFile(filepath.Join(composeDir(t), "services/api/db/queries/sessions.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, statements, found := strings.Cut(string(source), "-- name: CreateSessionForUserState :execrows\n")
+	if !found {
+		t.Fatal("CreateSessionForUserState query missing")
+	}
+	guard, _, _ := strings.Cut(statements, "\n-- name:")
 	guardedInsert := func(sessionID string, pinEpoch int64) string {
-		return fmt.Sprintf(`INSERT INTO sessions (id, user_id, token_hash, expires_at)
-SELECT '%s', u.id, '%s-hash', now() + interval '1 hour'
-FROM users AS u
-WHERE u.id = '%s' AND u.status = 'active' AND u.credential_epoch = %d
-FOR SHARE OF u;`, sessionID, sessionID, daveID, pinEpoch)
+		return strings.NewReplacer(
+			"sqlc.arg('session_id')", "'"+sessionID+"'",
+			"sqlc.arg('user_id')", "'"+daveID+"'",
+			"sqlc.arg('token_hash')", "'"+sessionID+"-hash'",
+			"sqlc.arg('expires_at')", "now() + interval '1 hour'",
+			"sqlc.arg('credential_epoch')", fmt.Sprint(pinEpoch),
+		).Replace(guard)
 	}
 
 	// Order A: rotation holds the row lock and parks before its sweep until
@@ -179,16 +187,16 @@ COMMIT;
 	copyRaceScript(t, filepath.Join(scratchDir, "race-a-guard.sql"), "/tmp/race-a-guard.sql")
 	t.Cleanup(func() {
 		_, _ = composeExec(t, "exec", "-T", "postgres", "sh", "-c",
-			"rm -f /tmp/race-a-*.sql /tmp/race-a-go /tmp/race-a-done /tmp/race-b-*.sql /tmp/race-b-go /tmp/race-b-done /tmp/race.out.*").Output()
+			"rm -f /tmp/race-a-*.sql /tmp/race-a-go /tmp/race-a-*-done /tmp/race-b-*.sql /tmp/race-b-go /tmp/race-b-*-done /tmp/race.out.*").Output()
 	})
 
-	startRaceScript(t, "/tmp/race-a-rotation.sql", "/tmp/race-a-done")
+	startRaceScript(t, "/tmp/race-a-rotation.sql", "/tmp/race-a-rotation-done")
 	waitForBackend(t, "credential_epoch = credential_epoch + 100", "idle in transaction", "", 15*time.Second)
-	startRaceScript(t, "/tmp/race-a-guard.sql", "/tmp/race-a-done")
+	startRaceScript(t, "/tmp/race-a-guard.sql", "/tmp/race-a-guard-done")
 	waitForBackend(t, "guard-race-a-probe-hash", "active", "Lock", 15*time.Second)
 	touchRaceFlag(t, "/tmp/race-a-go")
 
-	waitForRaceFlag(t, "/tmp/race-a-done", 20*time.Second)
+	waitForRaceFlag(t, "/tmp/race-a-guard-done", 20*time.Second)
 	count := composePSQL(t, `SELECT count(*) FROM sessions WHERE id = 'guard-race-a-probe';`)
 	if strings.TrimSpace(count) != "0" {
 		t.Fatalf("order A must not insert a stale session, found %s rows", count)
@@ -209,13 +217,13 @@ COMMIT;
 	copyRaceScript(t, filepath.Join(scratchDir, "race-b-guard.sql"), "/tmp/race-b-guard.sql")
 	copyRaceScript(t, filepath.Join(scratchDir, "race-b-rotation.sql"), "/tmp/race-b-rotation.sql")
 
-	startRaceScript(t, "/tmp/race-b-guard.sql", "/tmp/race-b-done")
+	startRaceScript(t, "/tmp/race-b-guard.sql", "/tmp/race-b-guard-done")
 	waitForBackend(t, "guard-race-b-probe-hash", "idle in transaction", "", 15*time.Second)
-	startRaceScript(t, "/tmp/race-b-rotation.sql", "/tmp/race-b-done")
+	startRaceScript(t, "/tmp/race-b-rotation.sql", "/tmp/race-b-rotation-done")
 	waitForBackend(t, "credential_epoch = credential_epoch + 200", "active", "Lock", 15*time.Second)
 	touchRaceFlag(t, "/tmp/race-b-go")
 
-	waitForRaceFlag(t, "/tmp/race-b-done", 20*time.Second)
+	waitForRaceFlag(t, "/tmp/race-b-rotation-done", 20*time.Second)
 	revoked := composePSQL(t, `SELECT revoked_at IS NOT NULL FROM sessions WHERE id = 'guard-race-b-probe';`)
 	if strings.TrimSpace(revoked) != "t" {
 		t.Fatalf("order B stale session must be revoked by the rotation sweep, got %q", revoked)

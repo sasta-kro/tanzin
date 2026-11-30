@@ -200,8 +200,17 @@ func toAPIAccount(account accounts.Account) genapi.Account {
 	}
 }
 
-// trimUsername normalizes the engine username field: surrounding whitespace
-// is not part of an identity.
+// foldEngineUsername follows the engine's SQLite NOCASE comparison.
+func foldEngineUsername(username string) string {
+	return strings.Map(func(letter rune) rune {
+		if 'A' <= letter && letter <= 'Z' {
+			return letter + ('a' - 'A')
+		}
+		return letter
+	}, username)
+}
+
+// trimUsername removes surrounding whitespace from an input username.
 func trimUsername(raw string) string {
 	return strings.TrimSpace(raw)
 }

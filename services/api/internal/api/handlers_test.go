@@ -46,7 +46,7 @@ func newStubStore(users map[string]db.User) *stubStore {
 // query: ASCII case differences resolve to the bound account.
 func (s *stubStore) GetUserByNavidromeUsername(_ context.Context, username string) (db.User, error) {
 	for bound, user := range s.users {
-		if strings.EqualFold(bound, username) {
+		if foldEngineUsername(bound) == foldEngineUsername(username) {
 			return user, nil
 		}
 	}

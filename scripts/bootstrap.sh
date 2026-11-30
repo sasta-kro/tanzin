@@ -74,15 +74,13 @@ echo "==> seeding Tanzin identities in PostgreSQL"
 # development fixtures. Dave and erin stay outside this seed: they are the
 # invitation fixtures, and their Tanzin rows are created through the admin API
 # and reset by the integration tests, mirroring the real onboarding flow.
-# Seeded rows are previously activated accounts (active or disabled), so
-# activated_at is set and their reenablement restores active status, matching
-# the migration backfill applied to pre-existing databases.
+# Set activation history for the approved fixtures. Carol has never activated.
 $COMPOSE exec -T postgres psql -U tanzin -d tanzin -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO users (id, navidrome_username, display_name, role, status, activated_at) VALUES
     (gen_random_uuid(), 'admin', 'Tanzin Admin', 'admin', 'active', now()),
     (gen_random_uuid(), 'alice', 'Alice Listener', 'listener', 'active', now()),
     (gen_random_uuid(), 'bob', 'Bob Listener', 'listener', 'active', now()),
-    (gen_random_uuid(), 'carol', 'Carol Unapproved', 'listener', 'disabled', now())
+    (gen_random_uuid(), 'carol', 'Carol Unapproved', 'listener', 'disabled', NULL)
 ON CONFLICT (navidrome_username) DO NOTHING;
 SQL
 

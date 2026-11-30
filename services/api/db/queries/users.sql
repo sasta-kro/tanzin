@@ -5,7 +5,8 @@
 -- scan.
 SELECT id, navidrome_username, display_name, role, status, credential_epoch, created_at
 FROM users
-WHERE LOWER(navidrome_username) = LOWER($1)
+WHERE translate(navidrome_username, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz') =
+      translate($1, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
 LIMIT 1;
 
 -- name: GetAccountById :one

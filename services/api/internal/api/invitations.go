@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -183,7 +182,7 @@ func (h *Handler) RedeemInvitation(w http.ResponseWriter, r *http.Request) {
 		h.mapStoreProblem(w, r, err, "Invitation not found.")
 		return
 	}
-	if !strings.EqualFold(username, body.Username) {
+	if foldEngineUsername(username) != foldEngineUsername(body.Username) {
 		problem.Write(w, r, http.StatusUnauthorized, "Credential does not match the invited account.")
 		return
 	}
