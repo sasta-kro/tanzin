@@ -217,6 +217,11 @@ type CreateAccountRequest struct {
 	Username string `json:"username"`
 }
 
+// HistoryResponse defines model for HistoryResponse.
+type HistoryResponse struct {
+	Events []PlaybackEvent `json:"events"`
+}
+
 // Invitation defines model for Invitation.
 type Invitation struct {
 	AccountId  openapi_types.UUID `json:"accountId"`
@@ -270,6 +275,12 @@ type InvitationRedeemRequest struct {
 	Username string `json:"username"`
 }
 
+// LikeList defines model for LikeList.
+type LikeList struct {
+	// Tracks Liked tracks, newest liked first.
+	Tracks []Track `json:"tracks"`
+}
+
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
 	Password string `json:"password"`
@@ -283,6 +294,119 @@ type LoginResponse struct {
 
 // OpaqueId Opaque Tanzin resource identifier.
 type OpaqueId = string
+
+// PlaybackEvent defines model for PlaybackEvent.
+type PlaybackEvent struct {
+	// ListenedMs Reported accumulated playback time of the occurrence in milliseconds.
+	ListenedMs int `json:"listenedMs"`
+
+	// OccurredAt When the qualifying threshold was reached and the event was recorded.
+	OccurredAt   time.Time          `json:"occurredAt"`
+	OccurrenceId openapi_types.UUID `json:"occurrenceId"`
+	Track        Track              `json:"track"`
+}
+
+// PlaybackEventRequest defines model for PlaybackEventRequest.
+type PlaybackEventRequest struct {
+	// AccountId The Tanzin account the occurrence belongs to, as the reporting
+	// client observed it at occurrence creation. The session identity
+	// stays authoritative: a report whose account does not match the
+	// signed-in session is refused, so a stale tab cannot deposit
+	// another listener's occurrence after a shared-cookie sign-in.
+	AccountId openapi_types.UUID `json:"accountId"`
+
+	// ListenedMs Accumulated playback time of this occurrence, in milliseconds, excluding paused, buffering, seeking and preloading time.
+	ListenedMs int `json:"listenedMs"`
+
+	// OccurrenceId Client-generated identifier of this listening occurrence, reused by every retry of one report. An omitted or zero identifier is rejected.
+	OccurrenceId openapi_types.UUID `json:"occurrenceId"`
+
+	// TrackId Opaque Tanzin resource identifier.
+	TrackId OpaqueId `json:"trackId"`
+}
+
+// PlaylistCreateRequest defines model for PlaylistCreateRequest.
+type PlaylistCreateRequest struct {
+	Name string `json:"name"`
+}
+
+// PlaylistDetail defines model for PlaylistDetail.
+type PlaylistDetail struct {
+	// Id Opaque Tanzin resource identifier.
+	Id   OpaqueId `json:"id"`
+	Name string   `json:"name"`
+
+	// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
+	// the engine's per-playlist change marker, which advances with
+	// nanosecond precision on every mutation. Callers echo the revision
+	// that accompanied the list they rendered or the draft they edited;
+	// an edit whose revision no longer matches the current state is
+	// refused with 409 instead of silently overwriting a newer order.
+	// Treat it as an opaque value.
+	Revision   Revision `json:"revision"`
+	TrackCount int      `json:"trackCount"`
+
+	// Tracks Entries in play order; repeated tracks stay distinct entries.
+	Tracks    []Track   `json:"tracks"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// PlaylistList defines model for PlaylistList.
+type PlaylistList struct {
+	Playlists []PlaylistSummary `json:"playlists"`
+}
+
+// PlaylistRenameRequest defines model for PlaylistRenameRequest.
+type PlaylistRenameRequest struct {
+	Name string `json:"name"`
+
+	// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
+	// the engine's per-playlist change marker, which advances with
+	// nanosecond precision on every mutation. Callers echo the revision
+	// that accompanied the list they rendered or the draft they edited;
+	// an edit whose revision no longer matches the current state is
+	// refused with 409 instead of silently overwriting a newer order.
+	// Treat it as an opaque value.
+	Revision Revision `json:"revision"`
+}
+
+// PlaylistSummary defines model for PlaylistSummary.
+type PlaylistSummary struct {
+	// Id Opaque Tanzin resource identifier.
+	Id   OpaqueId `json:"id"`
+	Name string   `json:"name"`
+
+	// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
+	// the engine's per-playlist change marker, which advances with
+	// nanosecond precision on every mutation. Callers echo the revision
+	// that accompanied the list they rendered or the draft they edited;
+	// an edit whose revision no longer matches the current state is
+	// refused with 409 instead of silently overwriting a newer order.
+	// Treat it as an opaque value.
+	Revision Revision `json:"revision"`
+
+	// TrackCount Number of entries including repeated occurrences.
+	TrackCount int       `json:"trackCount"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+// PlaylistTracksRequest defines model for PlaylistTracksRequest.
+type PlaylistTracksRequest struct {
+	// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
+	// the engine's per-playlist change marker, which advances with
+	// nanosecond precision on every mutation. Callers echo the revision
+	// that accompanied the list they rendered or the draft they edited;
+	// an edit whose revision no longer matches the current state is
+	// refused with 409 instead of silently overwriting a newer order.
+	// Treat it as an opaque value.
+	Revision Revision `json:"revision"`
+
+	// TrackIds Track identifiers in the new play order. Repeats are kept as
+	// distinct entries. An empty array clears the playlist
+	// deliberately; an omitted or null field is rejected without any
+	// state change.
+	TrackIds []OpaqueId `json:"trackIds"`
+}
 
 // Problem RFC 9457 Problem Details.
 type Problem struct {
@@ -302,6 +426,15 @@ type Problem struct {
 type RedeemResponse struct {
 	Account Account `json:"account"`
 }
+
+// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
+// the engine's per-playlist change marker, which advances with
+// nanosecond precision on every mutation. Callers echo the revision
+// that accompanied the list they rendered or the draft they edited;
+// an edit whose revision no longer matches the current state is
+// refused with 409 instead of silently overwriting a newer order.
+// Treat it as an opaque value.
+type Revision = string
 
 // SearchResponse defines model for SearchResponse.
 type SearchResponse struct {
@@ -363,6 +496,9 @@ type AccountId = openapi_types.UUID
 // InvitationId defines model for InvitationId.
 type InvitationId = openapi_types.UUID
 
+// LikeTrackId Opaque Tanzin resource identifier.
+type LikeTrackId = OpaqueId
+
 // OpaqueAlbumId Opaque Tanzin resource identifier.
 type OpaqueAlbumId = OpaqueId
 
@@ -371,6 +507,9 @@ type OpaqueArtistId = OpaqueId
 
 // OpaqueArtworkId Opaque Tanzin resource identifier.
 type OpaqueArtworkId = OpaqueId
+
+// OpaquePlaylistId Opaque Tanzin resource identifier.
+type OpaquePlaylistId = OpaqueId
 
 // OpaqueTrackId Opaque Tanzin resource identifier.
 type OpaqueTrackId = OpaqueId
@@ -395,6 +534,12 @@ type NotFound = Problem
 
 // OriginRejected RFC 9457 Problem Details.
 type OriginRejected = Problem
+
+// PlaylistConflict RFC 9457 Problem Details.
+type PlaylistConflict = Problem
+
+// PlaylistNotFound RFC 9457 Problem Details.
+type PlaylistNotFound = Problem
 
 // RateLimited RFC 9457 Problem Details.
 type RateLimited = Problem
@@ -429,6 +574,15 @@ type ListArtistsParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Offset Number of artists to skip for continuation paging.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// ListMyHistoryParams defines parameters for ListMyHistory.
+type ListMyHistoryParams struct {
+	// Limit Maximum number of events. Values above 200 are clamped.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset Number of events to skip for continuation paging.
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
@@ -467,6 +621,18 @@ type LoginJSONRequestBody = LoginRequest
 
 // RedeemInvitationJSONRequestBody defines body for RedeemInvitation for application/json ContentType.
 type RedeemInvitationJSONRequestBody = InvitationRedeemRequest
+
+// RecordPlaybackEventJSONRequestBody defines body for RecordPlaybackEvent for application/json ContentType.
+type RecordPlaybackEventJSONRequestBody = PlaybackEventRequest
+
+// CreatePlaylistJSONRequestBody defines body for CreatePlaylist for application/json ContentType.
+type CreatePlaylistJSONRequestBody = PlaylistCreateRequest
+
+// RenamePlaylistJSONRequestBody defines body for RenamePlaylist for application/json ContentType.
+type RenamePlaylistJSONRequestBody = PlaylistRenameRequest
+
+// SetPlaylistTracksJSONRequestBody defines body for SetPlaylistTracks for application/json ContentType.
+type SetPlaylistTracksJSONRequestBody = PlaylistTracksRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -527,6 +693,18 @@ type ServerInterface interface {
 	// GetMe Identity of the authenticated account
 	// (GET /api/v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// ListMyHistory Listening history of the authenticated account
+	// (GET /api/v1/me/history)
+	ListMyHistory(w http.ResponseWriter, r *http.Request, params ListMyHistoryParams)
+	// ListLikedTracks Tracks liked by the authenticated account
+	// (GET /api/v1/me/likes)
+	ListLikedTracks(w http.ResponseWriter, r *http.Request)
+	// UnlikeTrack Remove a track from the liked tracks
+	// (DELETE /api/v1/me/likes/{trackId})
+	UnlikeTrack(w http.ResponseWriter, r *http.Request, trackId LikeTrackId)
+	// LikeTrack Like a track
+	// (PUT /api/v1/me/likes/{trackId})
+	LikeTrack(w http.ResponseWriter, r *http.Request, trackId LikeTrackId)
 	// ListMySessions Active sessions of the authenticated account
 	// (GET /api/v1/me/sessions)
 	ListMySessions(w http.ResponseWriter, r *http.Request)
@@ -539,6 +717,27 @@ type ServerInterface interface {
 	// GetTrackMedia Stream the original bytes of a track
 	// (GET /api/v1/media/tracks/{id})
 	GetTrackMedia(w http.ResponseWriter, r *http.Request, id OpaqueId, params GetTrackMediaParams)
+	// RecordPlaybackEvent Record one qualifying listening occurrence
+	// (POST /api/v1/playback/events)
+	RecordPlaybackEvent(w http.ResponseWriter, r *http.Request)
+	// ListPlaylists Private playlists of the authenticated account
+	// (GET /api/v1/playlists)
+	ListPlaylists(w http.ResponseWriter, r *http.Request)
+	// CreatePlaylist Create a private playlist
+	// (POST /api/v1/playlists)
+	CreatePlaylist(w http.ResponseWriter, r *http.Request)
+	// DeletePlaylist Delete a private playlist
+	// (DELETE /api/v1/playlists/{id})
+	DeletePlaylist(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId)
+	// GetPlaylist One private playlist with its ordered entries
+	// (GET /api/v1/playlists/{id})
+	GetPlaylist(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId)
+	// RenamePlaylist Rename a private playlist
+	// (PATCH /api/v1/playlists/{id})
+	RenamePlaylist(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId)
+	// SetPlaylistTracks Replace the ordered entries of a private playlist
+	// (PUT /api/v1/playlists/{id}/tracks)
+	SetPlaylistTracks(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId)
 	// Search Bounded search over the shared catalog
 	// (GET /api/v1/search)
 	Search(w http.ResponseWriter, r *http.Request, params SearchParams)
@@ -664,6 +863,30 @@ func (_ Unimplemented) GetMe(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListMyHistory Listening history of the authenticated account
+// (GET /api/v1/me/history)
+func (_ Unimplemented) ListMyHistory(w http.ResponseWriter, r *http.Request, params ListMyHistoryParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListLikedTracks Tracks liked by the authenticated account
+// (GET /api/v1/me/likes)
+func (_ Unimplemented) ListLikedTracks(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UnlikeTrack Remove a track from the liked tracks
+// (DELETE /api/v1/me/likes/{trackId})
+func (_ Unimplemented) UnlikeTrack(w http.ResponseWriter, r *http.Request, trackId LikeTrackId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// LikeTrack Like a track
+// (PUT /api/v1/me/likes/{trackId})
+func (_ Unimplemented) LikeTrack(w http.ResponseWriter, r *http.Request, trackId LikeTrackId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListMySessions Active sessions of the authenticated account
 // (GET /api/v1/me/sessions)
 func (_ Unimplemented) ListMySessions(w http.ResponseWriter, r *http.Request) {
@@ -685,6 +908,48 @@ func (_ Unimplemented) GetArtwork(w http.ResponseWriter, r *http.Request, id Opa
 // GetTrackMedia Stream the original bytes of a track
 // (GET /api/v1/media/tracks/{id})
 func (_ Unimplemented) GetTrackMedia(w http.ResponseWriter, r *http.Request, id OpaqueId, params GetTrackMediaParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RecordPlaybackEvent Record one qualifying listening occurrence
+// (POST /api/v1/playback/events)
+func (_ Unimplemented) RecordPlaybackEvent(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListPlaylists Private playlists of the authenticated account
+// (GET /api/v1/playlists)
+func (_ Unimplemented) ListPlaylists(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreatePlaylist Create a private playlist
+// (POST /api/v1/playlists)
+func (_ Unimplemented) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeletePlaylist Delete a private playlist
+// (DELETE /api/v1/playlists/{id})
+func (_ Unimplemented) DeletePlaylist(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetPlaylist One private playlist with its ordered entries
+// (GET /api/v1/playlists/{id})
+func (_ Unimplemented) GetPlaylist(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RenamePlaylist Rename a private playlist
+// (PATCH /api/v1/playlists/{id})
+func (_ Unimplemented) RenamePlaylist(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetPlaylistTracks Replace the ordered entries of a private playlist
+// (PUT /api/v1/playlists/{id}/tracks)
+func (_ Unimplemented) SetPlaylistTracks(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1169,6 +1434,118 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// ListMyHistory operation middleware
+func (siw *ServerInterfaceWrapper) ListMyHistory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMyHistoryParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMyHistory(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListLikedTracks operation middleware
+func (siw *ServerInterfaceWrapper) ListLikedTracks(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListLikedTracks(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnlikeTrack operation middleware
+func (siw *ServerInterfaceWrapper) UnlikeTrack(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "trackId" -------------
+	var trackId LikeTrackId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "trackId", chi.URLParam(r, "trackId"), &trackId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "trackId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnlikeTrack(w, r, trackId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// LikeTrack operation middleware
+func (siw *ServerInterfaceWrapper) LikeTrack(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "trackId" -------------
+	var trackId LikeTrackId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "trackId", chi.URLParam(r, "trackId"), &trackId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "trackId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.LikeTrack(w, r, trackId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMySessions operation middleware
 func (siw *ServerInterfaceWrapper) ListMySessions(w http.ResponseWriter, r *http.Request) {
 
@@ -1284,6 +1661,152 @@ func (siw *ServerInterfaceWrapper) GetTrackMedia(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetTrackMedia(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RecordPlaybackEvent operation middleware
+func (siw *ServerInterfaceWrapper) RecordPlaybackEvent(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecordPlaybackEvent(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPlaylists operation middleware
+func (siw *ServerInterfaceWrapper) ListPlaylists(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPlaylists(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreatePlaylist operation middleware
+func (siw *ServerInterfaceWrapper) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreatePlaylist(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeletePlaylist operation middleware
+func (siw *ServerInterfaceWrapper) DeletePlaylist(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaquePlaylistId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeletePlaylist(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPlaylist operation middleware
+func (siw *ServerInterfaceWrapper) GetPlaylist(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaquePlaylistId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPlaylist(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenamePlaylist operation middleware
+func (siw *ServerInterfaceWrapper) RenamePlaylist(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaquePlaylistId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenamePlaylist(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetPlaylistTracks operation middleware
+func (siw *ServerInterfaceWrapper) SetPlaylistTracks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaquePlaylistId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetPlaylistTracks(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1493,6 +2016,39 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/me/sessions/{sessionId}", wrapper.RevokeMySession)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/me/likes", wrapper.ListLikedTracks)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/me/likes/{trackId}", wrapper.UnlikeTrack)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/me/likes/{trackId}", wrapper.LikeTrack)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/me/history", wrapper.ListMyHistory)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/playback/events", wrapper.RecordPlaybackEvent)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/playlists", wrapper.ListPlaylists)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/playlists", wrapper.CreatePlaylist)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/playlists/{id}", wrapper.DeletePlaylist)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/playlists/{id}", wrapper.GetPlaylist)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/playlists/{id}", wrapper.RenamePlaylist)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/playlists/{id}/tracks", wrapper.SetPlaylistTracks)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/invitations/redeem", wrapper.RedeemInvitation)

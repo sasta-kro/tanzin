@@ -11,12 +11,16 @@ import { queryClient } from './queryClient';
 import { AppShell } from './shell/AppShell';
 import { LoginPage } from './routes/login';
 import { RedeemPage } from './routes/redeem';
+import { HomePage } from './routes/home';
 import { LibraryPage } from './routes/library';
+import { LikedPage } from './routes/liked';
+import { HistoryPage } from './routes/history';
+import { PlaylistPage } from './routes/playlist';
+import { AdminPage } from './routes/admin';
 import { SearchPage } from './routes/search';
 import { ArtistPage } from './routes/artist';
 import { AlbumPage } from './routes/album';
 import { NowPlayingPage } from './routes/queue';
-import { HomePage } from './routes/home';
 import { SettingsPage } from './routes/settings';
 
 interface RouterContext {
@@ -92,6 +96,33 @@ const settingsRoute = createRoute({
   component: SettingsPage,
 });
 
+const likedRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/liked',
+  component: LikedPage,
+});
+
+const historyRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/history',
+  component: HistoryPage,
+});
+
+const playlistRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/playlists/$playlistId',
+  component: function PlaylistEntry() {
+    const { playlistId } = playlistRoute.useParams();
+    return <PlaylistPage playlistId={playlistId} />;
+  },
+});
+
+const adminRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/admin',
+  component: AdminPage,
+});
+
 const searchSearch = (search: Record<string, unknown>): { q?: string } => ({
   q: typeof search.q === 'string' ? search.q : undefined,
 });
@@ -135,6 +166,10 @@ const queueRoute = createRoute({
 const protectedTree = protectedRoute.addChildren([
   homeRoute,
   libraryRoute,
+  likedRoute,
+  historyRoute,
+  playlistRoute,
+  adminRoute,
   searchRoute,
   artistRoute,
   albumRoute,

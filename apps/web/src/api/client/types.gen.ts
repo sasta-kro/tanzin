@@ -195,6 +195,111 @@ export type SearchResponse = {
 };
 
 /**
+ * Opaque state token of a playlist. Tanzin derives it as a digest of
+ * the engine's per-playlist change marker, which advances with
+ * nanosecond precision on every mutation. Callers echo the revision
+ * that accompanied the list they rendered or the draft they edited;
+ * an edit whose revision no longer matches the current state is
+ * refused with 409 instead of silently overwriting a newer order.
+ * Treat it as an opaque value.
+ *
+ */
+export type Revision = string;
+
+export type PlaylistSummary = {
+    id: OpaqueId;
+    name: string;
+    /**
+     * Number of entries including repeated occurrences.
+     */
+    trackCount: number;
+    revision: Revision;
+    updatedAt: string;
+};
+
+export type PlaylistList = {
+    playlists: Array<PlaylistSummary>;
+};
+
+export type PlaylistDetail = {
+    id: OpaqueId;
+    name: string;
+    trackCount: number;
+    revision: Revision;
+    updatedAt: string;
+    /**
+     * Entries in play order; repeated tracks stay distinct entries.
+     */
+    tracks: Array<Track>;
+};
+
+export type PlaylistCreateRequest = {
+    name: string;
+};
+
+export type PlaylistRenameRequest = {
+    name: string;
+    revision: Revision;
+};
+
+export type PlaylistTracksRequest = {
+    /**
+     * Track identifiers in the new play order. Repeats are kept as
+     * distinct entries. An empty array clears the playlist
+     * deliberately; an omitted or null field is rejected without any
+     * state change.
+     *
+     */
+    trackIds: Array<OpaqueId>;
+    revision: Revision;
+};
+
+export type LikeList = {
+    /**
+     * Liked tracks, newest liked first.
+     */
+    tracks: Array<Track>;
+};
+
+export type PlaybackEventRequest = {
+    /**
+     * The Tanzin account the occurrence belongs to, as the reporting
+     * client observed it at occurrence creation. The session identity
+     * stays authoritative: a report whose account does not match the
+     * signed-in session is refused, so a stale tab cannot deposit
+     * another listener's occurrence after a shared-cookie sign-in.
+     *
+     */
+    accountId: string;
+    /**
+     * Client-generated identifier of this listening occurrence, reused by every retry of one report. An omitted or zero identifier is rejected.
+     */
+    occurrenceId: string;
+    trackId: OpaqueId;
+    /**
+     * Accumulated playback time of this occurrence, in milliseconds, excluding paused, buffering, seeking and preloading time.
+     */
+    listenedMs: number;
+};
+
+export type PlaybackEvent = {
+    occurrenceId: string;
+    /**
+     * When the qualifying threshold was reached and the event was recorded.
+     */
+    occurredAt: string;
+    track: Track;
+    /**
+     * Reported accumulated playback time of the occurrence in milliseconds.
+     */
+    listenedMs: number;
+};
+
+export type HistoryResponse = {
+    events: Array<PlaybackEvent>;
+};
+
+/**
  * RFC 9457 Problem Details.
  */
 export type Problem = {
@@ -246,6 +351,16 @@ export type OpaqueTrackId = OpaqueId;
  * Opaque Tanzin artist or album identifier whose artwork is requested.
  */
 export type OpaqueArtworkId = OpaqueId;
+
+/**
+ * Opaque Tanzin playlist identifier obtained from the playlist endpoints.
+ */
+export type OpaquePlaylistId = OpaqueId;
+
+/**
+ * Opaque Tanzin track identifier to like or unlike.
+ */
+export type LikeTrackId = OpaqueId;
 
 export type LoginData = {
     body: LoginRequest;
@@ -408,6 +523,456 @@ export type RevokeMySessionResponses = {
 };
 
 export type RevokeMySessionResponse = RevokeMySessionResponses[keyof RevokeMySessionResponses];
+
+export type ListLikedTracksData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/me/likes';
+};
+
+export type ListLikedTracksErrors = {
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type ListLikedTracksError = ListLikedTracksErrors[keyof ListLikedTracksErrors];
+
+export type ListLikedTracksResponses = {
+    /**
+     * Liked tracks of this account
+     */
+    200: LikeList;
+};
+
+export type ListLikedTracksResponse = ListLikedTracksResponses[keyof ListLikedTracksResponses];
+
+export type UnlikeTrackData = {
+    body?: never;
+    path: {
+        /**
+         * Opaque Tanzin track identifier to like or unlike.
+         */
+        trackId: OpaqueId;
+    };
+    query?: never;
+    url: '/api/v1/me/likes/{trackId}';
+};
+
+export type UnlikeTrackErrors = {
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Request from an origin outside the configured origins, or with no Origin header
+     */
+    403: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type UnlikeTrackError = UnlikeTrackErrors[keyof UnlikeTrackErrors];
+
+export type UnlikeTrackResponses = {
+    /**
+     * Track is no longer liked
+     */
+    204: void;
+};
+
+export type UnlikeTrackResponse = UnlikeTrackResponses[keyof UnlikeTrackResponses];
+
+export type LikeTrackData = {
+    body?: never;
+    path: {
+        /**
+         * Opaque Tanzin track identifier to like or unlike.
+         */
+        trackId: OpaqueId;
+    };
+    query?: never;
+    url: '/api/v1/me/likes/{trackId}';
+};
+
+export type LikeTrackErrors = {
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Request from an origin outside the configured origins, or with no Origin header
+     */
+    403: Problem;
+    /**
+     * Unknown or malformed artist, album, track or artwork identifier
+     */
+    404: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type LikeTrackError = LikeTrackErrors[keyof LikeTrackErrors];
+
+export type LikeTrackResponses = {
+    /**
+     * Track is liked
+     */
+    204: void;
+};
+
+export type LikeTrackResponse = LikeTrackResponses[keyof LikeTrackResponses];
+
+export type ListMyHistoryData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Maximum number of events. Values above 200 are clamped.
+         */
+        limit?: number;
+        /**
+         * Number of events to skip for continuation paging.
+         */
+        offset?: number;
+    };
+    url: '/api/v1/me/history';
+};
+
+export type ListMyHistoryErrors = {
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+};
+
+export type ListMyHistoryError = ListMyHistoryErrors[keyof ListMyHistoryErrors];
+
+export type ListMyHistoryResponses = {
+    /**
+     * Play events of this account, newest first
+     */
+    200: HistoryResponse;
+};
+
+export type ListMyHistoryResponse = ListMyHistoryResponses[keyof ListMyHistoryResponses];
+
+export type RecordPlaybackEventData = {
+    body: PlaybackEventRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/playback/events';
+};
+
+export type RecordPlaybackEventErrors = {
+    /**
+     * Malformed or invalid request
+     */
+    400: Problem;
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Request from an origin outside the configured origins, or with no Origin header
+     */
+    403: Problem;
+    /**
+     * Unknown or malformed artist, album, track or artwork identifier
+     */
+    404: Problem;
+    /**
+     * Request body is not declared as application/json
+     */
+    415: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type RecordPlaybackEventError = RecordPlaybackEventErrors[keyof RecordPlaybackEventErrors];
+
+export type RecordPlaybackEventResponses = {
+    /**
+     * Occurrence already recorded; the stored event is returned
+     */
+    200: PlaybackEvent;
+    /**
+     * Play event recorded
+     */
+    201: PlaybackEvent;
+};
+
+export type RecordPlaybackEventResponse = RecordPlaybackEventResponses[keyof RecordPlaybackEventResponses];
+
+export type ListPlaylistsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/playlists';
+};
+
+export type ListPlaylistsErrors = {
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type ListPlaylistsError = ListPlaylistsErrors[keyof ListPlaylistsErrors];
+
+export type ListPlaylistsResponses = {
+    /**
+     * Playlists of this account
+     */
+    200: PlaylistList;
+};
+
+export type ListPlaylistsResponse = ListPlaylistsResponses[keyof ListPlaylistsResponses];
+
+export type CreatePlaylistData = {
+    body: PlaylistCreateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/playlists';
+};
+
+export type CreatePlaylistErrors = {
+    /**
+     * Malformed or invalid request
+     */
+    400: Problem;
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Request from an origin outside the configured origins, or with no Origin header
+     */
+    403: Problem;
+    /**
+     * Request body is not declared as application/json
+     */
+    415: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type CreatePlaylistError = CreatePlaylistErrors[keyof CreatePlaylistErrors];
+
+export type CreatePlaylistResponses = {
+    /**
+     * Playlist created
+     */
+    201: PlaylistDetail;
+};
+
+export type CreatePlaylistResponse = CreatePlaylistResponses[keyof CreatePlaylistResponses];
+
+export type DeletePlaylistData = {
+    body?: never;
+    path: {
+        /**
+         * Opaque Tanzin playlist identifier obtained from the playlist endpoints.
+         */
+        id: OpaqueId;
+    };
+    query?: never;
+    url: '/api/v1/playlists/{id}';
+};
+
+export type DeletePlaylistErrors = {
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Request from an origin outside the configured origins, or with no Origin header
+     */
+    403: Problem;
+    /**
+     * Unknown, malformed or foreign playlist identifier
+     */
+    404: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type DeletePlaylistError = DeletePlaylistErrors[keyof DeletePlaylistErrors];
+
+export type DeletePlaylistResponses = {
+    /**
+     * Playlist deleted
+     */
+    204: void;
+};
+
+export type DeletePlaylistResponse = DeletePlaylistResponses[keyof DeletePlaylistResponses];
+
+export type GetPlaylistData = {
+    body?: never;
+    path: {
+        /**
+         * Opaque Tanzin playlist identifier obtained from the playlist endpoints.
+         */
+        id: OpaqueId;
+    };
+    query?: never;
+    url: '/api/v1/playlists/{id}';
+};
+
+export type GetPlaylistErrors = {
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Unknown, malformed or foreign playlist identifier
+     */
+    404: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type GetPlaylistError = GetPlaylistErrors[keyof GetPlaylistErrors];
+
+export type GetPlaylistResponses = {
+    /**
+     * Playlist with its ordered entries
+     */
+    200: PlaylistDetail;
+};
+
+export type GetPlaylistResponse = GetPlaylistResponses[keyof GetPlaylistResponses];
+
+export type RenamePlaylistData = {
+    body: PlaylistRenameRequest;
+    path: {
+        /**
+         * Opaque Tanzin playlist identifier obtained from the playlist endpoints.
+         */
+        id: OpaqueId;
+    };
+    query?: never;
+    url: '/api/v1/playlists/{id}';
+};
+
+export type RenamePlaylistErrors = {
+    /**
+     * Malformed or invalid request
+     */
+    400: Problem;
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Request from an origin outside the configured origins, or with no Origin header
+     */
+    403: Problem;
+    /**
+     * Unknown, malformed or foreign playlist identifier
+     */
+    404: Problem;
+    /**
+     * The playlist changed after the revision the request carried
+     */
+    409: Problem;
+    /**
+     * Request body is not declared as application/json
+     */
+    415: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type RenamePlaylistError = RenamePlaylistErrors[keyof RenamePlaylistErrors];
+
+export type RenamePlaylistResponses = {
+    /**
+     * Renamed playlist
+     */
+    200: PlaylistDetail;
+};
+
+export type RenamePlaylistResponse = RenamePlaylistResponses[keyof RenamePlaylistResponses];
+
+export type SetPlaylistTracksData = {
+    body: PlaylistTracksRequest;
+    path: {
+        /**
+         * Opaque Tanzin playlist identifier obtained from the playlist endpoints.
+         */
+        id: OpaqueId;
+    };
+    query?: never;
+    url: '/api/v1/playlists/{id}/tracks';
+};
+
+export type SetPlaylistTracksErrors = {
+    /**
+     * Malformed or invalid request
+     */
+    400: Problem;
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Request from an origin outside the configured origins, or with no Origin header
+     */
+    403: Problem;
+    /**
+     * Unknown, malformed or foreign playlist identifier
+     */
+    404: Problem;
+    /**
+     * The playlist changed after the revision the request carried
+     */
+    409: Problem;
+    /**
+     * Request body is not declared as application/json
+     */
+    415: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type SetPlaylistTracksError = SetPlaylistTracksErrors[keyof SetPlaylistTracksErrors];
+
+export type SetPlaylistTracksResponses = {
+    /**
+     * Playlist entries replaced
+     */
+    200: PlaylistDetail;
+};
+
+export type SetPlaylistTracksResponse = SetPlaylistTracksResponses[keyof SetPlaylistTracksResponses];
 
 export type RedeemInvitationData = {
     body: InvitationRedeemRequest;

@@ -3,9 +3,18 @@ import { Link, Outlet, useCanGoBack, useNavigate, useRouter, useRouterState } fr
 import { useQuery } from '@tanstack/react-query';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
-import { meQuery } from '../api/queries';
-import { useSignOut } from '../session/session';
-import { BrandGlyph, LibraryIcon, LogoutIcon, QueueIcon, SearchIcon } from '../components/icons';
+import { meQuery, playlistListQuery } from '../api/queries';
+import { consumeIntentionalSignOut, useSignOut } from '../session/session';
+import {
+  BrandGlyph,
+  HeartIcon,
+  HistoryIcon,
+  LibraryIcon,
+  LogoutIcon,
+  QueueIcon,
+  SearchIcon,
+  ShieldIcon,
+} from '../components/icons';
 import { PlayerBar } from '../components/PlayerBar';
 import { AppearanceToggle } from '../appearance/AppearanceControls';
 import { BackIcon, HomeIcon, SettingsIcon } from './icons';
@@ -36,6 +45,7 @@ const primaryNav = [
 ] as const;
 
 function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: number; pathname: string }) {
+  const playlists = useQuery(playlistListQuery());
   return (
     <aside className="listening-sidebar theme-chrome hidden w-52 shrink-0 flex-col md:flex lg:w-56">
       <Link to="/" className="shell-brand">
@@ -56,6 +66,24 @@ function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: numbe
           Queue
           {queueCount > 0 ? <span className="sidebar-count">{queueCount}</span> : null}
         </Link>
+      </nav>
+      <nav className="mt-4 min-h-0 overflow-y-auto border-t border-[var(--border)] px-3 pt-3" aria-label="Personal library">
+        <Link to="/liked" className="sidebar-link" data-testid="nav-liked" aria-current={pathname === '/liked' ? 'page' : undefined}>
+          <HeartIcon /> Liked tracks
+        </Link>
+        <Link to="/history" className="sidebar-link" data-testid="nav-history" aria-current={pathname === '/history' ? 'page' : undefined}>
+          <HistoryIcon /> History
+        </Link>
+        {user.role === 'admin' ? (
+          <Link to="/admin" className="sidebar-link" data-testid="nav-admin" aria-current={pathname === '/admin' ? 'page' : undefined}>
+            <ShieldIcon /> Admin
+          </Link>
+        ) : null}
+        {playlists.data?.slice(0, 6).map((playlist) => (
+          <Link key={playlist.id} to="/playlists/$playlistId" params={{ playlistId: playlist.id }} className="sidebar-link">
+            <LibraryIcon /><span className="truncate">{playlist.name}</span>
+          </Link>
+        ))}
       </nav>
       <div className="sidebar-footer">
         <AppearanceToggle />
@@ -184,12 +212,17 @@ export function AppShell() {
     mainRef.current?.scrollTo({ top: 0 });
   }, [pathname]);
 
-  // A session that expires mid-use flips the identity to signed-out; the
-  // shell recovers visibly by returning to the sign-in view.
+  // A session that expires mid-use or an explicit sign-out flips the
+  // identity to signed-out; the shell recovers visibly by returning to the
+  // sign-in view with the matching explanation.
   useEffect(() => {
     if (user === null) {
       player.handleSessionLost();
-      void navigate({ to: '/login', search: { reason: 'expired' }, replace: true });
+      void navigate({
+        to: '/login',
+        search: { reason: consumeIntentionalSignOut() ? 'signedout' : 'expired' },
+        replace: true,
+      });
     }
   }, [user, navigate]);
 

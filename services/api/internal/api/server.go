@@ -14,6 +14,7 @@ import (
 	"tanzin/api/internal/accounts"
 	"tanzin/api/internal/auth"
 	"tanzin/api/internal/config"
+	"tanzin/api/internal/history"
 	"tanzin/api/internal/httpx"
 	"tanzin/api/internal/navidrome"
 	"tanzin/api/internal/problem"
@@ -56,6 +57,13 @@ type AccountStore interface {
 	Redeem(ctx context.Context, tokenHash string, checkedCredentialEpoch int64) (accounts.Account, error)
 }
 
+// HistoryStore is the persistence boundary for Tanzin-owned listening
+// history, implemented by the history package on PostgreSQL.
+type HistoryStore interface {
+	Record(ctx context.Context, userID string, in history.RecordInput) (history.Event, bool, error)
+	List(ctx context.Context, userID string, limit, offset int) ([]history.Event, error)
+}
+
 // Handler implements the generated Tanzin API ServerInterface.
 type Handler struct {
 	cfg     config.Config
@@ -71,6 +79,10 @@ type Handler struct {
 	inviteLimiter *ratelimit.Limiter
 	media         *mediaProxy
 	artwork       *mediaProxy
+	history       HistoryStore
+	// playlistEdits serializes playlist mutations per playlist so the
+	// revision check and the mutation it guards cannot interleave.
+	playlistEdits *playlistEditLocks
 	logger        *slog.Logger
 }
 
@@ -85,7 +97,7 @@ type ReadinessChecker interface {
 	Ping(ctx context.Context) error
 }
 
-func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, checker CredentialChecker, nav *navidrome.Client, db ReadinessChecker, logger *slog.Logger) *Handler {
+func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, checker CredentialChecker, nav *navidrome.Client, db ReadinessChecker, historyStore HistoryStore, logger *slog.Logger) *Handler {
 	return &Handler{
 		cfg:           cfg,
 		store:         store,
@@ -98,6 +110,8 @@ func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, check
 		inviteLimiter: ratelimit.New(cfg.InvitationRateLimitPerMinute, time.Minute),
 		media:         newMediaProxy(nav, cfg, logger),
 		artwork:       newArtworkProxy(nav, cfg, logger),
+		history:       historyStore,
+		playlistEdits: newPlaylistEditLocks(),
 		logger:        logger,
 	}
 }

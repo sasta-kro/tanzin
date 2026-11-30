@@ -68,13 +68,15 @@ test('signing in opens the catalog, an album plays real audio, and playback surv
   await page.waitForSelector('audio', { state: 'attached' });
   await expectAudioPlaying(page);
 
-  // The fixture catalog fits one bounded page, so no continuation control
-  // is offered.
+  // The fixture catalog fits one bounded page, so the library offers no
+  // continuation control.
+  await sidebarNav(page, 'nav-library').click();
+  await expect(page.getByTestId('album-card').first()).toBeVisible();
   await expect(page.getByTestId('load-more-albums')).toHaveCount(0);
   await expect(page.getByTestId('load-more-artists')).toHaveCount(0);
 
   // Browse the library and open an album.
-  await page.getByTestId('album-card', { hasText: 'Tideglass' }).first().click();
+  await page.getByTestId('album-card').filter({ hasText: 'Tideglass' }).first().click();
   await expect(page.getByTestId('album-title')).toHaveText('Tideglass');
   await expect(page.getByTestId('track-row')).toHaveCount(4);
 
@@ -102,8 +104,8 @@ test('seek, duplicate queue entries, play next, reorder, skip, shuffle and repea
   // Reach the long FLAC album through search.
   await sidebarNav(page, 'nav-search').click();
   await page.getByTestId('search-input').fill('Wool');
-  await page.getByTestId('album-card', { hasText: 'Wool and Neon' }).first().waitFor();
-  await page.getByTestId('album-card', { hasText: 'Wool and Neon' }).first().click();
+  await page.getByTestId('album-card').filter({ hasText: 'Wool and Neon' }).first().waitFor();
+  await page.getByTestId('album-card').filter({ hasText: 'Wool and Neon' }).first().click();
   await expect(page.getByTestId('album-title')).toHaveText('Wool and Neon');
   await page.getByTestId('play-album').click();
   await page.waitForSelector('audio', { state: 'attached' });
@@ -221,7 +223,7 @@ test('narrow layout keeps the compact player, queue view and keyboard controls u
   await signInThroughUi(page, ALICE);
 
   // Start playback from the album page.
-  await page.getByTestId('album-card', { hasText: 'Tideglass' }).first().click();
+  await page.getByTestId('album-card').filter({ hasText: 'Tideglass' }).first().click();
   await page.getByTestId('play-album').click();
   await page.waitForSelector('audio', { state: 'attached' });
   await expectAudioPlaying(page);

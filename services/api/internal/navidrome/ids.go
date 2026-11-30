@@ -11,9 +11,10 @@ import (
 // prefix keeps the resource kind explicit. Clients must treat the result as
 // opaque; the mapping is never persisted.
 const (
-	KindTrack  = "tr"
-	KindArtist = "ar"
-	KindAlbum  = "al"
+	KindTrack    = "tr"
+	KindArtist   = "ar"
+	KindAlbum    = "al"
+	KindPlaylist = "pl"
 )
 
 var ErrInvalidOpaqueID = errors.New("invalid opaque identifier")
@@ -34,7 +35,7 @@ func DecodeOpaqueID(id string) (kind string, raw string, err error) {
 		return "", "", ErrInvalidOpaqueID
 	}
 	switch prefix {
-	case KindTrack, KindArtist, KindAlbum:
+	case KindTrack, KindArtist, KindAlbum, KindPlaylist:
 	default:
 		return "", "", ErrInvalidOpaqueID
 	}

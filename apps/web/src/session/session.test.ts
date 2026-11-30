@@ -24,7 +24,7 @@ vi.mock('../api', async (importOriginal) => {
   };
 });
 
-import { bindSessionClient, installUnauthorizedRecovery, signOut } from './session';
+import { bindSessionClient, consumeIntentionalSignOut, installUnauthorizedRecovery, signOut } from './session';
 import { clearAllSnapshots, playerStorageKey, saveSnapshot } from '../player/persistence';
 import { playTracks, type TrackMeta } from '../player/queue';
 
@@ -73,9 +73,21 @@ describe('signOut', () => {
     saveSnapshot('acct-1', snapshotFor('acct-1'));
 
     await expect(signOut()).resolves.toBeUndefined();
-    expect(client.getQueryData(['me'])).toBeUndefined();
+    // The identity flips to signed-out rather than disappearing, so the
+    // mounted shell observer sees the change and routes to sign-in.
+    expect(client.getQueryData(['me'])).toBeNull();
     expect(client.getQueryData(['catalog', 'albums'])).toBeUndefined();
     expect(localStorage.getItem(playerStorageKey('acct-1'))).toBeNull();
+  });
+
+  it('marks an explicit sign-out so the shell routes to the plain sign-in view', async () => {
+    okLogout(204);
+    const client = bindSessionClient(new QueryClient());
+    client.setQueryData(['me'], { id: 'acct-1', username: 'alice', displayName: 'Alice', role: 'listener' });
+
+    await expect(signOut()).resolves.toBeUndefined();
+    expect(consumeIntentionalSignOut()).toBe(true);
+    expect(consumeIntentionalSignOut()).toBe(false);
   });
 
   it('treats an already-signed-out 401 as completion', async () => {

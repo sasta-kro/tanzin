@@ -6,6 +6,7 @@ import { BrandGlyph } from '../components/icons';
 const REASONS: Record<string, string> = {
   required: 'Sign in to reach the catalog.',
   expired: 'The session ended. Sign in again to continue.',
+  signedout: 'Signed out. Sign in again to continue.',
 };
 
 export function LoginPage({ reason }: { reason?: string }) {

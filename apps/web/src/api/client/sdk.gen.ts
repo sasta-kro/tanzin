@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateAccountData, CreateAccountErrors, CreateAccountResponses, DisableAccountData, DisableAccountErrors, DisableAccountResponses, EnableAccountData, EnableAccountErrors, EnableAccountResponses, GetAccountData, GetAccountErrors, GetAccountResponses, GetAlbumData, GetAlbumErrors, GetAlbumResponses, GetArtistData, GetArtistErrors, GetArtistResponses, GetArtworkData, GetArtworkErrors, GetArtworkResponses, GetMeData, GetMeErrors, GetMeResponses, GetTrackData, GetTrackErrors, GetTrackMediaData, GetTrackMediaErrors, GetTrackMediaResponses, GetTrackResponses, IssueInvitationData, IssueInvitationErrors, IssueInvitationResponses, ListAccountsData, ListAccountsErrors, ListAccountSessionsData, ListAccountSessionsErrors, ListAccountSessionsResponses, ListAccountsResponses, ListAlbumsData, ListAlbumsErrors, ListAlbumsResponses, ListArtistsData, ListArtistsErrors, ListArtistsResponses, ListInvitationsData, ListInvitationsErrors, ListInvitationsResponses, ListMySessionsData, ListMySessionsErrors, ListMySessionsResponses, LoginData, LoginErrors, LoginResponses, LogoutData, LogoutErrors, LogoutResponses, RedeemInvitationData, RedeemInvitationErrors, RedeemInvitationResponses, RevokeAccountSessionData, RevokeAccountSessionErrors, RevokeAccountSessionResponses, RevokeInvitationData, RevokeInvitationErrors, RevokeInvitationResponses, RevokeMySessionData, RevokeMySessionErrors, RevokeMySessionResponses, RotateAccountCredentialData, RotateAccountCredentialErrors, RotateAccountCredentialResponses, SearchData, SearchErrors, SearchResponses } from './types.gen';
+import type { CreateAccountData, CreateAccountErrors, CreateAccountResponses, CreatePlaylistData, CreatePlaylistErrors, CreatePlaylistResponses, DeletePlaylistData, DeletePlaylistErrors, DeletePlaylistResponses, DisableAccountData, DisableAccountErrors, DisableAccountResponses, EnableAccountData, EnableAccountErrors, EnableAccountResponses, GetAccountData, GetAccountErrors, GetAccountResponses, GetAlbumData, GetAlbumErrors, GetAlbumResponses, GetArtistData, GetArtistErrors, GetArtistResponses, GetArtworkData, GetArtworkErrors, GetArtworkResponses, GetMeData, GetMeErrors, GetMeResponses, GetPlaylistData, GetPlaylistErrors, GetPlaylistResponses, GetTrackData, GetTrackErrors, GetTrackMediaData, GetTrackMediaErrors, GetTrackMediaResponses, GetTrackResponses, IssueInvitationData, IssueInvitationErrors, IssueInvitationResponses, LikeTrackData, LikeTrackErrors, LikeTrackResponses, ListAccountsData, ListAccountsErrors, ListAccountSessionsData, ListAccountSessionsErrors, ListAccountSessionsResponses, ListAccountsResponses, ListAlbumsData, ListAlbumsErrors, ListAlbumsResponses, ListArtistsData, ListArtistsErrors, ListArtistsResponses, ListInvitationsData, ListInvitationsErrors, ListInvitationsResponses, ListLikedTracksData, ListLikedTracksErrors, ListLikedTracksResponses, ListMyHistoryData, ListMyHistoryErrors, ListMyHistoryResponses, ListMySessionsData, ListMySessionsErrors, ListMySessionsResponses, ListPlaylistsData, ListPlaylistsErrors, ListPlaylistsResponses, LoginData, LoginErrors, LoginResponses, LogoutData, LogoutErrors, LogoutResponses, RecordPlaybackEventData, RecordPlaybackEventErrors, RecordPlaybackEventResponses, RedeemInvitationData, RedeemInvitationErrors, RedeemInvitationResponses, RenamePlaylistData, RenamePlaylistErrors, RenamePlaylistResponses, RevokeAccountSessionData, RevokeAccountSessionErrors, RevokeAccountSessionResponses, RevokeInvitationData, RevokeInvitationErrors, RevokeInvitationResponses, RevokeMySessionData, RevokeMySessionErrors, RevokeMySessionResponses, RotateAccountCredentialData, RotateAccountCredentialErrors, RotateAccountCredentialResponses, SearchData, SearchErrors, SearchResponses, SetPlaylistTracksData, SetPlaylistTracksErrors, SetPlaylistTracksResponses, UnlikeTrackData, UnlikeTrackErrors, UnlikeTrackResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -75,6 +75,162 @@ export const listMySessions = <ThrowOnError extends boolean = false>(options?: O
  *
  */
 export const revokeMySession = <ThrowOnError extends boolean = false>(options: Options<RevokeMySessionData, ThrowOnError>): RequestResult<RevokeMySessionResponses, RevokeMySessionErrors, ThrowOnError> => (options.client ?? client).delete<RevokeMySessionResponses, RevokeMySessionErrors, ThrowOnError>({ url: '/api/v1/me/sessions/{sessionId}', ...options });
+
+/**
+ * Tracks liked by the authenticated account
+ *
+ * Returns the account's liked tracks, newest liked first. The like
+ * state lives in the music engine under the mapped owner.
+ *
+ */
+export const listLikedTracks = <ThrowOnError extends boolean = false>(options?: Options<ListLikedTracksData, ThrowOnError>): RequestResult<ListLikedTracksResponses, ListLikedTracksErrors, ThrowOnError> => (options?.client ?? client).get<ListLikedTracksResponses, ListLikedTracksErrors, ThrowOnError>({ url: '/api/v1/me/likes', ...options });
+
+/**
+ * Remove a track from the liked tracks
+ *
+ * Requires a request whose Origin matches the configured origins.
+ * Unliking a track that is not liked succeeds without a state change.
+ *
+ */
+export const unlikeTrack = <ThrowOnError extends boolean = false>(options: Options<UnlikeTrackData, ThrowOnError>): RequestResult<UnlikeTrackResponses, UnlikeTrackErrors, ThrowOnError> => (options.client ?? client).delete<UnlikeTrackResponses, UnlikeTrackErrors, ThrowOnError>({ url: '/api/v1/me/likes/{trackId}', ...options });
+
+/**
+ * Like a track
+ *
+ * Requires a request whose Origin matches the configured origins. Marks
+ * the track liked for the mapped owner. Liking an already liked track
+ * succeeds without a state change.
+ *
+ */
+export const likeTrack = <ThrowOnError extends boolean = false>(options: Options<LikeTrackData, ThrowOnError>): RequestResult<LikeTrackResponses, LikeTrackErrors, ThrowOnError> => (options.client ?? client).put<LikeTrackResponses, LikeTrackErrors, ThrowOnError>({ url: '/api/v1/me/likes/{trackId}', ...options });
+
+/**
+ * Listening history of the authenticated account
+ *
+ * Returns the account's play events, newest first. History is
+ * Tanzin-owned state and is scoped to the signed-in account only.
+ *
+ */
+export const listMyHistory = <ThrowOnError extends boolean = false>(options?: Options<ListMyHistoryData, ThrowOnError>): RequestResult<ListMyHistoryResponses, ListMyHistoryErrors, ThrowOnError> => (options?.client ?? client).get<ListMyHistoryResponses, ListMyHistoryErrors, ThrowOnError>({ url: '/api/v1/me/history', ...options });
+
+/**
+ * Record one qualifying listening occurrence
+ *
+ * Requires a request whose Origin matches the configured origins and a
+ * JSON body. Records one play event for the reported occurrence. The
+ * report is accepted only when the reported playback time meets the
+ * qualifying threshold for the track, the shorter of 30 seconds or
+ * half the track duration, so preloading, seeking and skipped plays
+ * cannot become events. The first accepted report returns 201 and the
+ * recorded event. Repeating the same occurrence identifier returns 200
+ * with the already recorded event and stores nothing new, so retries
+ * are idempotent. Occurrence identifiers are per account; the same
+ * identifier sent for another account is a distinct occurrence.
+ *
+ */
+export const recordPlaybackEvent = <ThrowOnError extends boolean = false>(options: Options<RecordPlaybackEventData, ThrowOnError>): RequestResult<RecordPlaybackEventResponses, RecordPlaybackEventErrors, ThrowOnError> => (options.client ?? client).post<RecordPlaybackEventResponses, RecordPlaybackEventErrors, ThrowOnError>({
+    url: '/api/v1/playback/events',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Private playlists of the authenticated account
+ *
+ * Returns the playlists owned by the mapped owner, most recently
+ * changed first. Playlists of other accounts are never listed.
+ *
+ */
+export const listPlaylists = <ThrowOnError extends boolean = false>(options?: Options<ListPlaylistsData, ThrowOnError>): RequestResult<ListPlaylistsResponses, ListPlaylistsErrors, ThrowOnError> => (options?.client ?? client).get<ListPlaylistsResponses, ListPlaylistsErrors, ThrowOnError>({ url: '/api/v1/playlists', ...options });
+
+/**
+ * Create a private playlist
+ *
+ * Requires a request whose Origin matches the configured origins and a
+ * JSON body. Creates an empty playlist owned by the mapped owner.
+ * Playlist names need not be unique.
+ *
+ */
+export const createPlaylist = <ThrowOnError extends boolean = false>(options: Options<CreatePlaylistData, ThrowOnError>): RequestResult<CreatePlaylistResponses, CreatePlaylistErrors, ThrowOnError> => (options.client ?? client).post<CreatePlaylistResponses, CreatePlaylistErrors, ThrowOnError>({
+    url: '/api/v1/playlists',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete a private playlist
+ *
+ * Requires a request whose Origin matches the configured origins.
+ * Deletes the owned playlist and its entries. Deleting an unknown or
+ * foreign playlist fails with 404.
+ *
+ */
+export const deletePlaylist = <ThrowOnError extends boolean = false>(options: Options<DeletePlaylistData, ThrowOnError>): RequestResult<DeletePlaylistResponses, DeletePlaylistErrors, ThrowOnError> => (options.client ?? client).delete<DeletePlaylistResponses, DeletePlaylistErrors, ThrowOnError>({ url: '/api/v1/playlists/{id}', ...options });
+
+/**
+ * One private playlist with its ordered entries
+ *
+ * Returns the playlist with its entries in play order. Each occurrence
+ * is a distinct entry, so a track that appears twice is listed twice.
+ * Playlists of other accounts fail like unknown resources with 404.
+ *
+ */
+export const getPlaylist = <ThrowOnError extends boolean = false>(options: Options<GetPlaylistData, ThrowOnError>): RequestResult<GetPlaylistResponses, GetPlaylistErrors, ThrowOnError> => (options.client ?? client).get<GetPlaylistResponses, GetPlaylistErrors, ThrowOnError>({ url: '/api/v1/playlists/{id}', ...options });
+
+/**
+ * Rename a private playlist
+ *
+ * Requires a request whose Origin matches the configured origins and a
+ * JSON body carrying the revision that accompanied the rendered
+ * playlist. Edits are serialized per playlist, so a rename whose
+ * revision no longer matches the current state is refused with 409
+ * without any state change while the other edit wins; the caller
+ * recovers by reading the current playlist and reapplying. An omitted
+ * revision is rejected.
+ *
+ */
+export const renamePlaylist = <ThrowOnError extends boolean = false>(options: Options<RenamePlaylistData, ThrowOnError>): RequestResult<RenamePlaylistResponses, RenamePlaylistErrors, ThrowOnError> => (options.client ?? client).patch<RenamePlaylistResponses, RenamePlaylistErrors, ThrowOnError>({
+    url: '/api/v1/playlists/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Replace the ordered entries of a private playlist
+ *
+ * Requires a request whose Origin matches the configured origins and a
+ * JSON body. Replaces the playlist entries with the given ordered track
+ * list. The list carries track identifiers in play order; repeating an
+ * identifier keeps a distinct entry per occurrence, so adding,
+ * removing and reordering are all expressed as one new ordered list.
+ * Unknown track identifiers fail without any state change. The request
+ * must carry the revision that accompanied the rendered playlist.
+ * Edits are serialized per playlist, so an edit whose revision no
+ * longer matches the current state is refused with 409 without any
+ * state change while the other edit wins; the caller recovers by
+ * reading the current playlist and reapplying its intended edit on
+ * the fresh order. An omitted or null trackIds field is rejected
+ * without any state change; an empty array clears the list
+ * deliberately.
+ *
+ */
+export const setPlaylistTracks = <ThrowOnError extends boolean = false>(options: Options<SetPlaylistTracksData, ThrowOnError>): RequestResult<SetPlaylistTracksResponses, SetPlaylistTracksErrors, ThrowOnError> => (options.client ?? client).put<SetPlaylistTracksResponses, SetPlaylistTracksErrors, ThrowOnError>({
+    url: '/api/v1/playlists/{id}/tracks',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 /**
  * Activate a pending account by redeeming an invitation

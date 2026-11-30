@@ -25,10 +25,11 @@ function requireClient(): QueryClient {
   return sharedQueryClient;
 }
 
-// Catalog and search results belong to the signed-in account's view of the
-// shared catalog; identity responses are separate. Everything else is kept.
+// Catalog, search, personal library and admin reads belong to the signed-in
+// account; identity responses are separate. Everything else is kept.
 function clearAccountQueries(): void {
-  requireClient().removeQueries({ predicate: (query) => query.queryKey[0] === 'catalog' || query.queryKey[0] === 'search' });
+  const scoped = new Set(['catalog', 'search', 'library', 'admin']);
+  requireClient().removeQueries({ predicate: (query) => scoped.has(String(query.queryKey[0])) });
 }
 
 export interface Outcome {
@@ -90,7 +91,24 @@ export async function signOut(): Promise<void> {
   // Snapshots for every account on this device are cleared on sign-out so an
   // unattended device keeps no per-account playback state.
   clearAllSnapshots();
-  client.clear();
+  // The identity flips to signed-out instead of emptying the cache: an
+  // emptied cache does not notify the mounted identity observer, so the
+  // shell would keep rendering the signed-in surface. Account-scoped caches
+  // go with it; the identity read re-fetches on the next sign-in.
+  client.removeQueries({ predicate: (query) => String(query.queryKey[0]) !== 'me' });
+  signOutWasIntentional = true;
+  client.setQueryData(meQuery().queryKey, null);
+}
+
+// True when the current signed-out state came from an explicit sign-out, so
+// the shell routes to the plain sign-in view rather than the session-loss
+// message. Consumed by the identity watcher.
+let signOutWasIntentional = false;
+
+export function consumeIntentionalSignOut(): boolean {
+  const intentional = signOutWasIntentional;
+  signOutWasIntentional = false;
+  return intentional;
 }
 
 // One shared mutation feeds the desktop and mobile sign-out controls so both
