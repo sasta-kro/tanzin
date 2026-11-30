@@ -8,13 +8,18 @@ VALUES ($1, $2, $3, $4);
 -- an operator may have disabled the account, rotated its credential epoch or
 -- reenabled it. Re-checking the exact state inside the INSERT closes that
 -- race: zero rows means the checked credential is stale and no session is
--- issued.
+-- issued. The FOR SHARE row lock serializes this statement against the
+-- lifecycle writes: if a rotation or disablement commits first, the lock
+-- wait ends in an EvalPlanQual re-check against the updated row and the
+-- insert is filtered out; if the insert locks first, the lifecycle write
+-- waits for this statement to commit and its session sweep revokes the row.
 INSERT INTO sessions (id, user_id, token_hash, expires_at)
 SELECT sqlc.arg('session_id'), u.id, sqlc.arg('token_hash'), sqlc.arg('expires_at')
 FROM users AS u
 WHERE u.id = sqlc.arg('user_id')
   AND u.status = 'active'
-  AND u.credential_epoch = sqlc.arg('credential_epoch');
+  AND u.credential_epoch = sqlc.arg('credential_epoch')
+FOR SHARE OF u;
 
 -- name: GetSessionWithUserByTokenHash :one
 SELECT

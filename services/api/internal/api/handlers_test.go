@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"tanzin/api/gen/db"
 	"tanzin/api/internal/accounts"
@@ -41,9 +42,13 @@ func newStubStore(users map[string]db.User) *stubStore {
 	}
 }
 
+// GetUserByNavidromeUsername mirrors the case-folded lookup of the real
+// query: ASCII case differences resolve to the bound account.
 func (s *stubStore) GetUserByNavidromeUsername(_ context.Context, username string) (db.User, error) {
-	if user, ok := s.users[username]; ok {
-		return user, nil
+	for bound, user := range s.users {
+		if strings.EqualFold(bound, username) {
+			return user, nil
+		}
 	}
 	return db.User{}, pgx.ErrNoRows
 }
@@ -192,8 +197,21 @@ func (s *stubAccounts) Enable(_ context.Context, id string) (accounts.Account, e
 		if user.Status != "disabled" {
 			return accounts.Account{}, accounts.ErrNotDisabled
 		}
-		user.Status = "active"
+		if user.ActivatedAt.Valid {
+			user.Status = "active"
+		} else {
+			user.Status = "pending"
+		}
 		s.users[user.NavidromeUsername] = user
+		for key, invitation := range s.invitations {
+			if invitation.userID == user.ID && !invitation.revoked && !invitation.redeemed {
+				invitation.revoked = true
+				s.invitations[key] = invitation
+			}
+		}
+		if s.store != nil {
+			s.store.revokeAllSessions(user.ID)
+		}
 		return accountOf(user), nil
 	})
 }
@@ -214,6 +232,14 @@ func (s *stubAccounts) IssueInvitation(_ context.Context, accountID, _ string, _
 		if user.ID == accountID {
 			if user.Status != "pending" {
 				return accounts.Issued{}, accounts.ErrNotPending
+			}
+			// Supersede the account's other open invitations so at most one
+			// stays redeemable, mirroring the store transaction.
+			for key, invitation := range s.invitations {
+				if invitation.userID == user.ID && !invitation.revoked && !invitation.redeemed {
+					invitation.revoked = true
+					s.invitations[key] = invitation
+				}
 			}
 			token := "invite-token-for-" + user.NavidromeUsername
 			s.invitations[token] = stubInvitation{tokenHash: auth.TokenHash(token), userID: user.ID, username: user.NavidromeUsername}
@@ -246,16 +272,19 @@ func (s *stubAccounts) RevokeInvitation(_ context.Context, id string) error {
 	return accounts.ErrNotFound
 }
 
-func (s *stubAccounts) PeekInvitation(_ context.Context, tokenHash string) (string, error) {
+func (s *stubAccounts) PeekInvitation(_ context.Context, tokenHash string) (string, int64, error) {
 	for _, invitation := range s.invitations {
 		if invitation.tokenHash == tokenHash {
-			return invitation.username, nil
+			user := s.users[invitation.username]
+			return invitation.username, user.CredentialEpoch, nil
 		}
 	}
-	return "", accounts.ErrInvitationUnknown
+	return "", 0, accounts.ErrInvitationUnknown
 }
 
-func (s *stubAccounts) Redeem(_ context.Context, tokenHash string) (accounts.Account, error) {
+// Redeem mirrors the guarded activation: the invitation state is checked and
+// the pinned credential epoch must still match the account's.
+func (s *stubAccounts) Redeem(_ context.Context, tokenHash string, checkedCredentialEpoch int64) (accounts.Account, error) {
 	for key, invitation := range s.invitations {
 		if invitation.tokenHash != tokenHash {
 			continue
@@ -270,7 +299,11 @@ func (s *stubAccounts) Redeem(_ context.Context, tokenHash string) (accounts.Acc
 		if user.Status != "pending" {
 			return accounts.Account{}, accounts.ErrNotPending
 		}
+		if user.CredentialEpoch != checkedCredentialEpoch {
+			return accounts.Account{}, accounts.ErrCredentialRotated
+		}
 		user.Status = "active"
+		user.ActivatedAt = pgtype.Timestamptz{Time: time.Now(), Valid: true}
 		s.users[invitation.username] = user
 		invitation.redeemed = true
 		s.invitations[key] = invitation
@@ -346,11 +379,12 @@ var (
 )
 
 func fixtureUsers() map[string]db.User {
+	activated := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	return map[string]db.User{
-		"admin": {ID: fixtureAdminID.String(), NavidromeUsername: "admin", DisplayName: "Tanzin Admin", Role: "admin", Status: "active", CredentialEpoch: 1},
-		"alice": {ID: fixtureAliceID.String(), NavidromeUsername: "alice", DisplayName: "Alice", Role: "listener", Status: "active", CredentialEpoch: 1},
-		"bob":   {ID: fixtureBobID.String(), NavidromeUsername: "bob", DisplayName: "Bob", Role: "listener", Status: "active", CredentialEpoch: 1},
-		"carol": {ID: fixtureCarolID.String(), NavidromeUsername: "carol", DisplayName: "Carol", Role: "listener", Status: "disabled", CredentialEpoch: 1},
+		"admin": {ID: fixtureAdminID.String(), NavidromeUsername: "admin", DisplayName: "Tanzin Admin", Role: "admin", Status: "active", CredentialEpoch: 1, ActivatedAt: activated},
+		"alice": {ID: fixtureAliceID.String(), NavidromeUsername: "alice", DisplayName: "Alice", Role: "listener", Status: "active", CredentialEpoch: 1, ActivatedAt: activated},
+		"bob":   {ID: fixtureBobID.String(), NavidromeUsername: "bob", DisplayName: "Bob", Role: "listener", Status: "active", CredentialEpoch: 1, ActivatedAt: activated},
+		"carol": {ID: fixtureCarolID.String(), NavidromeUsername: "carol", DisplayName: "Carol", Role: "listener", Status: "disabled", CredentialEpoch: 1, ActivatedAt: activated},
 		"dave":  {ID: fixtureDaveID.String(), NavidromeUsername: "dave", DisplayName: "Dave", Role: "listener", Status: "pending", CredentialEpoch: 0},
 	}
 }

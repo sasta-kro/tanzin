@@ -1,7 +1,11 @@
 -- name: GetUserByNavidromeUsername :one
+-- Case-folded lookup. The engine matches usernames with SQLite COLLATE
+-- NOCASE, so Tanzin resolves logins against the folded spelling while the
+-- stored binding keeps its bound form. The folded unique index backs this
+-- scan.
 SELECT id, navidrome_username, display_name, role, status, credential_epoch, created_at
 FROM users
-WHERE navidrome_username = $1
+WHERE LOWER(navidrome_username) = LOWER($1)
 LIMIT 1;
 
 -- name: GetAccountById :one
@@ -44,11 +48,12 @@ WHERE id = $1
   AND status IN ('pending', 'active');
 
 -- name: EnableAccount :execrows
--- Reenables a disabled account. Existing sessions stay revoked: they were
--- revoked at disablement and reenablement never restores them, so a fresh
--- login is required.
+-- Reenables a disabled account. A previously activated account returns to
+-- active; a never-activated account returns to pending so a fresh invitation
+-- must be redeemed. Existing sessions stay revoked either way: they were
+-- revoked at disablement and reenablement never restores them.
 UPDATE users
-SET status = 'active'
+SET status = CASE WHEN activated_at IS NULL THEN 'pending' ELSE 'active' END
 WHERE id = $1
   AND status = 'disabled';
 

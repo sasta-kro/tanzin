@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -158,4 +159,91 @@ func TestAdminMutationsRequireOrigin(t *testing.T) {
 	}
 	// No session or invitation state was produced by the rejected requests.
 	ensurePendingAccount(t, adminCookie, userDave, displayDave)
+}
+
+// The engine folds ASCII case when matching usernames, so Tanzin enforces
+// case-folded uniqueness for bindings: a spelling that collides under folding
+// cannot bind a second account to the same engine identity, while stored
+// bindings keep their bound spelling.
+func TestUsernameCaseCollisionIsRefused(t *testing.T) {
+	adminCookie := session(t, userAdmin, passAdmin)
+
+	resp, body := doRequest(t, http.MethodPost, "/api/v1/admin/accounts", adminJSONHeaders(adminCookie),
+		[]byte(`{"username":"Alice","displayName":"Case Collision"}`))
+	expectStatus(t, resp, http.StatusConflict, "case-folded duplicate binding", body)
+	problem := readProblem(t, resp)
+	if problem.Detail != "Username is already bound to a Tanzin account." {
+		t.Fatalf("unexpected conflict detail: %+v", problem)
+	}
+
+	// Logins and redemptions resolve case-folded to the bound spelling.
+	payload, _ := json.Marshal(map[string]string{"username": "ALICE", "password": passAlice})
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"Content-Type": "application/json",
+		"Origin":       allowedOrgn,
+	}, payload)
+	expectStatus(t, resp, http.StatusOK, "case-folded login", body)
+	var loggedIn struct {
+		User struct {
+			Username string `json:"username"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(body, &loggedIn); err != nil {
+		t.Fatalf("decoding login response: %v", err)
+	}
+	if loggedIn.User.Username != userAlice {
+		t.Fatalf("identity must carry the bound spelling, got %q", loggedIn.User.Username)
+	}
+
+	// A redemption typed with different case still binds to the invited
+	// account: the check runs against the bound username.
+	daveID := ensurePendingAccount(t, adminCookie, userDave, displayDave)
+	_, token := issueInvitation(t, adminCookie, daveID, 1)
+	resp, body = redeem(t, token, "DAVE", passDave)
+	expectStatus(t, resp, http.StatusOK, "case-folded redemption", body)
+	resetPendingAccount(t, userDave)
+}
+
+// Username and password bounds are measured in Unicode characters, so a
+// 64-rune multibyte username is accepted where a byte-count metric would
+// wrongly reject it, and 65 runes are rejected.
+func TestUsernameLengthMetricIsUnicodeRunes(t *testing.T) {
+	adminCookie := session(t, userAdmin, passAdmin)
+
+	sixtyFourRunes := strings.Repeat("日", 64)
+	// Remove any binding left by an aborted earlier run so the creation below
+	// always exercises the accepted path.
+	deleteProbeBinding(t, sixtyFourRunes)
+	resp, body := doRequest(t, http.MethodPost, "/api/v1/admin/accounts", adminJSONHeaders(adminCookie),
+		[]byte(fmt.Sprintf(`{"username":%q,"displayName":"Bounded"}`, sixtyFourRunes)))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("64-rune username must be accepted, got %d (%s)", resp.StatusCode, truncate(string(body)))
+	}
+
+	sixtyFiveRunes := strings.Repeat("日", 65)
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/admin/accounts", adminJSONHeaders(adminCookie),
+		[]byte(fmt.Sprintf(`{"username":%q,"displayName":"Over bound"}`, sixtyFiveRunes)))
+	expectStatus(t, resp, http.StatusBadRequest, "65-rune username", body)
+
+	// Login applies the same metric: 65 runes are rejected before any lookup.
+	payload, _ := json.Marshal(map[string]string{"username": sixtyFiveRunes, "password": "x"})
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"Content-Type": "application/json",
+		"Origin":       allowedOrgn,
+	}, payload)
+	expectStatus(t, resp, http.StatusBadRequest, "65-rune login username", body)
+
+	deleteProbeBinding(t, sixtyFourRunes)
+}
+
+// Databases migrated from increment 01 carry activated state: seeded active
+// and disabled rows have activated_at set, so their reenablement restores
+// active status; invitation fixtures reset to the never-activated state.
+func TestMigrationBackfillsActivationState(t *testing.T) {
+	out := composePSQL(t, `SELECT navidrome_username || '=' || coalesce(activated_at::date::text, 'null') FROM users ORDER BY navidrome_username;`)
+	for _, want := range []string{"admin=", "alice=", "bob=", "carol="} {
+		if !containsJSONString([]byte(out), want) || containsJSONString([]byte(out), want+"null") {
+			t.Fatalf("seeded account %s must carry activation state, got %q", want, out)
+		}
+	}
 }

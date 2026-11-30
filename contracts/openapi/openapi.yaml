@@ -28,9 +28,17 @@ info:
     Tanzin account before removing or renaming the engine account.
 
     Credential changes. Password changes happen only through the engine's
-    private management path. After such a change an admin records it with the
-    credential rotation endpoint, which revokes the account's sessions and
-    invalidates login attempts that raced the change.
+    private management path. The safe manual reset order is: disable the
+    account, change the engine credential, record the rotation with the
+    credential rotation endpoint, then reenable. Rotation revokes the
+    account's sessions and invalidates login attempts and redemption checks
+    that raced the engine change.
+
+    Username matching. The engine folds ASCII letter case when matching
+    usernames. Tanzin enforces case-folded uniqueness for bindings and
+    resolves logins and redemptions case-insensitively, while stored bindings
+    keep their bound spelling. Username and password length bounds throughout
+    this contract are measured in Unicode characters.
 servers:
   - url: http://localhost:18080
     description: Local Compose stack entry point (Nginx)
@@ -211,7 +219,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '409':
-          description: Invitation expired, revoked or already used, or the bound account is not pending
+          description: Invitation expired, revoked or already used, the bound account is not pending, or the bound credential rotated after verification
           content:
             application/problem+json:
               schema:
@@ -340,10 +348,11 @@ paths:
       tags: [accounts]
       summary: Reenable a disabled account
       description: |
-        Requires the admin role and an allowed Origin. Moves a disabled account
-        back to active. Sessions revoked at disablement stay revoked, so the
-        account holder must sign in again. Pending accounts are activated
-        through invitation redemption instead.
+        Requires the admin role and an allowed Origin. A previously activated
+        account returns to active; a never-activated account returns to
+        pending so a fresh invitation must be redeemed. Previous invitations
+        are revoked in both cases. Sessions revoked at disablement stay
+        revoked, so the account holder must sign in again after activation.
       parameters:
         - $ref: '#/components/parameters/AccountId'
       responses:
@@ -371,12 +380,13 @@ paths:
       tags: [accounts]
       summary: Record an upstream credential change
       description: |
-        Requires the admin role and an allowed Origin. The operator changes the
-        account's password through the engine's private management interface
-        and then calls this endpoint, which revokes the account's sessions and
-        advances its credential epoch. A login attempt whose credential check
-        raced the upstream password change is rejected at session creation
-        instead of issuing a session against the old credential.
+        Requires the admin role and an allowed Origin. Records that the
+        account's password changed through the engine's private management
+        interface. The safe manual reset order is: disable the account, change
+        the engine credential, call this endpoint, then reenable. Rotation
+        revokes the account's sessions and advances its credential epoch, so a
+        login or redemption whose credential check raced the upstream change
+        is rejected instead of restoring access against the old credential.
       parameters:
         - $ref: '#/components/parameters/AccountId'
       responses:
@@ -738,7 +748,9 @@ components:
       properties:
         username:
           type: string
-          description: Music engine username provisioned by the operator.
+          description: |
+            Music engine username provisioned by the operator. Matching is
+            ASCII case-folding like the engine; the bound spelling is kept.
           minLength: 1
           maxLength: 64
         displayName:

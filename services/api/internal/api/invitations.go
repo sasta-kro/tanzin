@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -162,20 +163,27 @@ func (h *Handler) RedeemInvitation(w http.ResponseWriter, r *http.Request) {
 		problem.Write(w, r, http.StatusBadRequest, "Invalid invitation token length.")
 		return
 	}
-	if len(body.Username) < 1 || len(body.Username) > 64 || len(body.Password) < 1 || len(body.Password) > 128 {
-		problem.Write(w, r, http.StatusBadRequest, "Invalid username or password length.")
+	// Length bounds are measured in Unicode characters, matching the OpenAPI
+	// maxLength semantics used by account creation.
+	if runes := utf8.RuneCountInString(body.Username); runes < 1 || runes > 64 {
+		problem.Write(w, r, http.StatusBadRequest, "Invalid username length.")
+		return
+	}
+	if runes := utf8.RuneCountInString(body.Password); runes < 1 || runes > 128 {
+		problem.Write(w, r, http.StatusBadRequest, "Invalid password length.")
 		return
 	}
 
 	// Unknown tokens fail before any engine call, and the resolved username
 	// comes from the invitation row, never from the request, so the request
 	// username field cannot steer the credential check at another account.
-	username, err := h.admin.PeekInvitation(r.Context(), auth.TokenHash(body.Token))
+	// The comparison folds case like the engine's own username matching.
+	username, credentialEpoch, err := h.admin.PeekInvitation(r.Context(), auth.TokenHash(body.Token))
 	if err != nil {
 		h.mapStoreProblem(w, r, err, "Invitation not found.")
 		return
 	}
-	if username != body.Username {
+	if !strings.EqualFold(username, body.Username) {
 		problem.Write(w, r, http.StatusUnauthorized, "Credential does not match the invited account.")
 		return
 	}
@@ -190,10 +198,11 @@ func (h *Handler) RedeemInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	account, err := h.admin.Redeem(r.Context(), auth.TokenHash(body.Token))
+	account, err := h.admin.Redeem(r.Context(), auth.TokenHash(body.Token), credentialEpoch)
 	if err != nil {
-		// Unknown, expired, revoked, reused tokens and non-pending accounts
-		// each map to their fixed public failure without consuming anything.
+		// Unknown, expired, revoked, reused tokens, non-pending accounts and
+		// rotated credentials each map to their fixed public failure without
+		// consuming anything.
 		h.mapStoreProblem(w, r, err, "Invitation not found.")
 		return
 	}

@@ -83,11 +83,12 @@ func resetFixturePassword(t *testing.T, username, password string) {
 }
 
 // resetPendingAccount moves a fixture account back to the pre-invitation
-// state: pending, epoch zero, no invitations, no live sessions.
+// state: pending, never activated, epoch zero, no invitations, no live
+// sessions.
 func resetPendingAccount(t *testing.T, username string) {
 	t.Helper()
 	composePSQL(t, fmt.Sprintf(`DELETE FROM invitations WHERE user_id IN (SELECT id FROM users WHERE navidrome_username = '%s');
-UPDATE users SET status = 'pending', credential_epoch = 0 WHERE navidrome_username = '%s';
+UPDATE users SET status = 'pending', credential_epoch = 0, activated_at = NULL WHERE navidrome_username = '%s';
 DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE navidrome_username = '%s');`, username, username, username))
 }
 
@@ -200,4 +201,13 @@ func redeemProbe(t *testing.T, token, username, password string) (*http.Response
 		"Content-Type": "application/json",
 		"Origin":       allowedOrgn,
 	}, payload)
+}
+
+// deleteProbeBinding removes a probe account binding and its invitations
+// through the operator SQL path. Tests call it before creating probe
+// bindings so aborted earlier runs cannot turn the creation into a conflict.
+func deleteProbeBinding(t *testing.T, username string) {
+	t.Helper()
+	composePSQL(t, fmt.Sprintf(`DELETE FROM invitations WHERE user_id IN (SELECT id FROM users WHERE navidrome_username = '%s');
+DELETE FROM users WHERE navidrome_username = '%s';`, username, username))
 }

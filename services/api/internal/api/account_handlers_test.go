@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	genapi "tanzin/api/gen/api"
+	"tanzin/api/internal/accounts"
 	"tanzin/api/internal/auth"
 	"tanzin/api/internal/ratelimit"
 )
@@ -380,4 +383,97 @@ func TestCredentialRotationRevokesAndBlocks(t *testing.T) {
 	if len(rec.Result().Cookies()) != 0 {
 		t.Fatal("racing login must not receive a session cookie")
 	}
+}
+
+// A redemption whose pinned credential epoch no longer matches the account
+// must not activate the invite: the sentinel maps to a fixed 409, the
+// invitation stays open, and a retry pinned to the current epoch succeeds.
+func TestRedemptionAfterRotationIsRefusedThenRecovers(t *testing.T) {
+	users := fixtureUsers()
+	store := newStubStore(users)
+	admins := newStubAccounts(users, store)
+	h := handlerForTests(t, store, &stubChecker{password: "pw"}, ratelimit.New(1000, time.Minute), admins)
+
+	adminCookie := cookieFor(do(h, loginRequest(t, "admin", "pw", "")))
+	daveID := openapi_types.UUID(fixtureDaveID)
+
+	_, token := adminsIssueForTest(t, h, adminCookie, daveID.String())
+
+	// Rotation between the pinned credential check and the activation moves
+	// the epoch, so the pinned epoch no longer matches.
+	rec := httptest.NewRecorder()
+	h.RotateAccountCredential(rec, authedRequest(t, http.MethodPost, "/api/v1/admin/accounts/"+daveID.String()+"/credential-rotation", adminCookie, allowedTestOrigin), daveID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rotation: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	staleEpoch := admins.users["dave"].CredentialEpoch - 1
+
+	stale, err := admins.Redeem(context.Background(), auth.TokenHash(token), staleEpoch)
+	if !errors.Is(err, accounts.ErrCredentialRotated) {
+		t.Fatalf("stale-epoch redemption must be refused as rotated, got %v", err)
+	}
+	_ = stale
+	if admins.invitations[token].redeemed {
+		t.Fatal("a rotated-credential redemption must not consume the invitation")
+	}
+	if admins.users["dave"].Status != "pending" {
+		t.Fatalf("account must stay pending, got %s", admins.users["dave"].Status)
+	}
+
+	// The refused sentinel renders as a fixed conflict problem.
+	rec = httptest.NewRecorder()
+	h.mapStoreProblem(rec, httptest.NewRequest(http.MethodPost, "/api/v1/invitations/redeem", nil), accounts.ErrCredentialRotated, "Invitation not found.")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("rotated sentinel must map to 409, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "Account credential changed after verification.") {
+		t.Fatalf("unexpected rotated detail: %s", rec.Body.String())
+	}
+
+	// A retry pinned to the current epoch: with the engine credential still
+	// valid, activation succeeds.
+	if _, err := admins.Redeem(context.Background(), auth.TokenHash(token), admins.users["dave"].CredentialEpoch); err != nil {
+		t.Fatalf("retry redemption after rotation: %v", err)
+	}
+	if admins.users["dave"].Status != "active" {
+		t.Fatalf("retry must activate the account, got %s", admins.users["dave"].Status)
+	}
+}
+
+// Logins resolve case-folded like the engine, while the bound spelling stays
+// canonical in the identity and the credential check.
+func TestLoginResolvesCaseFoldedUsername(t *testing.T) {
+	users := fixtureUsers()
+	store := newStubStore(users)
+	h := handlerForTests(t, store, &stubChecker{password: "pw"}, ratelimit.New(1000, time.Minute))
+
+	rec := do(h, loginRequest(t, "ALICE", "pw", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("case-folded login: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		User struct {
+			Username string `json:"username"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decoding login response: %v", err)
+	}
+	if payload.User.Username != "alice" {
+		t.Fatalf("identity must carry the bound spelling, got %q", payload.User.Username)
+	}
+}
+
+func adminsIssueForTest(t *testing.T, h *Handler, adminCookie *http.Cookie, accountID string) (string, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.IssueInvitation(rec, authedJSON(t, http.MethodPost, "/api/v1/admin/invitations", adminCookie, `{"accountId":"`+accountID+`"}`))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("issue invitation: expected 201, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var issued genapi.InvitationIssued
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil {
+		t.Fatalf("decoding invitation response: %v", err)
+	}
+	return issued.Id.String(), issued.Token
 }

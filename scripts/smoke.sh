@@ -142,6 +142,32 @@ else
     fail "no 429 observed during login burst"
 fi
 
+echo "==> ingress logs collapse session identifiers to route templates"
+# A session-management request through Nginx must leave only the route
+# template in the access log, never the concrete identifier. The log is
+# captured once and matched without grep -q so the pipefail setting cannot
+# turn an early grep exit into a false negative.
+if [ -z "$COOKIE" ]; then
+    fail "no session cookie available for the ingress log check"
+else
+    REVOCATION_STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
+        "http://127.0.0.1:18080/api/v1/me/sessions/00000000-0000-0000-0000-0000000000aa" \
+        -H "Cookie: $COOKIE" -H 'Origin: http://localhost:18080')
+    if [ "$REVOCATION_STATUS" != "404" ]; then
+        fail "revocation probe expected 404, got $REVOCATION_STATUS"
+    fi
+    sleep 1
+    RECENT_NGINX_LOGS=$($COMPOSE logs nginx --since 2m 2>/dev/null || true)
+    RAW_LINE=$(printf '%s\n' "$RECENT_NGINX_LOGS" | grep '/api/v1/me/sessions/' 2>/dev/null | grep -E 'sessions/[0-9a-fA-F-]{36}' 2>/dev/null | head -1 || true)
+    if [ -n "$RAW_LINE" ]; then
+        fail "nginx logged a raw session identifier: $RAW_LINE"
+    elif printf '%s\n' "$RECENT_NGINX_LOGS" | grep -F '/api/v1/me/sessions/{sessionId}' >/dev/null 2>&1; then
+        note "PASS: ingress log carries the route template only"
+    else
+        fail "no templated session route found in nginx logs"
+    fi
+fi
+
 echo "==> contract generation is reproducible"
 # Regeneration must be idempotent against the current working tree, whether
 # or not the current state is already committed.

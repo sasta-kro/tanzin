@@ -59,6 +59,7 @@ func (h *Handler) mapStoreProblem(w http.ResponseWriter, r *http.Request, err er
 		errors.Is(err, accounts.ErrAlreadyDisabled),
 		errors.Is(err, accounts.ErrNotDisabled),
 		errors.Is(err, accounts.ErrNotPending),
+		errors.Is(err, accounts.ErrCredentialRotated),
 		errors.Is(err, accounts.ErrInvitationExpired),
 		errors.Is(err, accounts.ErrInvitationRevoked),
 		errors.Is(err, accounts.ErrInvitationRedeemed):

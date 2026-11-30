@@ -7,10 +7,11 @@ WHERE token_hash = $1
 FOR UPDATE;
 
 -- name: PeekInvitationByTokenHash :one
--- Unlocked read used only to resolve the invited username for the credential
--- check before redemption opens its transaction. All state validation still
--- happens under the row lock inside RedeemInvitation.
-SELECT i.user_id, u.navidrome_username
+-- Unlocked read used only to resolve the invited username and the account's
+-- credential epoch for the engine credential check before redemption opens
+-- its transaction. All state validation still happens under the row locks
+-- inside RedeemInvitation.
+SELECT i.user_id, u.navidrome_username, u.credential_epoch
 FROM invitations AS i
 JOIN users AS u ON u.id = i.user_id
 WHERE i.token_hash = $1
@@ -79,13 +80,18 @@ WHERE id = $1
 
 -- name: ActivateAccountForRedemption :execrows
 -- The redemption-side activation guard. Runs inside the redemption
--- transaction after the invitation row is locked: an account that was
--- disabled, reenabled or already activated concurrently no longer matches,
--- so the transaction aborts without consuming the invitation.
+-- transaction after the account and invitation rows are locked: an account
+-- that was disabled, reenabled or already activated concurrently no longer
+-- matches, and neither does an account whose credential epoch moved after
+-- the invitation's credential check, so a credential verified before an
+-- operator rotation cannot activate the invite. Zero rows aborts the
+-- transaction without consuming the invitation.
 UPDATE users
-SET status = 'active'
+SET status = 'active',
+    activated_at = now()
 WHERE id = $1
-  AND status = 'pending';
+  AND status = 'pending'
+  AND credential_epoch = $2;
 
 -- name: RevokeOpenInvitationsForUser :exec
 -- Supersedes an account's open invitations. Issuance uses it so an account

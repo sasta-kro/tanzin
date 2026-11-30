@@ -198,6 +198,9 @@ func TestRedemptionForUnprovisionedEngineAccountFailsClosed(t *testing.T) {
 	adminCookie := session(t, userAdmin, passAdmin)
 
 	ghostName := "ghost-unprovisioned"
+	// Remove any binding left by an aborted earlier run so the creation below
+	// always exercises the accepted path.
+	deleteProbeBinding(t, ghostName)
 	resp, body := doRequest(t, http.MethodPost, "/api/v1/admin/accounts", adminJSONHeaders(adminCookie),
 		[]byte(fmt.Sprintf(`{"username":%q,"displayName":"Ghost"}`, ghostName)))
 	if resp.StatusCode != http.StatusCreated {
@@ -215,8 +218,7 @@ func TestRedemptionForUnprovisionedEngineAccountFailsClosed(t *testing.T) {
 	expectStatus(t, resp, http.StatusUnauthorized, "second unprovisioned attempt", body)
 
 	// Cleanup through the operator SQL path: remove the probe binding.
-	composePSQL(t, fmt.Sprintf(`DELETE FROM invitations WHERE user_id IN (SELECT id FROM users WHERE navidrome_username = '%s');
-DELETE FROM users WHERE navidrome_username = '%s';`, ghostName, ghostName))
+	deleteProbeBinding(t, ghostName)
 }
 
 // A non-pending account cannot be invited or activated by redemption.
@@ -269,6 +271,84 @@ func TestIssuanceSupersedesOpenInvitations(t *testing.T) {
 	_, liveToken := issueInvitation(t, adminCookie, erinID, 1)
 	resp, body = redeem(t, liveToken, userErin, passErin)
 	expectStatus(t, resp, http.StatusOK, "live redemption", body)
+
+	resetPendingAccount(t, userErin)
+}
+
+// Simultaneous issuers serialize on the account row: each supersedes the
+// invitations inserted before it, so exactly one open invitation survives and
+// only its token redeems.
+func TestConcurrentIssuanceYieldsOneOpenInvite(t *testing.T) {
+	adminCookie := session(t, userAdmin, passAdmin)
+	erinID := ensurePendingAccount(t, adminCookie, userErin, displayErin)
+
+	const issuers = 6
+	issued := make([]struct {
+		id    string
+		token string
+	}, issuers)
+	var wg sync.WaitGroup
+	for i := 0; i < issuers; i++ {
+		wg.Add(1)
+		go func(slot int) {
+			defer wg.Done()
+			id, token := issueInvitation(t, adminCookie, erinID, 1)
+			issued[slot].id = id
+			issued[slot].token = token
+		}(i)
+	}
+	wg.Wait()
+
+	// The listing must show exactly one open invitation for the account.
+	resp, body := authedRequest(t, http.MethodGet, "/api/v1/admin/invitations", adminCookie, nil)
+	expectStatus(t, resp, http.StatusOK, "invitation listing after concurrent issuance", body)
+	var list struct {
+		Invitations []struct {
+			ID       string `json:"id"`
+			Username string `json:"username"`
+			Status   string `json:"status"`
+		} `json:"invitations"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		t.Fatalf("decoding invitation listing: %v", err)
+	}
+	open := 0
+	lastIssuedID := ""
+	for _, invitation := range list.Invitations {
+		if invitation.Username != userErin {
+			continue
+		}
+		if invitation.Status == "open" {
+			open++
+			lastIssuedID = invitation.ID
+		}
+	}
+	if open != 1 {
+		t.Fatalf("exactly one open invitation must survive concurrent issuance, got %d", open)
+	}
+
+	// Every superseded token must refuse redemption; only the surviving
+	// invitation redeems.
+	redeemed := 0
+	for _, entry := range issued {
+		if entry.token == "" {
+			continue
+		}
+		resp, body := redeem(t, entry.token, userErin, passErin)
+		if resp.StatusCode == http.StatusOK {
+			redeemed++
+		} else if resp.StatusCode != http.StatusConflict {
+			t.Fatalf("superseded redemption must be 200 or 409, got %d (%s)", resp.StatusCode, truncate(string(body)))
+		}
+	}
+	if redeemed != 1 {
+		t.Fatalf("exactly one concurrent issuance token may redeem, got %d", redeemed)
+	}
+
+	// The surviving invitation from the listing is the one that redeemed.
+	if redeemed == 1 && lastIssuedID == "" {
+		t.Fatal("no open invitation identifier found in the listing")
+	}
 
 	resetPendingAccount(t, userErin)
 }

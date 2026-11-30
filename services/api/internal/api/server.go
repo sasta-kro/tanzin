@@ -48,8 +48,12 @@ type AccountStore interface {
 	IssueInvitation(ctx context.Context, accountID, createdBy string, ttl time.Duration) (accounts.Issued, error)
 	Invitations(ctx context.Context) ([]accounts.Invitation, error)
 	RevokeInvitation(ctx context.Context, id string) error
-	PeekInvitation(ctx context.Context, tokenHash string) (string, error)
-	Redeem(ctx context.Context, tokenHash string) (accounts.Account, error)
+	// PeekInvitation resolves the invited username and the credential epoch
+	// the following engine check is pinned to.
+	PeekInvitation(ctx context.Context, tokenHash string) (username string, credentialEpoch int64, err error)
+	// Redeem consumes the invitation under locks, refusing when the account
+	// state or the pinned credential epoch moved after the check.
+	Redeem(ctx context.Context, tokenHash string, checkedCredentialEpoch int64) (accounts.Account, error)
 }
 
 // Handler implements the generated Tanzin API ServerInterface.

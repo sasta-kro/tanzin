@@ -14,17 +14,27 @@ import (
 
 const activateAccountForRedemption = `-- name: ActivateAccountForRedemption :execrows
 UPDATE users
-SET status = 'active'
+SET status = 'active',
+    activated_at = now()
 WHERE id = $1
   AND status = 'pending'
+  AND credential_epoch = $2
 `
 
+type ActivateAccountForRedemptionParams struct {
+	ID              string
+	CredentialEpoch int64
+}
+
 // The redemption-side activation guard. Runs inside the redemption
-// transaction after the invitation row is locked: an account that was
-// disabled, reenabled or already activated concurrently no longer matches,
-// so the transaction aborts without consuming the invitation.
-func (q *Queries) ActivateAccountForRedemption(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.Exec(ctx, activateAccountForRedemption, id)
+// transaction after the account and invitation rows are locked: an account
+// that was disabled, reenabled or already activated concurrently no longer
+// matches, and neither does an account whose credential epoch moved after
+// the invitation's credential check, so a credential verified before an
+// operator rotation cannot activate the invite. Zero rows aborts the
+// transaction without consuming the invitation.
+func (q *Queries) ActivateAccountForRedemption(ctx context.Context, arg ActivateAccountForRedemptionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, activateAccountForRedemption, arg.ID, arg.CredentialEpoch)
 	if err != nil {
 		return 0, err
 	}
@@ -242,7 +252,7 @@ func (q *Queries) LockInvitationByTokenHash(ctx context.Context, tokenHash strin
 }
 
 const peekInvitationByTokenHash = `-- name: PeekInvitationByTokenHash :one
-SELECT i.user_id, u.navidrome_username
+SELECT i.user_id, u.navidrome_username, u.credential_epoch
 FROM invitations AS i
 JOIN users AS u ON u.id = i.user_id
 WHERE i.token_hash = $1
@@ -252,15 +262,17 @@ LIMIT 1
 type PeekInvitationByTokenHashRow struct {
 	UserID            string
 	NavidromeUsername string
+	CredentialEpoch   int64
 }
 
-// Unlocked read used only to resolve the invited username for the credential
-// check before redemption opens its transaction. All state validation still
-// happens under the row lock inside RedeemInvitation.
+// Unlocked read used only to resolve the invited username and the account's
+// credential epoch for the engine credential check before redemption opens
+// its transaction. All state validation still happens under the row locks
+// inside RedeemInvitation.
 func (q *Queries) PeekInvitationByTokenHash(ctx context.Context, tokenHash string) (PeekInvitationByTokenHashRow, error) {
 	row := q.db.QueryRow(ctx, peekInvitationByTokenHash, tokenHash)
 	var i PeekInvitationByTokenHashRow
-	err := row.Scan(&i.UserID, &i.NavidromeUsername)
+	err := row.Scan(&i.UserID, &i.NavidromeUsername, &i.CredentialEpoch)
 	return i, err
 }
 

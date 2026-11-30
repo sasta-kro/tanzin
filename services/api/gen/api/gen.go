@@ -161,7 +161,8 @@ type Artist struct {
 type CreateAccountRequest struct {
 	DisplayName string `json:"displayName"`
 
-	// Username Music engine username provisioned by the operator.
+	// Username Music engine username provisioned by the operator. Matching is
+	// ASCII case-folding like the engine; the bound spelling is kept.
 	Username string `json:"username"`
 }
 

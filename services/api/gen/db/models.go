@@ -38,4 +38,5 @@ type User struct {
 	Status            string
 	CreatedAt         time.Time
 	CredentialEpoch   int64
+	ActivatedAt       pgtype.Timestamptz
 }

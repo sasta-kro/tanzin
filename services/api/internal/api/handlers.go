@@ -97,13 +97,21 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		problem.Write(w, r, http.StatusBadRequest, "Invalid request body.")
 		return
 	}
-	if len(body.Username) < 1 || len(body.Username) > 64 || len(body.Password) < 1 || len(body.Password) > 128 {
-		problem.Write(w, r, http.StatusBadRequest, "Invalid username or password length.")
+	// Length bounds are measured in Unicode characters, matching the OpenAPI
+	// maxLength semantics and account creation.
+	if runes := utf8.RuneCountInString(body.Username); runes < 1 || runes > 64 {
+		problem.Write(w, r, http.StatusBadRequest, "Invalid username length.")
+		return
+	}
+	if runes := utf8.RuneCountInString(body.Password); runes < 1 || runes > 128 {
+		problem.Write(w, r, http.StatusBadRequest, "Invalid password length.")
 		return
 	}
 
 	// Unknown accounts and unapproved accounts receive the same failure as
-	// wrong credentials and skip the engine check entirely.
+	// wrong credentials and skip the engine check entirely. The lookup folds
+	// case like the engine's username matching; the stored binding keeps its
+	// bound spelling and is what the credential check presents.
 	user, err := h.store.GetUserByNavidromeUsername(r.Context(), body.Username)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -119,7 +127,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ok, err := h.checker.CheckCredentials(r.Context(), body.Username, body.Password)
+	ok, err := h.checker.CheckCredentials(r.Context(), user.NavidromeUsername, body.Password)
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "credential check failed", slog.Any("error", err))
 		problem.Write(w, r, http.StatusBadGateway, "Authentication service is unavailable.")

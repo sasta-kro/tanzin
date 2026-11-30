@@ -4,10 +4,17 @@
 // one PostgreSQL transaction so activation, session revocation and invitation
 // consumption cannot be observed half-applied.
 //
+// Lock ordering. Every transaction that touches both an account and its
+// invitations or sessions locks the account row first (FOR UPDATE), then
+// invitation rows, then session rows. Issuance, disablement, reenablement,
+// rotation and redemption therefore serialize on the account row without
+// deadlocking, and each transaction revalidates what it read before the
+// lock. The engine credential check stays outside all locks.
+//
 // The music engine username binding is written exactly once, at account
 // creation, and has no update path in this package or anywhere else in the
 // API. See the contract description for the operator constraints that follow
-// from the engine's username-only identity model.
+// from the engine's username-only, ASCII-case-folded identity model.
 package accounts
 
 import (
@@ -38,6 +45,9 @@ var (
 	ErrNotDisabled = errors.New("Account is not disabled.")
 	// ErrNotPending means the account is not awaiting invitation redemption.
 	ErrNotPending = errors.New("Account is not awaiting activation.")
+	// ErrCredentialRotated means the account's credential epoch moved after
+	// the invitation's credential check, so the checked credential is stale.
+	ErrCredentialRotated = errors.New("Account credential changed after verification. Retry with the current credential.")
 	// ErrInvitationUnknown means the presented token digest has no invitation.
 	ErrInvitationUnknown = errors.New("Invitation not found.")
 	// ErrInvitationExpired means the invitation passed its expiry.
@@ -50,7 +60,8 @@ var (
 
 // Account is the store-level view of a Tanzin account row. The field order
 // matches the generated user row projections so plain struct conversions
-// apply.
+// apply. Whether an account ever activated is carried by the activated_at
+// column and resolved inside the lifecycle statements.
 type Account struct {
 	ID                string
 	NavidromeUsername string
@@ -150,7 +161,8 @@ func (s *Store) Accounts(ctx context.Context) ([]Account, error) {
 }
 
 // CreateAccount binds a new pending listener account to an engine username.
-// The unique constraint is the enforcement point for one binding per username.
+// The exact and case-folded unique indexes are the enforcement points for
+// one binding per engine identity.
 func (s *Store) CreateAccount(ctx context.Context, username, displayName string) (Account, error) {
 	row, err := s.queries.CreateAccount(ctx, db.CreateAccountParams{
 		ID:                newID(),
@@ -166,27 +178,26 @@ func (s *Store) CreateAccount(ctx context.Context, username, displayName string)
 	return Account(row), nil
 }
 
-// Disable revokes all access in one transaction: status to disabled, the
-// credential epoch forward (closing in-flight logins), sessions revoked and
-// open invitations revoked. Lock order is invitations, then the account, then
-// sessions, matching redemption so concurrent disablement and redemption
-// serialize without deadlocking.
+// Disable revokes all access in one transaction: the account row is locked
+// first, then status moves to disabled, the credential epoch advances
+// (closing in-flight logins and redemptions), sessions are revoked and open
+// invitations are revoked.
 func (s *Store) Disable(ctx context.Context, id string) (Account, error) {
 	var account Account
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
+		locked, err := q.LockAccountById(ctx, id)
+		if err != nil {
+			return mapNotFound(err)
+		}
+		if locked.Status == "disabled" {
+			return ErrAlreadyDisabled
+		}
+		if _, err := q.DisableAccount(ctx, id); err != nil {
+			return err
+		}
 		if err := q.RevokeOpenInvitationsForUser(ctx, id); err != nil {
 			return err
-		}
-		rows, err := q.DisableAccount(ctx, id)
-		if err != nil {
-			return err
-		}
-		if rows == 0 {
-			if _, err := q.GetAccountById(ctx, id); err != nil {
-				return mapNotFound(err)
-			}
-			return ErrAlreadyDisabled
 		}
 		if err := s.revoke.RevokeAllSessionsForUserTx(ctx, q, id); err != nil {
 			return err
@@ -195,34 +206,43 @@ func (s *Store) Disable(ctx context.Context, id string) (Account, error) {
 		if err != nil {
 			return err
 		}
-		account = Account(row)
+		account = newAccount(row)
 		return nil
 	})
 	return account, err
 }
 
-// Enable moves a disabled account back to active. Sessions stay revoked, so
-// the holder needs a fresh login; the epoch bump from disablement already
-// rejects any login that raced the disable-enable window.
+// Enable returns a disabled account to service in one transaction. A
+// previously activated account returns to active and must sign in again; a
+// never-activated account returns to pending so a fresh invitation can be
+// redeemed. Previous invitations are revoked in both cases and sessions stay
+// revoked. The account row is locked first so concurrent lifecycle changes
+// revalidate under the lock.
 func (s *Store) Enable(ctx context.Context, id string) (Account, error) {
 	var account Account
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
-		rows, err := q.EnableAccount(ctx, id)
+		locked, err := q.LockAccountById(ctx, id)
 		if err != nil {
+			return mapNotFound(err)
+		}
+		if locked.Status != "disabled" {
+			return ErrNotDisabled
+		}
+		if _, err := q.EnableAccount(ctx, id); err != nil {
 			return err
 		}
-		if rows == 0 {
-			if _, err := q.GetAccountById(ctx, id); err != nil {
-				return mapNotFound(err)
-			}
-			return ErrNotDisabled
+		if err := q.RevokeOpenInvitationsForUser(ctx, id); err != nil {
+			return err
+		}
+		if err := s.revoke.RevokeAllSessionsForUserTx(ctx, q, id); err != nil {
+			return err
 		}
 		row, err := q.GetAccountById(ctx, id)
 		if err != nil {
 			return err
 		}
-		account = Account(row)
+		account = newAccount(row)
 		return nil
 	})
 	return account, err
@@ -235,14 +255,11 @@ func (s *Store) RotateCredential(ctx context.Context, id string) (Account, error
 	var account Account
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
-		rows, err := q.BumpCredentialEpoch(ctx, id)
-		if err != nil {
-			return err
+		if _, err := q.LockAccountById(ctx, id); err != nil {
+			return mapNotFound(err)
 		}
-		// The epoch bump has no status predicate, so zero rows means the
-		// account identifier is unknown.
-		if rows == 0 {
-			return ErrNotFound
+		if _, err := q.BumpCredentialEpoch(ctx, id); err != nil {
+			return err
 		}
 		if err := s.revoke.RevokeAllSessionsForUserTx(ctx, q, id); err != nil {
 			return err
@@ -251,35 +268,61 @@ func (s *Store) RotateCredential(ctx context.Context, id string) (Account, error
 		if err != nil {
 			return err
 		}
-		account = Account(row)
+		account = newAccount(row)
 		return nil
 	})
 	return account, err
 }
 
-// PeekInvitation resolves the invited username for a token digest without
-// locking anything. Unknown tokens return ErrInvitationUnknown.
-func (s *Store) PeekInvitation(ctx context.Context, tokenHash string) (string, error) {
+// PeekInvitation resolves the invited username and the account's credential
+// epoch for a token digest without locking anything. The epoch is what the
+// following engine credential check is pinned to: the guarded activation
+// later refuses to run if the epoch moved. Unknown tokens return
+// ErrInvitationUnknown.
+func (s *Store) PeekInvitation(ctx context.Context, tokenHash string) (username string, credentialEpoch int64, err error) {
 	row, err := s.queries.PeekInvitationByTokenHash(ctx, tokenHash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrInvitationUnknown
+		return "", 0, ErrInvitationUnknown
 	}
-	return row.NavidromeUsername, err
+	if err != nil {
+		return "", 0, err
+	}
+	return row.NavidromeUsername, row.CredentialEpoch, nil
 }
 
 // Redeem consumes an open invitation and activates its pending account in one
-// transaction. The invitation row is locked first, so concurrent or repeated
-// redemptions of one token serialize and exactly one call activates the
-// account; the losers observe the winner's state and change nothing. A
-// mismatched credential never reaches this method and consumes nothing.
-func (s *Store) Redeem(ctx context.Context, tokenHash string) (Account, error) {
+// transaction. The credential check has already happened outside the
+// transaction against the epoch reported by PeekInvitation. The account row
+// is locked first, then the invitation row is locked and revalidated: the
+// invitation may have been revoked while the account lock was awaited, and a
+// credential epoch that moved since the check refuses the activation. The
+// invitation row lock also serializes concurrent or repeated redemptions of
+// one token, so exactly one call activates the account; the losers observe
+// the winner's state and change nothing.
+func (s *Store) Redeem(ctx context.Context, tokenHash string, checkedCredentialEpoch int64) (Account, error) {
 	var account Account
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
+
+		// Resolve the bound account from the token digest before taking any
+		// lock, so the account row is always the first lock acquired.
+		peek, err := q.PeekInvitationByTokenHash(ctx, tokenHash)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvitationUnknown
+		}
+		if err != nil {
+			return err
+		}
+
+		if _, err := q.LockAccountById(ctx, peek.UserID); err != nil {
+			return mapNotFound(err)
+		}
 		invitation, err := q.LockInvitationByTokenHash(ctx, tokenHash)
 		if err != nil {
 			return mapNotFound(err)
 		}
+		// Revalidate the invitation under the locks: its state may have moved
+		// while the account row lock was awaited.
 		if invitation.RevokedAt.Valid {
 			return ErrInvitationRevoked
 		}
@@ -289,12 +332,22 @@ func (s *Store) Redeem(ctx context.Context, tokenHash string) (Account, error) {
 		if !time.Now().Before(invitation.ExpiresAt) {
 			return ErrInvitationExpired
 		}
-		activated, err := q.ActivateAccountForRedemption(ctx, invitation.UserID)
+		activated, err := q.ActivateAccountForRedemption(ctx, db.ActivateAccountForRedemptionParams{
+			ID:              peek.UserID,
+			CredentialEpoch: checkedCredentialEpoch,
+		})
 		if err != nil {
 			return err
 		}
 		if activated == 0 {
-			return ErrNotPending
+			row, rowErr := q.GetAccountById(ctx, peek.UserID)
+			if rowErr != nil {
+				return rowErr
+			}
+			if row.Status != "pending" {
+				return ErrNotPending
+			}
+			return ErrCredentialRotated
 		}
 		consumed, err := q.RedeemInvitation(ctx, invitation.ID)
 		if err != nil {
@@ -303,33 +356,34 @@ func (s *Store) Redeem(ctx context.Context, tokenHash string) (Account, error) {
 		if consumed == 0 {
 			return ErrInvitationRedeemed
 		}
-		row, err := q.GetAccountById(ctx, invitation.UserID)
+		row, err := q.GetAccountById(ctx, peek.UserID)
 		if err != nil {
 			return err
 		}
-		account = Account(row)
+		account = newAccount(row)
 		return nil
 	})
 	return account, err
 }
 
 // IssueInvitation creates one open invitation for a pending account in one
-// transaction. The account's other open invitations are revoked first, so an
-// account holds at most one live invitation. Lock order is invitations, then
-// the account row, matching disablement.
+// transaction. The account row is locked first, so simultaneous issuers
+// serialize and each supersedes the invitations the previous one inserted:
+// an account holds at most one open invitation at any time. The engine
+// credential check stays outside this lock by contract.
 func (s *Store) IssueInvitation(ctx context.Context, accountID, createdBy string, ttl time.Duration) (Issued, error) {
 	var issued Issued
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
-		if err := q.RevokeOpenInvitationsForUser(ctx, accountID); err != nil {
-			return err
-		}
 		locked, err := q.LockAccountById(ctx, accountID)
 		if err != nil {
 			return mapNotFound(err)
 		}
 		if locked.Status != "pending" {
 			return ErrNotPending
+		}
+		if err := q.RevokeOpenInvitationsForUser(ctx, accountID); err != nil {
+			return err
 		}
 		token, hash := s.newToken()
 		row, err := q.CreateInvitation(ctx, db.CreateInvitationParams{
@@ -406,6 +460,21 @@ func mapNotFound(err error) error {
 		return ErrNotFound
 	}
 	return err
+}
+
+// newAccount converts a generated account projection. Explicit conversion:
+// the generated row and table types carry the same fields in different
+// orders, so named-type conversion does not apply.
+func newAccount(row db.GetAccountByIdRow) Account {
+	return Account{
+		ID:                row.ID,
+		NavidromeUsername: row.NavidromeUsername,
+		DisplayName:       row.DisplayName,
+		Role:              row.Role,
+		Status:            row.Status,
+		CredentialEpoch:   row.CredentialEpoch,
+		CreatedAt:         row.CreatedAt,
+	}
 }
 
 func timestamptz(value pgtype.Timestamptz) *time.Time {

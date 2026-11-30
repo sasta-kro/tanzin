@@ -134,14 +134,16 @@ func TestOperatorPasswordResetWorkflow(t *testing.T) {
 	stale := composePSQL(t, fmt.Sprintf(`INSERT INTO sessions (id, user_id, token_hash, expires_at)
 SELECT 'stale-guard-probe', u.id, 'stale-guard-probe-hash', now() + interval '1 hour'
 FROM users AS u
-WHERE u.id = '%s' AND u.status = 'active' AND u.credential_epoch = %d;`, daveID, epoch+1))
+WHERE u.id = '%s' AND u.status = 'active' AND u.credential_epoch = %d
+FOR SHARE OF u;`, daveID, epoch+1))
 	if !strings.Contains(stale, "INSERT 0 0") {
 		t.Fatalf("guarded insert must reject a stale epoch, got %q", stale)
 	}
 	fresh := composePSQL(t, fmt.Sprintf(`INSERT INTO sessions (id, user_id, token_hash, expires_at)
 SELECT 'fresh-guard-probe', u.id, 'fresh-guard-probe-hash', now() + interval '1 hour'
 FROM users AS u
-WHERE u.id = '%s' AND u.status = 'active' AND u.credential_epoch = %d;`, daveID, epoch))
+WHERE u.id = '%s' AND u.status = 'active' AND u.credential_epoch = %d
+FOR SHARE OF u;`, daveID, epoch))
 	if !strings.Contains(fresh, "INSERT 0 1") {
 		t.Fatalf("guarded insert must accept the current epoch, got %q", fresh)
 	}
@@ -150,4 +152,75 @@ WHERE u.id = '%s' AND u.status = 'active' AND u.credential_epoch = %d;`, daveID,
 	// Leave the fixture account in its canonical state for reruns.
 	resetFixturePassword(t, userDave, passDave)
 	resetPendingAccount(t, userDave)
+}
+
+// Reenablement restores prior state: a previously activated account returns
+// to active and needs a fresh login; a never-activated account returns to
+// pending so a fresh invitation must be redeemed before login works again.
+func TestEnableRestoresPriorState(t *testing.T) {
+	adminCookie := session(t, userAdmin, passAdmin)
+
+	// Case A: dave activates through redemption, is disabled and reenabled
+	// back to active.
+	resetFixturePassword(t, userDave, passDave)
+	daveID := ensurePendingAccount(t, adminCookie, userDave, displayDave)
+	_, token := issueInvitation(t, adminCookie, daveID, 1)
+	resp, body := redeem(t, token, userDave, passDave)
+	expectStatus(t, resp, http.StatusOK, "dave setup redemption", body)
+
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/admin/accounts/"+daveID+"/disable", adminHeaders(adminCookie, allowedOrgn), nil)
+	expectStatus(t, resp, http.StatusOK, "dave disablement", body)
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/admin/accounts/"+daveID+"/enable", adminHeaders(adminCookie, allowedOrgn), nil)
+	expectStatus(t, resp, http.StatusOK, "dave reenablement", body)
+	if !containsJSONString(body, `"status":"active"`) {
+		t.Fatalf("activated account must restore to active, got %s", truncate(string(body)))
+	}
+	loginExpectFailure(t, userDave, "wrong-password-for-dave")
+	if _, cookie := login(t, userDave, passDave); cookie == nil {
+		t.Fatal("fresh login after active restore failed")
+	}
+
+	// Case B: erin never redeems, is disabled while pending and reenabled
+	// back to pending. Login stays denied until a fresh invitation is
+	// redeemed.
+	erinID := ensurePendingAccount(t, adminCookie, userErin, displayErin)
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/admin/accounts/"+erinID+"/disable", adminHeaders(adminCookie, allowedOrgn), nil)
+	expectStatus(t, resp, http.StatusOK, "erin disablement", body)
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/admin/accounts/"+erinID+"/enable", adminHeaders(adminCookie, allowedOrgn), nil)
+	expectStatus(t, resp, http.StatusOK, "erin reenablement", body)
+	if !containsJSONString(body, `"status":"pending"`) {
+		t.Fatalf("never-activated account must restore to pending, got %s", truncate(string(body)))
+	}
+
+	payload, _ := json.Marshal(map[string]string{"username": userErin, "password": passErin})
+	resp, body = doRequest(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"Content-Type": "application/json",
+		"Origin":       allowedOrgn,
+	}, payload)
+	expectStatus(t, resp, http.StatusUnauthorized, "login while pending after restore", body)
+
+	// A fresh invitation activates; the pre-disable invitation would have
+	// been revoked at disablement and again at reenablement.
+	_, freshToken := issueInvitation(t, adminCookie, erinID, 1)
+	resp, body = redeem(t, freshToken, userErin, passErin)
+	expectStatus(t, resp, http.StatusOK, "fresh redemption after pending restore", body)
+	if _, cookie := login(t, userErin, passErin); cookie == nil {
+		t.Fatal("login after fresh redemption failed")
+	}
+
+	resetPendingAccount(t, userErin)
+	resetPendingAccount(t, userDave)
+}
+
+func loginExpectFailure(t *testing.T, username, password string) *http.Response {
+	t.Helper()
+	payload, _ := json.Marshal(map[string]string{"username": username, "password": password})
+	resp, body := doRequest(t, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"Content-Type": "application/json",
+		"Origin":       allowedOrgn,
+	}, payload)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for %s, got %d (%s)", username, resp.StatusCode, truncate(string(body)))
+	}
+	return resp
 }

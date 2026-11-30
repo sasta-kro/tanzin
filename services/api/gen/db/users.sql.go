@@ -89,14 +89,15 @@ func (q *Queries) DisableAccount(ctx context.Context, id string) (int64, error) 
 
 const enableAccount = `-- name: EnableAccount :execrows
 UPDATE users
-SET status = 'active'
+SET status = CASE WHEN activated_at IS NULL THEN 'pending' ELSE 'active' END
 WHERE id = $1
   AND status = 'disabled'
 `
 
-// Reenables a disabled account. Existing sessions stay revoked: they were
-// revoked at disablement and reenablement never restores them, so a fresh
-// login is required.
+// Reenables a disabled account. A previously activated account returns to
+// active; a never-activated account returns to pending so a fresh invitation
+// must be redeemed. Existing sessions stay revoked either way: they were
+// revoked at disablement and reenablement never restores them.
 func (q *Queries) EnableAccount(ctx context.Context, id string) (int64, error) {
 	result, err := q.db.Exec(ctx, enableAccount, id)
 	if err != nil {
@@ -140,7 +141,7 @@ func (q *Queries) GetAccountById(ctx context.Context, id string) (GetAccountById
 const getUserByNavidromeUsername = `-- name: GetUserByNavidromeUsername :one
 SELECT id, navidrome_username, display_name, role, status, credential_epoch, created_at
 FROM users
-WHERE navidrome_username = $1
+WHERE LOWER(navidrome_username) = LOWER($1)
 LIMIT 1
 `
 
@@ -154,8 +155,12 @@ type GetUserByNavidromeUsernameRow struct {
 	CreatedAt         time.Time
 }
 
-func (q *Queries) GetUserByNavidromeUsername(ctx context.Context, navidromeUsername string) (GetUserByNavidromeUsernameRow, error) {
-	row := q.db.QueryRow(ctx, getUserByNavidromeUsername, navidromeUsername)
+// Case-folded lookup. The engine matches usernames with SQLite COLLATE
+// NOCASE, so Tanzin resolves logins against the folded spelling while the
+// stored binding keeps its bound form. The folded unique index backs this
+// scan.
+func (q *Queries) GetUserByNavidromeUsername(ctx context.Context, lower string) (GetUserByNavidromeUsernameRow, error) {
+	row := q.db.QueryRow(ctx, getUserByNavidromeUsername, lower)
 	var i GetUserByNavidromeUsernameRow
 	err := row.Scan(
 		&i.ID,
