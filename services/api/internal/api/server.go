@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	genapi "tanzin/api/gen/api"
 	"tanzin/api/gen/db"
+	"tanzin/api/internal/accounts"
 	"tanzin/api/internal/auth"
 	"tanzin/api/internal/config"
 	"tanzin/api/internal/httpx"
@@ -17,27 +20,53 @@ import (
 	"tanzin/api/internal/ratelimit"
 )
 
-// SessionStore is the persistence boundary for accounts and sessions.
+// SessionStore is the persistence boundary for accounts and sessions. Session
+// creation is guarded: the caller passes the account state it observed before
+// its credential check so a racing disablement or credential rotation cannot
+// issue a session.
 type SessionStore interface {
 	GetUserByNavidromeUsername(ctx context.Context, username string) (db.User, error)
-	CreateSession(ctx context.Context, userID string) (string, error)
+	CreateSessionForState(ctx context.Context, userID string, credentialEpoch int64) (string, error)
 	Resolve(ctx context.Context, token string) (auth.Session, error)
 	Revoke(ctx context.Context, sessionID string) error
+	ListSessionsForUser(ctx context.Context, userID string) ([]auth.SessionEntry, error)
+	RevokeSessionForUser(ctx context.Context, sessionID, userID string) (bool, error)
 	Sweep(ctx context.Context)
 	// TTL exposes the configured session lifetime for cookie issuance.
 	TTL() time.Duration
+}
+
+// AccountStore is the persistence boundary for the account lifecycle and
+// invitations implemented by the accounts package.
+type AccountStore interface {
+	Account(ctx context.Context, id string) (accounts.Account, error)
+	Accounts(ctx context.Context) ([]accounts.Account, error)
+	CreateAccount(ctx context.Context, username, displayName string) (accounts.Account, error)
+	Disable(ctx context.Context, id string) (accounts.Account, error)
+	Enable(ctx context.Context, id string) (accounts.Account, error)
+	RotateCredential(ctx context.Context, id string) (accounts.Account, error)
+	IssueInvitation(ctx context.Context, accountID, createdBy string, ttl time.Duration) (accounts.Issued, error)
+	Invitations(ctx context.Context) ([]accounts.Invitation, error)
+	RevokeInvitation(ctx context.Context, id string) error
+	PeekInvitation(ctx context.Context, tokenHash string) (string, error)
+	Redeem(ctx context.Context, tokenHash string) (accounts.Account, error)
 }
 
 // Handler implements the generated Tanzin API ServerInterface.
 type Handler struct {
 	cfg     config.Config
 	store   SessionStore
+	admin   AccountStore
 	nav     *navidrome.Client
 	checker CredentialChecker
 	db      ReadinessChecker
 	limiter *ratelimit.Limiter
-	media   *mediaProxy
-	logger  *slog.Logger
+	// redeemLimiter bounds invitation redemption attempts and inviteLimiter
+	// bounds invitation issuance, both per client address.
+	redeemLimiter *ratelimit.Limiter
+	inviteLimiter *ratelimit.Limiter
+	media         *mediaProxy
+	logger        *slog.Logger
 }
 
 // CredentialChecker is the login-time credential verification boundary. It is
@@ -51,16 +80,19 @@ type ReadinessChecker interface {
 	Ping(ctx context.Context) error
 }
 
-func NewHandler(cfg config.Config, store SessionStore, checker CredentialChecker, nav *navidrome.Client, db ReadinessChecker, logger *slog.Logger) *Handler {
+func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, checker CredentialChecker, nav *navidrome.Client, db ReadinessChecker, logger *slog.Logger) *Handler {
 	return &Handler{
-		cfg:     cfg,
-		store:   store,
-		nav:     nav,
-		checker: checker,
-		db:      db,
-		limiter: ratelimit.New(cfg.LoginRateLimitPerMinute, time.Minute),
-		media:   newMediaProxy(nav, cfg, logger),
-		logger:  logger,
+		cfg:           cfg,
+		store:         store,
+		admin:         admin,
+		nav:           nav,
+		checker:       checker,
+		db:            db,
+		limiter:       ratelimit.New(cfg.LoginRateLimitPerMinute, time.Minute),
+		redeemLimiter: ratelimit.New(cfg.RedeemRateLimitPerMinute, time.Minute),
+		inviteLimiter: ratelimit.New(cfg.InvitationRateLimitPerMinute, time.Minute),
+		media:         newMediaProxy(nav, cfg, logger),
+		logger:        logger,
 	}
 }
 
@@ -74,15 +106,25 @@ func (h *Handler) pingNavidrome(ctx context.Context) error {
 
 // NewRouter assembles the public service. Health endpoints are private: the
 // published Nginx entry point routes only /api/v1.
+//
+// The shared middleware runs inside the chi router so the request log can
+// resolve the matched route template, which keeps concrete URL identifiers
+// out of the logs.
 func NewRouter(h *Handler, mw *httpx.Middleware) http.Handler {
 	root := http.NewServeMux()
 	root.HandleFunc("/healthz", handleHealthz)
 	root.HandleFunc("/readyz", handleReadyz(h))
-	root.Handle("/", mw.Wrap(genapi.HandlerWithOptions(h, genapi.ChiServerOptions{
+
+	router := chi.NewRouter()
+	router.Use(mw.Wrap)
+	genapi.HandlerWithOptions(h, genapi.ChiServerOptions{
+		BaseRouter: router,
 		// Generated request validation failures (missing or malformed
 		// parameters) become Problem Details instead of plain-text errors.
 		ErrorHandlerFunc: handleValidationError,
-	})))
+	})
+
+	root.Handle("/", router)
 	return root
 }
 

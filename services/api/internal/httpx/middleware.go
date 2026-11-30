@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"tanzin/api/internal/requestid"
 )
 
@@ -91,14 +93,15 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 				"msg", "request",
 				"request_id", id,
 				"method", r.Method,
-				"path", r.URL.Path,
+				// The matched route template is logged instead of the raw path:
+				// concrete identifiers in URLs, such as session or invitation
+				// identifiers, stay out of the logs while routes remain
+				// distinguishable. Unmatched paths keep their raw form.
+				"path", routeOrPath(r),
 				"status", sw.status,
 				"bytes", sw.bytes,
 				"duration_ms", time.Since(start).Milliseconds(),
 				"client_addr", clientAddr,
-			}
-			if pattern := routePattern(r); pattern != "" {
-				logFields = append(logFields, "route", pattern)
 			}
 			if writeErr := sw.writeErr.Load(); writeErr != nil {
 				// A body write failure with an already-sent status means the
@@ -134,12 +137,15 @@ func (m *Middleware) ClientAddr(r *http.Request) string {
 	return remote.String()
 }
 
-// routePattern is extracted through an interface so the chi router's
-// RoutePattern stays optional here.
-func routePattern(r *http.Request) string {
-	type patternProvider interface{ RoutePattern() string }
-	if chiCtx, ok := r.Context().(patternProvider); ok {
-		return chiCtx.RoutePattern()
+// routeOrPath prefers the matched route template over the raw path so URL
+// identifiers never reach the logs. It falls back to the raw path when no
+// route matched. The pattern lives in chi's route context, which carries it
+// after the handler has run.
+func routeOrPath(r *http.Request) string {
+	if rctx := chi.RouteContext(r.Context()); rctx != nil {
+		if pattern := rctx.RoutePattern(); pattern != "" {
+			return pattern
+		}
 	}
-	return ""
+	return r.URL.Path
 }

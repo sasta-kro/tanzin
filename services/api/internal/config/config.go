@@ -23,22 +23,29 @@ type Config struct {
 	AllowedOrigins          []string
 	TrustedProxyCIDRs       []netip.Prefix
 	LoginRateLimitPerMinute int
-	LogLevel                string
+	// RedeemRateLimitPerMinute bounds invitation redemption attempts and
+	// InvitationRateLimitPerMinute bounds admin invitation issuance, both per
+	// client address.
+	RedeemRateLimitPerMinute     int
+	InvitationRateLimitPerMinute int
+	LogLevel                     string
 }
 
 // Load reads the TANZIN_-prefixed environment variables. CookieSecure defaults
 // to true so a forgotten setting fails towards the safer production behavior.
 func Load() (Config, error) {
 	cfg := Config{
-		ListenAddr:              env("TANZIN_LISTEN_ADDR", ":8080"),
-		DatabaseURL:             os.Getenv("TANZIN_DATABASE_URL"),
-		NavidromeBaseURL:        os.Getenv("TANZIN_NAVIDROME_BASE_URL"),
-		NavidromeUserHeader:     env("TANZIN_NAVIDROME_USER_HEADER", "Remote-User"),
-		NavidromeClientName:     env("TANZIN_NAVIDROME_CLIENT_NAME", "tanzin-api"),
-		CookieName:              env("TANZIN_COOKIE_NAME", "tanzin_session"),
-		CookieSecure:            envBool("TANZIN_COOKIE_SECURE", true),
-		LoginRateLimitPerMinute: envInt("TANZIN_LOGIN_RATE_LIMIT_PER_MINUTE", 60),
-		LogLevel:                env("TANZIN_LOG_LEVEL", "info"),
+		ListenAddr:                   env("TANZIN_LISTEN_ADDR", ":8080"),
+		DatabaseURL:                  os.Getenv("TANZIN_DATABASE_URL"),
+		NavidromeBaseURL:             os.Getenv("TANZIN_NAVIDROME_BASE_URL"),
+		NavidromeUserHeader:          env("TANZIN_NAVIDROME_USER_HEADER", "Remote-User"),
+		NavidromeClientName:          env("TANZIN_NAVIDROME_CLIENT_NAME", "tanzin-api"),
+		CookieName:                   env("TANZIN_COOKIE_NAME", "tanzin_session"),
+		CookieSecure:                 envBool("TANZIN_COOKIE_SECURE", true),
+		LoginRateLimitPerMinute:      envInt("TANZIN_LOGIN_RATE_LIMIT_PER_MINUTE", 60),
+		RedeemRateLimitPerMinute:     envInt("TANZIN_REDEEM_RATE_LIMIT_PER_MINUTE", 10),
+		InvitationRateLimitPerMinute: envInt("TANZIN_INVITATION_RATE_LIMIT_PER_MINUTE", 30),
+		LogLevel:                     env("TANZIN_LOG_LEVEL", "info"),
 	}
 
 	var err error

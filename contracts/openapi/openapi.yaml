@@ -1,20 +1,44 @@
 openapi: 3.1.0
 info:
   title: Tanzin API
-  version: 1.0.0-inc01
+  version: 1.0.0-inc02
   description: |
-    Tanzin private music service API, increment 01 scope.
+    Tanzin private music service API, increment 02 scope.
 
     Authentication uses an opaque session cookie issued by POST /api/v1/auth/login.
     Error responses use RFC 9457 Problem Details (application/problem+json).
 
     Track, artist and album identifiers are opaque strings owned by Tanzin.
     Clients must treat them as opaque values and never attempt to interpret them.
+    Account and session identifiers are UUIDs owned by Tanzin.
+
+    Account lifecycle. Tanzin accounts are separate from music engine accounts.
+    The operator provisions the engine account through the engine's supported
+    private management interface, an admin creates the pending Tanzin account
+    bound to that engine username, and the person redeems a single-use
+    invitation with the engine credential to activate access. The first admin
+    account is created by the operator through the controlled bootstrap path
+    outside the public API.
+
+    Identity stability. The music engine identifies accounts by username alone
+    and exposes no immutable identity through its authenticated contract, so
+    Tanzin binds each account to one engine username permanently. The binding
+    is server-controlled and never updatable through the API. Operators must
+    never reuse an engine username for a different person, and must disable the
+    Tanzin account before removing or renaming the engine account.
+
+    Credential changes. Password changes happen only through the engine's
+    private management path. After such a change an admin records it with the
+    credential rotation endpoint, which revokes the account's sessions and
+    invalidates login attempts that raced the change.
 servers:
   - url: http://localhost:18080
     description: Local Compose stack entry point (Nginx)
 tags:
   - name: auth
+  - name: accounts
+  - name: invitations
+  - name: sessions
   - name: catalog
   - name: media
 paths:
@@ -26,10 +50,12 @@ paths:
       description: |
         Requires a request whose Origin matches the configured origins and a
         JSON body. Verifies the credential through the private music engine,
-        checks that the account exists and is approved in Tanzin, and issues a
-        revocable server-side session. Invalid credentials, unknown accounts
-        and unapproved accounts return the same 401 problem and do not
-        disclose which check failed. No session is issued on any failure.
+        checks that the account exists and is active in Tanzin, and issues a
+        revocable server-side session. Invalid credentials, unknown, pending
+        and disabled accounts return the same 401 problem and do not disclose
+        which check failed. No session is issued on any failure. A login whose
+        credential check raced a disablement or credential rotation is
+        rejected by the account state re-check at session creation.
       requestBody:
         required: true
         content:
@@ -100,6 +126,406 @@ paths:
                 $ref: '#/components/schemas/User'
         '401':
           $ref: '#/components/responses/AuthenticationFailed'
+  /api/v1/me/sessions:
+    get:
+      operationId: listMySessions
+      tags: [sessions]
+      summary: Active sessions of the authenticated account
+      description: |
+        Lists the authenticated account's own active sessions, newest first.
+        Revoked, expired and superseded sessions are not listed.
+      responses:
+        '200':
+          description: Active sessions of this account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionList'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+  /api/v1/me/sessions/{sessionId}:
+    delete:
+      operationId: revokeMySession
+      tags: [sessions]
+      summary: Revoke one of the authenticated account's own sessions
+      description: |
+        Requires a request whose Origin matches the configured origins.
+        Revokes the identified session when it belongs to the authenticated
+        account. Unknown and foreign session identifiers fail identically
+        with 404. Revoking the session used for the request is allowed and
+        behaves like logout.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '204':
+          description: Session revoked
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/invitations/redeem:
+    post:
+      operationId: redeemInvitation
+      tags: [invitations]
+      summary: Activate a pending account by redeeming an invitation
+      description: |
+        Requires a request whose Origin matches the configured origins and a
+        JSON body with the invitation token, the invited engine username and
+        the matching current engine credential. The invitation must be open
+        and unexpired and the bound account must be pending. Verification and
+        activation run in one database transaction, so concurrent or repeated
+        redemption of one invitation activates the account exactly once. A
+        mismatched credential does not consume the invitation. Redemption
+        never issues a session; sign in afterwards. Expired, revoked and
+        already redeemed invitations are rejected without any state change.
+        Successful redemption returns the activated account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationRedeemRequest'
+      responses:
+        '200':
+          description: Account activated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedeemResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          description: Credential does not match the invited account
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '404':
+          description: Unknown invitation token
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Invitation expired, revoked or already used, or the bound account is not pending
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/admin/accounts:
+    get:
+      operationId: listAccounts
+      tags: [accounts]
+      summary: All Tanzin accounts
+      description: Requires the admin role. Bounded to the 200 oldest accounts.
+      responses:
+        '200':
+          description: Accounts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountList'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: createAccount
+      tags: [accounts]
+      summary: Create a pending account bound to a music engine username
+      description: |
+        Requires the admin role, an allowed Origin and a JSON body. Binds a new
+        pending Tanzin account to a music engine username the operator has
+        provisioned through the engine's private management interface. The
+        binding is permanent and server-controlled; no operation reassigns it.
+        A username already bound to a Tanzin account is rejected. New accounts
+        are always listeners; admin role changes use the operator bootstrap
+        path outside this API. Tanzin cannot enumerate engine accounts, so a
+        username that does not exist in the engine surfaces later as a failed
+        credential check at redemption.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAccountRequest'
+      responses:
+        '201':
+          description: Pending account created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Username already bound to a Tanzin account
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/admin/accounts/{accountId}:
+    get:
+      operationId: getAccount
+      tags: [accounts]
+      summary: One Tanzin account
+      description: Requires the admin role.
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: Account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/accounts/{accountId}/disable:
+    post:
+      operationId: disableAccount
+      tags: [accounts]
+      summary: Disable an account and revoke its access
+      description: |
+        Requires the admin role and an allowed Origin. Sets the account to
+        disabled, revokes all its sessions, revokes its open invitations and
+        advances its credential epoch so a racing login cannot issue a session.
+        Pending and active accounts can be disabled; disabling an already
+        disabled account fails. Reenablement restores login access only, and
+        requires a fresh login.
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: Disabled account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Account is already disabled
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/admin/accounts/{accountId}/enable:
+    post:
+      operationId: enableAccount
+      tags: [accounts]
+      summary: Reenable a disabled account
+      description: |
+        Requires the admin role and an allowed Origin. Moves a disabled account
+        back to active. Sessions revoked at disablement stay revoked, so the
+        account holder must sign in again. Pending accounts are activated
+        through invitation redemption instead.
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: Reenabled account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Account is not disabled
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/admin/accounts/{accountId}/credential-rotation:
+    post:
+      operationId: rotateAccountCredential
+      tags: [accounts]
+      summary: Record an upstream credential change
+      description: |
+        Requires the admin role and an allowed Origin. The operator changes the
+        account's password through the engine's private management interface
+        and then calls this endpoint, which revokes the account's sessions and
+        advances its credential epoch. A login attempt whose credential check
+        raced the upstream password change is rejected at session creation
+        instead of issuing a session against the old credential.
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: Credential rotation recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/accounts/{accountId}/sessions:
+    get:
+      operationId: listAccountSessions
+      tags: [sessions]
+      summary: Active sessions of one account
+      description: Requires the admin role.
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: Active sessions of the account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionList'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/accounts/{accountId}/sessions/{sessionId}:
+    delete:
+      operationId: revokeAccountSession
+      tags: [sessions]
+      summary: Revoke one session of one account
+      description: |
+        Requires the admin role and an allowed Origin. Unknown, foreign and
+        already revoked session identifiers fail identically with 404.
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '204':
+          description: Session revoked
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/invitations:
+    get:
+      operationId: listInvitations
+      tags: [invitations]
+      summary: All invitations
+      description: |
+        Requires the admin role. Bounded to the 200 most recent invitations.
+        Invitation tokens are never included; only their hashes are stored.
+      responses:
+        '200':
+          description: Invitations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationList'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: issueInvitation
+      tags: [invitations]
+      summary: Issue a single-use invitation for a pending account
+      description: |
+        Requires the admin role, an allowed Origin and a JSON body. Creates an
+        invitation bound to a pending account. The one-time token appears only
+        in this response; Tanzin stores its SHA-256 digest. Issuing supersedes
+        the account's other open invitations by revoking them. Only pending
+        accounts can be invited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationIssueRequest'
+      responses:
+        '201':
+          description: Invitation issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationIssued'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Unknown account
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Account is not pending
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/admin/invitations/{invitationId}:
+    delete:
+      operationId: revokeInvitation
+      tags: [invitations]
+      summary: Revoke an open invitation
+      description: |
+        Requires the admin role and an allowed Origin. Revoking a redeemed
+        invitation fails; revocation cannot undo an activation.
+      parameters:
+        - $ref: '#/components/parameters/InvitationId'
+      responses:
+        '204':
+          description: Invitation revoked
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Unknown invitation
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Invitation already redeemed
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/search:
     get:
       operationId: search
@@ -210,6 +636,31 @@ paths:
         '502':
           $ref: '#/components/responses/UpstreamUnavailable'
 components:
+  parameters:
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      description: Tanzin account identifier.
+      schema:
+        type: string
+        format: uuid
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      description: Tanzin session identifier.
+      schema:
+        type: string
+        format: uuid
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      description: Tanzin invitation identifier.
+      schema:
+        type: string
+        format: uuid
   schemas:
     OpaqueId:
       type: string
@@ -248,6 +699,170 @@ components:
       properties:
         user:
           $ref: '#/components/schemas/User'
+    Account:
+      type: object
+      required: [id, username, displayName, role, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Stable Tanzin identity, not a music engine identifier.
+        username:
+          type: string
+          description: Bound music engine username. Server-controlled and never reassignable.
+        displayName:
+          type: string
+        role:
+          type: string
+          enum: [admin, listener]
+        status:
+          type: string
+          enum: [pending, active, disabled]
+          description: |
+            pending awaits invitation redemption, active grants access,
+            disabled blocks login, redemption and sessions.
+        createdAt:
+          type: string
+          format: date-time
+    AccountList:
+      type: object
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+    CreateAccountRequest:
+      type: object
+      required: [username, displayName]
+      properties:
+        username:
+          type: string
+          description: Music engine username provisioned by the operator.
+          minLength: 1
+          maxLength: 64
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+      additionalProperties: false
+    SessionInfo:
+      type: object
+      required: [id, createdAt, expiresAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    SessionList:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionInfo'
+    InvitationIssueRequest:
+      type: object
+      required: [accountId]
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        expiresInHours:
+          type: integer
+          description: Invitation lifetime, 1 to 168 hours. Defaults to 168.
+          minimum: 1
+          maximum: 168
+          default: 168
+      additionalProperties: false
+    InvitationIssued:
+      type: object
+      required: [id, accountId, username, expiresAt, token]
+      properties:
+        id:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          format: uuid
+        username:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        token:
+          type: string
+          description: |
+            One-time invitation token. Deliver it to the invited person through
+            a private channel. It is shown once and never retrievable again;
+            Tanzin stores only its digest.
+    Invitation:
+      type: object
+      required: [id, accountId, username, status, createdAt, expiresAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          format: uuid
+        username:
+          type: string
+        status:
+          type: string
+          enum: [open, redeemed, revoked, expired]
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        redeemedAt:
+          type: string
+          format: date-time
+        revokedAt:
+          type: string
+          format: date-time
+    InvitationList:
+      type: object
+      required: [invitations]
+      properties:
+        invitations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitation'
+    InvitationRedeemRequest:
+      type: object
+      required: [token, username, password]
+      properties:
+        token:
+          type: string
+          description: One-time invitation token as issued.
+          minLength: 1
+          maxLength: 256
+        username:
+          type: string
+          description: The invited engine username.
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          description: The current engine credential for that username.
+          minLength: 1
+          maxLength: 128
+      additionalProperties: false
+    RedeemResponse:
+      type: object
+      required: [account]
+      properties:
+        account:
+          $ref: '#/components/schemas/Account'
     Track:
       type: object
       required: [id, title, artist, album, durationMs]
@@ -346,7 +961,13 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     AuthenticationFailed:
-      description: Not authenticated, credentials rejected, or account unknown or unapproved
+      description: Not authenticated, credentials rejected, or account unknown, pending or disabled
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Authenticated account lacks the required role
       content:
         application/problem+json:
           schema:
@@ -364,11 +985,17 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     RateLimited:
-      description: Login rate limit exceeded for the client address
+      description: Rate limit exceeded for the client address
       headers:
         Retry-After:
           schema:
             type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Unknown resource identifier
       content:
         application/problem+json:
           schema:

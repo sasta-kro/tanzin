@@ -130,8 +130,15 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := h.store.CreateSession(r.Context(), user.ID)
+	// Session creation re-checks the account state observed above, so a
+	// credential check that raced a disablement, reenablement or credential
+	// rotation is rejected instead of issuing a session against stale state.
+	token, err := h.store.CreateSessionForState(r.Context(), user.ID, user.CredentialEpoch)
 	if err != nil {
+		if errors.Is(err, auth.ErrStaleAccountState) {
+			h.authFailed(w, r)
+			return
+		}
 		h.logger.ErrorContext(r.Context(), "session creation failed", slog.Any("error", err))
 		problem.Write(w, r, http.StatusInternalServerError, "Login failed.")
 		return

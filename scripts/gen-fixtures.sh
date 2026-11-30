@@ -18,6 +18,10 @@ fi
 
 mkdir -p "$ALBUMS/Kesh Harbor/Tideglass" "$ALBUMS/Hana Ferro/Wool and Neon"
 
+# Album layout arguments are relative to the library root, so generation runs
+# from there regardless of the caller's working directory.
+cd "$ALBUMS"
+
 gen_mp3() { # dir file duration freq meta...
     local dir="$1" file="$2" dur="$3" freq="$4"; shift 4
     local meta=()

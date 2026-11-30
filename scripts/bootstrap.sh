@@ -62,12 +62,18 @@ create_navidrome_user admin 'tanzin-admin-local' admin
 create_navidrome_user alice 'tanzin-alice-local'
 create_navidrome_user bob 'tanzin-bob-local'
 create_navidrome_user carol 'tanzin-carol-local'
+create_navidrome_user dave 'tanzin-dave-local'
+create_navidrome_user erin 'tanzin-erin-local'
 if ! navidrome_user_exists admin; then
     echo "    FAIL: navidrome admin account missing" >&2
     exit 1
 fi
 
 echo "==> seeding Tanzin identities in PostgreSQL"
+# The operator bootstrap is the controlled path for the first admin and the
+# development fixtures. Dave and erin stay outside this seed: they are the
+# invitation fixtures, and their Tanzin rows are created through the admin API
+# and reset by the integration tests, mirroring the real onboarding flow.
 $COMPOSE exec -T postgres psql -U tanzin -d tanzin -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO users (id, navidrome_username, display_name, role, status) VALUES
     (gen_random_uuid(), 'admin', 'Tanzin Admin', 'admin', 'active'),

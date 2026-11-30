@@ -17,6 +17,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"tanzin/api/db"
+	"tanzin/api/internal/accounts"
 	"tanzin/api/internal/api"
 	"tanzin/api/internal/auth"
 	"tanzin/api/internal/config"
@@ -58,7 +59,8 @@ func run() error {
 	}
 
 	store := auth.NewStore(pool, cfg.SessionTTL)
-	handler := api.NewHandler(cfg, store, nav, nav, pool, logger)
+	accountStore := accounts.NewStore(pool, store, auth.NewToken)
+	handler := api.NewHandler(cfg, store, accountStore, nav, nav, pool, logger)
 	mw := &httpx.Middleware{Logger: logger, TrustedProxyCIDRs: cfg.TrustedProxyCIDRs}
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,

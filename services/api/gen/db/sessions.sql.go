@@ -34,6 +34,43 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 	return err
 }
 
+const createSessionForUserState = `-- name: CreateSessionForUserState :execrows
+INSERT INTO sessions (id, user_id, token_hash, expires_at)
+SELECT $1, u.id, $2, $3
+FROM users AS u
+WHERE u.id = $4
+  AND u.status = 'active'
+  AND u.credential_epoch = $5
+`
+
+type CreateSessionForUserStateParams struct {
+	SessionID       string
+	TokenHash       string
+	ExpiresAt       time.Time
+	UserID          string
+	CredentialEpoch int64
+}
+
+// Guarded session creation for login. The credential check runs outside any
+// transaction, so between reading the account state and issuing the session
+// an operator may have disabled the account, rotated its credential epoch or
+// reenabled it. Re-checking the exact state inside the INSERT closes that
+// race: zero rows means the checked credential is stale and no session is
+// issued.
+func (q *Queries) CreateSessionForUserState(ctx context.Context, arg CreateSessionForUserStateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createSessionForUserState,
+		arg.SessionID,
+		arg.TokenHash,
+		arg.ExpiresAt,
+		arg.UserID,
+		arg.CredentialEpoch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :exec
 DELETE FROM sessions
 WHERE expires_at < now() - interval '7 days'
@@ -90,6 +127,54 @@ func (q *Queries) GetSessionWithUserByTokenHash(ctx context.Context, tokenHash s
 	return i, err
 }
 
+const listActiveSessionsByUser = `-- name: ListActiveSessionsByUser :many
+SELECT id, created_at, expires_at
+FROM sessions
+WHERE user_id = $1
+  AND revoked_at IS NULL
+  AND expires_at > now()
+ORDER BY created_at DESC, id DESC
+LIMIT 200
+`
+
+type ListActiveSessionsByUserRow struct {
+	ID        string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+func (q *Queries) ListActiveSessionsByUser(ctx context.Context, userID string) ([]ListActiveSessionsByUserRow, error) {
+	rows, err := q.db.Query(ctx, listActiveSessionsByUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveSessionsByUserRow
+	for rows.Next() {
+		var i ListActiveSessionsByUserRow
+		if err := rows.Scan(&i.ID, &i.CreatedAt, &i.ExpiresAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const revokeAllSessionsForUser = `-- name: RevokeAllSessionsForUser :exec
+UPDATE sessions
+SET revoked_at = now()
+WHERE user_id = $1
+  AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokeAllSessionsForUser(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, revokeAllSessionsForUser, userID)
+	return err
+}
+
 const revokeSession = `-- name: RevokeSession :exec
 UPDATE sessions
 SET revoked_at = now()
@@ -100,4 +185,28 @@ WHERE id = $1
 func (q *Queries) RevokeSession(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, revokeSession, id)
 	return err
+}
+
+const revokeSessionForUser = `-- name: RevokeSessionForUser :execrows
+UPDATE sessions
+SET revoked_at = now()
+WHERE id = $1
+  AND user_id = $2
+  AND revoked_at IS NULL
+`
+
+type RevokeSessionForUserParams struct {
+	ID     string
+	UserID string
+}
+
+// Revokes one session of one account. Used for self-service revocation and
+// admin revocation; zero rows covers unknown, foreign and already-revoked
+// sessions alike.
+func (q *Queries) RevokeSessionForUser(ctx context.Context, arg RevokeSessionForUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeSessionForUser, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

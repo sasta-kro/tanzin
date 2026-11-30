@@ -7,25 +7,230 @@ package db
 
 import (
 	"context"
+	"time"
 )
 
-const getUserByNavidromeUsername = `-- name: GetUserByNavidromeUsername :one
-SELECT id, navidrome_username, display_name, role, status, created_at
-FROM users
-WHERE navidrome_username = $1
-LIMIT 1
+const bumpCredentialEpoch = `-- name: BumpCredentialEpoch :execrows
+UPDATE users
+SET credential_epoch = credential_epoch + 1
+WHERE id = $1
 `
 
-func (q *Queries) GetUserByNavidromeUsername(ctx context.Context, navidromeUsername string) (User, error) {
-	row := q.db.QueryRow(ctx, getUserByNavidromeUsername, navidromeUsername)
-	var i User
+// Records that the upstream credential changed (operator password reset done
+// through the music engine's management path). Callers revoke sessions in the
+// same transaction.
+func (q *Queries) BumpCredentialEpoch(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, bumpCredentialEpoch, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const createAccount = `-- name: CreateAccount :one
+INSERT INTO users (id, navidrome_username, display_name, role, status)
+VALUES ($1, $2, $3, 'listener', 'pending')
+RETURNING id, navidrome_username, display_name, role, status, credential_epoch, created_at
+`
+
+type CreateAccountParams struct {
+	ID                string
+	NavidromeUsername string
+	DisplayName       string
+}
+
+type CreateAccountRow struct {
+	ID                string
+	NavidromeUsername string
+	DisplayName       string
+	Role              string
+	Status            string
+	CredentialEpoch   int64
+	CreatedAt         time.Time
+}
+
+// Creates a pending Tanzin account bound to a music engine identity. The
+// unique constraint on navidrome_username is the stable-identity guard: the
+// binding is server-controlled and has no update path.
+func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (CreateAccountRow, error) {
+	row := q.db.QueryRow(ctx, createAccount, arg.ID, arg.NavidromeUsername, arg.DisplayName)
+	var i CreateAccountRow
 	err := row.Scan(
 		&i.ID,
 		&i.NavidromeUsername,
 		&i.DisplayName,
 		&i.Role,
 		&i.Status,
+		&i.CredentialEpoch,
 		&i.CreatedAt,
 	)
+	return i, err
+}
+
+const disableAccount = `-- name: DisableAccount :execrows
+UPDATE users
+SET status = 'disabled',
+    credential_epoch = credential_epoch + 1
+WHERE id = $1
+  AND status IN ('pending', 'active')
+`
+
+// Disables an account and advances its credential epoch. Only pending and
+// active accounts disable; an already disabled account matches zero rows so
+// callers treat repeated disablement as a conflict rather than silently
+// rotating epoch state again.
+func (q *Queries) DisableAccount(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, disableAccount, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const enableAccount = `-- name: EnableAccount :execrows
+UPDATE users
+SET status = 'active'
+WHERE id = $1
+  AND status = 'disabled'
+`
+
+// Reenables a disabled account. Existing sessions stay revoked: they were
+// revoked at disablement and reenablement never restores them, so a fresh
+// login is required.
+func (q *Queries) EnableAccount(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, enableAccount, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getAccountById = `-- name: GetAccountById :one
+SELECT id, navidrome_username, display_name, role, status, credential_epoch, created_at
+FROM users
+WHERE id = $1
+LIMIT 1
+`
+
+type GetAccountByIdRow struct {
+	ID                string
+	NavidromeUsername string
+	DisplayName       string
+	Role              string
+	Status            string
+	CredentialEpoch   int64
+	CreatedAt         time.Time
+}
+
+func (q *Queries) GetAccountById(ctx context.Context, id string) (GetAccountByIdRow, error) {
+	row := q.db.QueryRow(ctx, getAccountById, id)
+	var i GetAccountByIdRow
+	err := row.Scan(
+		&i.ID,
+		&i.NavidromeUsername,
+		&i.DisplayName,
+		&i.Role,
+		&i.Status,
+		&i.CredentialEpoch,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getUserByNavidromeUsername = `-- name: GetUserByNavidromeUsername :one
+SELECT id, navidrome_username, display_name, role, status, credential_epoch, created_at
+FROM users
+WHERE navidrome_username = $1
+LIMIT 1
+`
+
+type GetUserByNavidromeUsernameRow struct {
+	ID                string
+	NavidromeUsername string
+	DisplayName       string
+	Role              string
+	Status            string
+	CredentialEpoch   int64
+	CreatedAt         time.Time
+}
+
+func (q *Queries) GetUserByNavidromeUsername(ctx context.Context, navidromeUsername string) (GetUserByNavidromeUsernameRow, error) {
+	row := q.db.QueryRow(ctx, getUserByNavidromeUsername, navidromeUsername)
+	var i GetUserByNavidromeUsernameRow
+	err := row.Scan(
+		&i.ID,
+		&i.NavidromeUsername,
+		&i.DisplayName,
+		&i.Role,
+		&i.Status,
+		&i.CredentialEpoch,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listAccounts = `-- name: ListAccounts :many
+SELECT id, navidrome_username, display_name, role, status, credential_epoch, created_at
+FROM users
+ORDER BY created_at ASC, id ASC
+LIMIT 200
+`
+
+type ListAccountsRow struct {
+	ID                string
+	NavidromeUsername string
+	DisplayName       string
+	Role              string
+	Status            string
+	CredentialEpoch   int64
+	CreatedAt         time.Time
+}
+
+func (q *Queries) ListAccounts(ctx context.Context) ([]ListAccountsRow, error) {
+	rows, err := q.db.Query(ctx, listAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAccountsRow
+	for rows.Next() {
+		var i ListAccountsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NavidromeUsername,
+			&i.DisplayName,
+			&i.Role,
+			&i.Status,
+			&i.CredentialEpoch,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAccountById = `-- name: LockAccountById :one
+SELECT id, status
+FROM users
+WHERE id = $1
+FOR UPDATE
+`
+
+type LockAccountByIdRow struct {
+	ID     string
+	Status string
+}
+
+// Row lock for multi-step account transitions. Acquiring it serializes
+// issuance against disablement and reenablement against login guards.
+func (q *Queries) LockAccountById(ctx context.Context, id string) (LockAccountByIdRow, error) {
+	row := q.db.QueryRow(ctx, lockAccountById, id)
+	var i LockAccountByIdRow
+	err := row.Scan(&i.ID, &i.Status)
 	return i, err
 }

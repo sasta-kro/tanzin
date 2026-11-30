@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"tanzin/api/gen/db"
+	"tanzin/api/internal/accounts"
 	"tanzin/api/internal/auth"
 	"tanzin/api/internal/httpx"
 	"tanzin/api/internal/navidrome"
@@ -22,17 +24,20 @@ import (
 )
 
 type stubStore struct {
-	users       map[string]db.User
-	sessions    map[string]auth.Session
-	revoked     map[string]bool
-	lastRevoked string
+	users         map[string]db.User
+	sessions      map[string]auth.Session
+	revoked       map[string]bool
+	staleByUser   map[string]bool
+	lastRevoked   string
+	nextSessionID int
 }
 
 func newStubStore(users map[string]db.User) *stubStore {
 	return &stubStore{
-		users:    users,
-		sessions: map[string]auth.Session{},
-		revoked:  map[string]bool{},
+		users:       users,
+		sessions:    map[string]auth.Session{},
+		revoked:     map[string]bool{},
+		staleByUser: map[string]bool{},
 	}
 }
 
@@ -43,10 +48,21 @@ func (s *stubStore) GetUserByNavidromeUsername(_ context.Context, username strin
 	return db.User{}, pgx.ErrNoRows
 }
 
-func (s *stubStore) CreateSession(_ context.Context, userID string) (string, error) {
-	token := "token-for-" + userID
-	s.sessions[token] = auth.Session{SessionID: "sess-" + userID, UserID: userID}
-	return token, nil
+// CreateSessionForState mirrors the guarded insert: a stale epoch (or any
+// state mismatch recorded by the test) issues no session.
+func (s *stubStore) CreateSessionForState(_ context.Context, userID string, credentialEpoch int64) (string, error) {
+	for _, user := range s.users {
+		if user.ID != userID {
+			continue
+		}
+		if user.Status != "active" || user.CredentialEpoch != credentialEpoch || s.staleByUser[user.NavidromeUsername] {
+			return "", auth.ErrStaleAccountState
+		}
+		token := "token-for-" + user.NavidromeUsername
+		s.sessions[token] = auth.Session{SessionID: user.ID, UserID: userID, Username: user.NavidromeUsername, Role: user.Role}
+		return token, nil
+	}
+	return "", auth.ErrStaleAccountState
 }
 
 func (s *stubStore) Resolve(_ context.Context, token string) (auth.Session, error) {
@@ -62,20 +78,234 @@ func (s *stubStore) Revoke(_ context.Context, sessionID string) error {
 	return nil
 }
 
+func (s *stubStore) ListSessionsForUser(_ context.Context, userID string) ([]auth.SessionEntry, error) {
+	entries := []auth.SessionEntry{}
+	for _, session := range s.sessions {
+		if session.UserID == userID && !s.revoked[session.SessionID] {
+			entries = append(entries, auth.SessionEntry{ID: session.SessionID})
+		}
+	}
+	return entries, nil
+}
+
+func (s *stubStore) RevokeSessionForUser(_ context.Context, sessionID, userID string) (bool, error) {
+	for _, session := range s.sessions {
+		if session.SessionID == sessionID && session.UserID == userID && !s.revoked[session.SessionID] {
+			s.revoked[session.SessionID] = true
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *stubStore) Sweep(_ context.Context) {}
 
 func (s *stubStore) TTL() time.Duration { return 30 * 24 * time.Hour }
 
+// revokeAll mirrors the transaction-scoped revocation the accounts store
+// performs for disablement and credential rotation.
+func (s *stubStore) revokeAllSessions(userID string) {
+	for _, session := range s.sessions {
+		if session.UserID == userID {
+			s.revoked[session.SessionID] = true
+		}
+	}
+}
+
+// stubAccounts is the admin-boundary fake for the account lifecycle.
+type stubAccounts struct {
+	users       map[string]db.User
+	invitations map[string]stubInvitation
+	store       *stubStore
+}
+
+type stubInvitation struct {
+	tokenHash string
+	userID    string
+	username  string
+	revoked   bool
+	redeemed  bool
+}
+
+func newStubAccounts(users map[string]db.User, store *stubStore) *stubAccounts {
+	return &stubAccounts{users: users, invitations: map[string]stubInvitation{}, store: store}
+}
+
+// accountOf converts the shared fixture map entries to the store-level type.
+func accountOf(user db.User) accounts.Account {
+	return accounts.Account{
+		ID:                user.ID,
+		NavidromeUsername: user.NavidromeUsername,
+		DisplayName:       user.DisplayName,
+		Role:              user.Role,
+		Status:            user.Status,
+		CredentialEpoch:   user.CredentialEpoch,
+		CreatedAt:         user.CreatedAt,
+	}
+}
+
+func (s *stubAccounts) Account(_ context.Context, id string) (accounts.Account, error) {
+	for _, user := range s.users {
+		if user.ID == id {
+			return accountOf(user), nil
+		}
+	}
+	return accounts.Account{}, accounts.ErrNotFound
+}
+
+func (s *stubAccounts) Accounts(_ context.Context) ([]accounts.Account, error) {
+	list := []accounts.Account{}
+	for _, user := range s.users {
+		list = append(list, accountOf(user))
+	}
+	return list, nil
+}
+
+func (s *stubAccounts) CreateAccount(_ context.Context, username, displayName string) (accounts.Account, error) {
+	for _, user := range s.users {
+		if user.NavidromeUsername == username {
+			return accounts.Account{}, accounts.ErrUsernameTaken
+		}
+	}
+	user := db.User{ID: uuid.Must(uuid.NewRandom()).String(), NavidromeUsername: username, DisplayName: displayName, Role: "listener", Status: "pending"}
+	s.users[username] = user
+	return accountOf(user), nil
+}
+
+func (s *stubAccounts) Disable(_ context.Context, id string) (accounts.Account, error) {
+	return s.withUser(id, func(user db.User) (accounts.Account, error) {
+		if user.Status == "disabled" {
+			return accounts.Account{}, accounts.ErrAlreadyDisabled
+		}
+		user.Status = "disabled"
+		user.CredentialEpoch++
+		s.users[user.NavidromeUsername] = user
+		if s.store != nil {
+			s.store.revokeAllSessions(user.ID)
+		}
+		return accountOf(user), nil
+	})
+}
+
+func (s *stubAccounts) Enable(_ context.Context, id string) (accounts.Account, error) {
+	return s.withUser(id, func(user db.User) (accounts.Account, error) {
+		if user.Status != "disabled" {
+			return accounts.Account{}, accounts.ErrNotDisabled
+		}
+		user.Status = "active"
+		s.users[user.NavidromeUsername] = user
+		return accountOf(user), nil
+	})
+}
+
+func (s *stubAccounts) RotateCredential(_ context.Context, id string) (accounts.Account, error) {
+	return s.withUser(id, func(user db.User) (accounts.Account, error) {
+		user.CredentialEpoch++
+		s.users[user.NavidromeUsername] = user
+		if s.store != nil {
+			s.store.revokeAllSessions(user.ID)
+		}
+		return accountOf(user), nil
+	})
+}
+
+func (s *stubAccounts) IssueInvitation(_ context.Context, accountID, _ string, _ time.Duration) (accounts.Issued, error) {
+	for _, user := range s.users {
+		if user.ID == accountID {
+			if user.Status != "pending" {
+				return accounts.Issued{}, accounts.ErrNotPending
+			}
+			token := "invite-token-for-" + user.NavidromeUsername
+			s.invitations[token] = stubInvitation{tokenHash: auth.TokenHash(token), userID: user.ID, username: user.NavidromeUsername}
+			return accounts.Issued{
+				ID:        uuid.Must(uuid.NewRandom()).String(),
+				AccountID: user.ID,
+				Username:  user.NavidromeUsername,
+				Token:     token,
+			}, nil
+		}
+	}
+	return accounts.Issued{}, accounts.ErrNotFound
+}
+
+func (s *stubAccounts) Invitations(_ context.Context) ([]accounts.Invitation, error) {
+	return []accounts.Invitation{}, nil
+}
+
+func (s *stubAccounts) RevokeInvitation(_ context.Context, id string) error {
+	for key, invitation := range s.invitations {
+		if "inv-"+invitation.username == id {
+			if invitation.redeemed {
+				return accounts.ErrInvitationRedeemed
+			}
+			invitation.revoked = true
+			s.invitations[key] = invitation
+			return nil
+		}
+	}
+	return accounts.ErrNotFound
+}
+
+func (s *stubAccounts) PeekInvitation(_ context.Context, tokenHash string) (string, error) {
+	for _, invitation := range s.invitations {
+		if invitation.tokenHash == tokenHash {
+			return invitation.username, nil
+		}
+	}
+	return "", accounts.ErrInvitationUnknown
+}
+
+func (s *stubAccounts) Redeem(_ context.Context, tokenHash string) (accounts.Account, error) {
+	for key, invitation := range s.invitations {
+		if invitation.tokenHash != tokenHash {
+			continue
+		}
+		switch {
+		case invitation.redeemed:
+			return accounts.Account{}, accounts.ErrInvitationRedeemed
+		case invitation.revoked:
+			return accounts.Account{}, accounts.ErrInvitationRevoked
+		}
+		user := s.users[invitation.username]
+		if user.Status != "pending" {
+			return accounts.Account{}, accounts.ErrNotPending
+		}
+		user.Status = "active"
+		s.users[invitation.username] = user
+		invitation.redeemed = true
+		s.invitations[key] = invitation
+		return accountOf(user), nil
+	}
+	return accounts.Account{}, accounts.ErrInvitationUnknown
+}
+
+func (s *stubAccounts) withUser(id string, mutate func(db.User) (accounts.Account, error)) (accounts.Account, error) {
+	for _, user := range s.users {
+		if user.ID == id {
+			return mutate(user)
+		}
+	}
+	return accounts.Account{}, accounts.ErrNotFound
+}
+
 type stubChecker struct {
 	ok  bool
 	err error
+	// password, when set, pins the only accepted password so rejection paths
+	// are exercisable alongside acceptance.
+	password string
 }
 
-func (c *stubChecker) CheckCredentials(_ context.Context, _, _ string) (bool, error) {
+func (c *stubChecker) CheckCredentials(_ context.Context, _, password string) (bool, error) {
+	if c.password != "" {
+		return password == c.password, nil
+	}
 	return c.ok, c.err
 }
 
-func handlerForTests(t *testing.T, store SessionStore, checker CredentialChecker, limiter *ratelimit.Limiter) *Handler {
+// handlerForTests wires a handler against fakes. The admin-boundary fake
+// defaults to the fixture accounts and can be overridden for lifecycle tests.
+func handlerForTests(t *testing.T, store SessionStore, checker CredentialChecker, limiter *ratelimit.Limiter, adminStores ...*stubAccounts) *Handler {
 	t.Helper()
 	nav, err := navidrome.NewClient("http://127.0.0.1:1", "Remote-User", "tanzin-api")
 	if err != nil {
@@ -85,23 +315,43 @@ func handlerForTests(t *testing.T, store SessionStore, checker CredentialChecker
 	cfg.CookieName = "tanzin_session"
 	cfg.CookieSecure = false
 	cfg.AllowedOrigins = []string{"http://localhost:18080"}
+	defaultAdmins := newStubAccounts(fixtureUsers(), nil)
+	var admin AccountStore = defaultAdmins
+	if len(adminStores) > 0 {
+		admin = adminStores[0]
+	}
 	h := &Handler{
-		cfg:     cfg,
-		store:   store,
-		nav:     nav,
-		checker: checker,
-		limiter: limiter,
-		media:   newMediaProxy(nav, cfg, testLogger()),
-		logger:  testLogger(),
+		cfg:           cfg,
+		store:         store,
+		admin:         admin,
+		nav:           nav,
+		checker:       checker,
+		limiter:       limiter,
+		redeemLimiter: ratelimit.New(1000, time.Minute),
+		inviteLimiter: ratelimit.New(1000, time.Minute),
+		media:         newMediaProxy(nav, cfg, testLogger()),
+		logger:        testLogger(),
 	}
 	return h
 }
 
+// Fixed account identifiers for the fakes. Real UUID shape keeps the handler
+// identifier parsing honest.
+var (
+	fixtureAdminID = uuid.MustParse("55555555-5555-5555-5555-555555555555")
+	fixtureAliceID = uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	fixtureBobID   = uuid.MustParse("22222222-2222-2222-2222-222222222222")
+	fixtureCarolID = uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	fixtureDaveID  = uuid.MustParse("44444444-4444-4444-4444-444444444444")
+)
+
 func fixtureUsers() map[string]db.User {
 	return map[string]db.User{
-		"alice": {ID: "u1", NavidromeUsername: "alice", DisplayName: "Alice", Role: "listener", Status: "active"},
-		"bob":   {ID: "u2", NavidromeUsername: "bob", DisplayName: "Bob", Role: "listener", Status: "active"},
-		"carol": {ID: "u3", NavidromeUsername: "carol", DisplayName: "Carol", Role: "listener", Status: "disabled"},
+		"admin": {ID: fixtureAdminID.String(), NavidromeUsername: "admin", DisplayName: "Tanzin Admin", Role: "admin", Status: "active", CredentialEpoch: 1},
+		"alice": {ID: fixtureAliceID.String(), NavidromeUsername: "alice", DisplayName: "Alice", Role: "listener", Status: "active", CredentialEpoch: 1},
+		"bob":   {ID: fixtureBobID.String(), NavidromeUsername: "bob", DisplayName: "Bob", Role: "listener", Status: "active", CredentialEpoch: 1},
+		"carol": {ID: fixtureCarolID.String(), NavidromeUsername: "carol", DisplayName: "Carol", Role: "listener", Status: "disabled", CredentialEpoch: 1},
+		"dave":  {ID: fixtureDaveID.String(), NavidromeUsername: "dave", DisplayName: "Dave", Role: "listener", Status: "pending", CredentialEpoch: 0},
 	}
 }
 

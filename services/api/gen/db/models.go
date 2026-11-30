@@ -10,6 +10,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Invitation struct {
+	ID         string
+	UserID     string
+	TokenHash  string
+	CreatedBy  string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	RedeemedAt pgtype.Timestamptz
+	RevokedAt  pgtype.Timestamptz
+}
+
 type Session struct {
 	ID        string
 	UserID    string
@@ -26,4 +37,5 @@ type User struct {
 	Role              string
 	Status            string
 	CreatedAt         time.Time
+	CredentialEpoch   int64
 }
