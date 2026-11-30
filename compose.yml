@@ -1,0 +1,104 @@
+name: tanzin-inc01
+
+services:
+  nginx:
+    image: nginxinc/nginx-unprivileged:1.29.8-alpine
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - edge
+    depends_on:
+      api:
+        condition: service_healthy
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./services/api
+    environment:
+      TANZIN_LISTEN_ADDR: ":8080"
+      TANZIN_DATABASE_URL: "postgres://tanzin:tanzin-local-dev@postgres:5432/tanzin?sslmode=disable"
+      TANZIN_NAVIDROME_BASE_URL: "http://navidrome:4533"
+      TANZIN_NAVIDROME_USER_HEADER: "Remote-User"
+      TANZIN_NAVIDROME_CLIENT_NAME: "tanzin-api"
+      TANZIN_SESSION_TTL: "720h"
+      TANZIN_COOKIE_NAME: "tanzin_session"
+      TANZIN_COOKIE_SECURE: "false"
+      TANZIN_ALLOWED_ORIGINS: "http://localhost:18080,http://127.0.0.1:18080"
+      TANZIN_TRUSTED_PROXY_CIDRS: "172.28.0.0/24"
+      TANZIN_LOGIN_RATE_LIMIT_PER_MINUTE: "60"
+      TANZIN_LOG_LEVEL: "info"
+    networks:
+      - edge
+      - core
+    depends_on:
+      postgres:
+        condition: service_healthy
+      navidrome:
+        condition: service_healthy
+    cap_drop:
+      - ALL
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: tanzin
+      POSTGRES_PASSWORD: tanzin-local-dev
+      POSTGRES_DB: tanzin
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - core
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tanzin -d tanzin"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  navidrome:
+    image: deluan/navidrome:0.65.0
+    user: "65534:65534"
+    env_file:
+      - ./infra/navidrome/navidrome.env
+    volumes:
+      - navidrome-data:/data
+      - ./tests/fixtures/music:/music:ro
+    networks:
+      - core
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4533/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  navidrome-data:
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+  core:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24

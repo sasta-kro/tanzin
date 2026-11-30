@@ -1,0 +1,5 @@
+# Synthesized test fixtures are reproducible via scripts/gen-fixtures.sh.
+tests/fixtures/music/
+
+# Local scratch and probe output.
+*.log

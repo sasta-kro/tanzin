@@ -1,0 +1,8 @@
+# oapi-codegen configuration for the Tanzin OpenAPI contract.
+# Regenerate with the pinned command in the root Makefile (make gen).
+package: api
+output: gen/api/gen.go
+generate:
+  chi-server: true
+  models: true
+  embedded-spec: false

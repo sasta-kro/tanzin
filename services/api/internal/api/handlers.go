@@ -1,0 +1,287 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	genapi "tanzin/api/gen/api"
+	"tanzin/api/internal/auth"
+	"tanzin/api/internal/httpx"
+	"tanzin/api/internal/navidrome"
+	"tanzin/api/internal/problem"
+)
+
+const (
+	maxLoginBodyBytes = 8 << 10
+	searchQueryMax    = 100
+	searchLimitMax    = 50
+	searchLimitDef    = 20
+)
+
+// authFailed is the single authentication failure emitted for invalid
+// credentials, unknown accounts and unapproved accounts alike.
+func (h *Handler) authFailed(w http.ResponseWriter, r *http.Request) {
+	problem.Write(w, r, http.StatusUnauthorized, "Invalid credentials or unapproved account.")
+}
+
+// requireSession resolves the session cookie to the mapped identity. Any
+// missing, expired, revoked or disabled-account session fails the same way.
+func (h *Handler) requireSession(w http.ResponseWriter, r *http.Request) (auth.Session, bool) {
+	cookie, err := r.Cookie(h.cfg.CookieName)
+	if err != nil || cookie.Value == "" {
+		h.authFailed(w, r)
+		return auth.Session{}, false
+	}
+	session, err := h.store.Resolve(r.Context(), cookie.Value)
+	if err != nil {
+		if errors.Is(err, auth.ErrNoSession) {
+			h.authFailed(w, r)
+			return auth.Session{}, false
+		}
+		h.logger.ErrorContext(r.Context(), "session lookup failed", slog.Any("error", err))
+		problem.Write(w, r, http.StatusInternalServerError, "Session lookup failed.")
+		return auth.Session{}, false
+	}
+	return session, true
+}
+
+// requireSameOrigin enforces the configured origin on cookie-authenticated
+// mutations. CSRF protection does not rely on CORS.
+func (h *Handler) requireSameOrigin(w http.ResponseWriter, r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		problem.Write(w, r, http.StatusForbidden, "Origin header is required for mutations.")
+		return false
+	}
+	for _, allowed := range h.cfg.AllowedOrigins {
+		if strings.EqualFold(origin, allowed) {
+			return true
+		}
+	}
+	problem.Write(w, r, http.StatusForbidden, "Origin is not allowed.")
+	return false
+}
+
+// Login implements POST /api/v1/auth/login.
+func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
+	clientAddr := httpx.ClientAddrFromContext(r.Context())
+	if allowed, retryAfter := h.limiter.Allow(clientAddr); !allowed {
+		w.Header().Set("Retry-After", formatSeconds(retryAfter))
+		problem.Write(w, r, http.StatusTooManyRequests, "Too many login attempts. Try again later.")
+		return
+	}
+
+	var body genapi.LoginJSONRequestBody
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		problem.Write(w, r, http.StatusBadRequest, "Invalid request body.")
+		return
+	}
+	if len(body.Username) < 1 || len(body.Username) > 64 || len(body.Password) < 1 || len(body.Password) > 128 {
+		problem.Write(w, r, http.StatusBadRequest, "Invalid username or password length.")
+		return
+	}
+
+	// Unknown accounts and unapproved accounts receive the same failure as
+	// wrong credentials and skip the engine check entirely.
+	user, err := h.store.GetUserByNavidromeUsername(r.Context(), body.Username)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			h.authFailed(w, r)
+			return
+		}
+		h.logger.ErrorContext(r.Context(), "user lookup failed", slog.Any("error", err))
+		problem.Write(w, r, http.StatusInternalServerError, "Login failed.")
+		return
+	}
+	if user.Status != "active" {
+		h.authFailed(w, r)
+		return
+	}
+
+	ok, err := h.checker.CheckCredentials(r.Context(), body.Username, body.Password)
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "credential check failed", slog.Any("error", err))
+		problem.Write(w, r, http.StatusBadGateway, "Authentication service is unavailable.")
+		return
+	}
+	if !ok {
+		h.authFailed(w, r)
+		return
+	}
+
+	token, err := h.store.CreateSession(r.Context(), user.ID)
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "session creation failed", slog.Any("error", err))
+		problem.Write(w, r, http.StatusInternalServerError, "Login failed.")
+		return
+	}
+	// Expired sessions older than the sweep grace are dropped opportunistically.
+	h.store.Sweep(r.Context())
+
+	auth.SetSessionCookie(w, h.cfg.CookieName, token, h.store.TTL(), h.cfg.CookieSecure)
+	writeJSON(w, http.StatusOK, genapi.LoginResponse{User: toAPIUser(user.ID, user.NavidromeUsername, user.DisplayName, user.Role)})
+}
+
+// Logout implements POST /api/v1/auth/logout. It revokes the session
+// server-side so replaying the old cookie fails.
+func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSameOrigin(w, r) {
+		return
+	}
+	session, ok := h.requireSession(w, r)
+	if !ok {
+		return
+	}
+	if err := h.store.Revoke(r.Context(), session.SessionID); err != nil {
+		h.logger.ErrorContext(r.Context(), "session revocation failed", slog.Any("error", err))
+		problem.Write(w, r, http.StatusInternalServerError, "Logout failed.")
+		return
+	}
+	auth.ClearSessionCookie(w, h.cfg.CookieName, h.cfg.CookieSecure)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// GetMe implements GET /api/v1/me.
+func (h *Handler) GetMe(w http.ResponseWriter, r *http.Request) {
+	session, ok := h.requireSession(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, genapi.User{
+		Id:          session.UserID,
+		Username:    session.Username,
+		DisplayName: session.DisplayName,
+		Role:        genapi.UserRole(session.Role),
+	})
+}
+
+// Search implements GET /api/v1/search. The generated binding enforces the
+// presence of q; the length and limit bounds are enforced here.
+func (h *Handler) Search(w http.ResponseWriter, r *http.Request, params genapi.SearchParams) {
+	session, ok := h.requireSession(w, r)
+	if !ok {
+		return
+	}
+
+	rawQuery := strings.TrimSpace(params.Q)
+	if len(rawQuery) < 1 || len(rawQuery) > searchQueryMax {
+		problem.Write(w, r, http.StatusBadRequest, "Search text must be 1 to 100 characters.")
+		return
+	}
+	limit := searchLimitDef
+	if params.Limit != nil {
+		limit = *params.Limit
+	}
+	if limit > searchLimitMax {
+		limit = searchLimitMax
+	}
+
+	songs, artists, albums, err := h.nav.Search(r.Context(), session.Username, rawQuery, limit, limit, limit)
+	if err != nil {
+		h.logger.WarnContext(r.Context(), "search failed", slog.Any("error", err))
+		problem.Write(w, r, http.StatusBadGateway, "Music engine request failed.")
+		return
+	}
+
+	tracks := make([]genapi.Track, 0, len(songs))
+	for _, song := range songs {
+		track := genapi.Track{
+			Id:         navidrome.EncodeOpaqueID(navidrome.KindTrack, song.ID),
+			Title:      song.Title,
+			Artist:     song.Artist,
+			Album:      song.Album,
+			DurationMs: song.DurationMs,
+		}
+		if song.ArtistID != "" {
+			encoded := navidrome.EncodeOpaqueID(navidrome.KindArtist, song.ArtistID)
+			track.ArtistId = &encoded
+		}
+		if song.AlbumID != "" {
+			encoded := navidrome.EncodeOpaqueID(navidrome.KindAlbum, song.AlbumID)
+			track.AlbumId = &encoded
+		}
+		if song.Track > 0 {
+			track.TrackNumber = &song.Track
+		}
+		if song.DiscNumber > 0 {
+			track.DiscNumber = &song.DiscNumber
+		}
+		if song.Year > 0 {
+			track.Year = &song.Year
+		}
+		tracks = append(tracks, track)
+	}
+
+	apiArtists := make([]genapi.Artist, 0, len(artists))
+	for _, artist := range artists {
+		apiArtists = append(apiArtists, genapi.Artist{
+			Id:   navidrome.EncodeOpaqueID(navidrome.KindArtist, artist.ID),
+			Name: artist.Name,
+		})
+	}
+
+	apiAlbums := make([]genapi.Album, 0, len(albums))
+	for _, album := range albums {
+		entry := genapi.Album{
+			Id:     navidrome.EncodeOpaqueID(navidrome.KindAlbum, album.ID),
+			Name:   album.Name,
+			Artist: album.Artist,
+		}
+		if album.ArtistID != "" {
+			encoded := navidrome.EncodeOpaqueID(navidrome.KindArtist, album.ArtistID)
+			entry.ArtistId = &encoded
+		}
+		if album.Year > 0 {
+			entry.Year = &album.Year
+		}
+		apiAlbums = append(apiAlbums, entry)
+	}
+
+	writeJSON(w, http.StatusOK, genapi.SearchResponse{
+		Query:   rawQuery,
+		Limit:   limit,
+		Tracks:  tracks,
+		Artists: apiArtists,
+		Albums:  apiAlbums,
+	})
+}
+
+func toAPIUser(id, username, displayName, role string) genapi.User {
+	return genapi.User{
+		Id:          id,
+		Username:    username,
+		DisplayName: displayName,
+		Role:        genapi.UserRole(role),
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func parsePositiveInt(raw string) (int, error) {
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 {
+		return 0, errors.New("not a positive integer")
+	}
+	return value, nil
+}
+
+func formatSeconds(d time.Duration) string {
+	seconds := int(d.Seconds())
+	if seconds < 1 {
+		seconds = 1
+	}
+	return strconv.Itoa(seconds)
+}

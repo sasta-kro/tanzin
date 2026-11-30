@@ -1,0 +1,4 @@
+tests/
+*.md
+Dockerfile
+.dockerignore

@@ -1,0 +1,375 @@
+openapi: 3.1.0
+info:
+  title: Tanzin API
+  version: 1.0.0-inc01
+  description: |
+    Tanzin private music service API, increment 01 scope.
+
+    Authentication uses an opaque session cookie issued by POST /api/v1/auth/login.
+    Error responses use RFC 9457 Problem Details (application/problem+json).
+
+    Track, artist and album identifiers are opaque strings owned by Tanzin.
+    Clients must treat them as opaque values and never attempt to interpret them.
+servers:
+  - url: http://localhost:18080
+    description: Local Compose stack entry point (Nginx)
+tags:
+  - name: auth
+  - name: catalog
+  - name: media
+paths:
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Sign in with a Tanzin-approved account
+      description: |
+        Verifies the credential through the private music engine, checks that the
+        account exists and is approved in Tanzin, and issues a revocable server-side
+        session. Invalid credentials, unknown accounts and unapproved accounts return
+        the same 401 problem and do not disclose which check failed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            examples:
+              valid:
+                value:
+                  username: listener-one
+                  password: password
+      responses:
+        '200':
+          description: Session created
+          headers:
+            Set-Cookie:
+              description: Opaque session cookie. HttpOnly and SameSite=Lax always; Secure in production.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: Revoke the current session
+      description: |
+        Requires a valid session cookie and a request whose Origin matches the
+        configured origins. Revokes the session server-side; replaying the same
+        cookie afterwards fails.
+      responses:
+        '204':
+          description: Session revoked and cookie cleared
+          headers:
+            Set-Cookie:
+              description: Expired session cookie.
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+  /api/v1/me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: Identity of the authenticated account
+      responses:
+        '200':
+          description: Authenticated account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+  /api/v1/search:
+    get:
+      operationId: search
+      tags: [catalog]
+      summary: Bounded search over the shared catalog
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Search text, 1 to 100 characters after trimming.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of results per section. Values above 50 are clamped.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: Search results, ordered by the music engine relevance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/media/tracks/{id}:
+    get:
+      operationId: getTrackMedia
+      tags: [media]
+      summary: Stream the original bytes of a track
+      description: |
+        Streams the source audio for a track in Original quality mode. Byte ranges
+        are forwarded to the music engine; a satisfiable range returns 206 with a
+        Content-Range, an unsatisfiable range returns 416. Responses are private
+        and must not be stored by shared caches. This route never carries upstream
+        session cookies.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Opaque Tanzin track identifier obtained from search or catalog endpoints.
+          schema:
+            $ref: '#/components/schemas/OpaqueId'
+        - name: quality
+          in: query
+          required: false
+          description: Playback quality mode. Increment 01 supports Original only.
+          schema:
+            type: string
+            enum: [original]
+            default: original
+      responses:
+        '200':
+          description: Full audio stream
+          headers:
+            Content-Type:
+              description: Media type of the source audio, e.g. audio/flac or audio/mpeg.
+              schema:
+                type: string
+            Accept-Ranges:
+              description: bytes when the source supports byte ranges.
+              schema:
+                type: string
+          content:
+            audio/*:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial audio stream for a satisfiable byte range
+          headers:
+            Content-Range:
+              schema:
+                type: string
+          content:
+            audio/*:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '404':
+          $ref: '#/components/responses/TrackNotFound'
+        '416':
+          description: Unsatisfiable byte range
+          headers:
+            Content-Range:
+              description: Unsatisfied range in the form bytes */total.
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+components:
+  schemas:
+    OpaqueId:
+      type: string
+      description: Opaque Tanzin resource identifier.
+      pattern: '^(tr|ar|al)-[A-Za-z0-9_-]{1,400}$'
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+      additionalProperties: false
+    User:
+      type: object
+      required: [id, username, displayName, role]
+      properties:
+        id:
+          type: string
+          description: Stable Tanzin identity, not a music engine identifier.
+        username:
+          type: string
+        displayName:
+          type: string
+        role:
+          type: string
+          enum: [admin, listener]
+    LoginResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+    Track:
+      type: object
+      required: [id, title, artist, album, durationMs]
+      properties:
+        id:
+          $ref: '#/components/schemas/OpaqueId'
+        title:
+          type: string
+        artist:
+          type: string
+        artistId:
+          allOf:
+            - $ref: '#/components/schemas/OpaqueId'
+        album:
+          type: string
+        albumId:
+          allOf:
+            - $ref: '#/components/schemas/OpaqueId'
+        trackNumber:
+          type: integer
+        discNumber:
+          type: integer
+        year:
+          type: integer
+        durationMs:
+          type: integer
+          description: Track duration in milliseconds.
+    Artist:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          $ref: '#/components/schemas/OpaqueId'
+        name:
+          type: string
+    Album:
+      type: object
+      required: [id, name, artist]
+      properties:
+        id:
+          $ref: '#/components/schemas/OpaqueId'
+        name:
+          type: string
+        artist:
+          type: string
+        artistId:
+          allOf:
+            - $ref: '#/components/schemas/OpaqueId'
+        year:
+          type: integer
+    SearchResponse:
+      type: object
+      required: [query, limit, tracks, artists, albums]
+      properties:
+        query:
+          type: string
+        limit:
+          type: integer
+          description: Effective per-section limit used for this response.
+        tracks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Track'
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/Artist'
+        albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/Album'
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          description: URI reference identifying the problem type, about:blank when unclassified.
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        requestId:
+          type: string
+          description: Tanzin request identifier for correlation with service logs.
+  responses:
+    InvalidRequest:
+      description: Malformed or invalid request
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    AuthenticationFailed:
+      description: Not authenticated, credentials rejected, or account unknown or unapproved
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    OriginRejected:
+      description: Cookie-authenticated mutation from an origin outside the configured origins
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    RateLimited:
+      description: Login rate limit exceeded for the client address
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TrackNotFound:
+      description: Unknown track identifier
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UpstreamUnavailable:
+      description: Music engine unavailable or failed
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'

@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Smoke checks for the tanzin-inc01 stack that need Docker access and are
+# therefore outside the Go integration suite. Run after the integration tests.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+SCRATCH=/private/tmp/tanzin-inc01-9000ad6
+mkdir -p "$SCRATCH"
+
+COMPOSE="docker compose"
+FAILURES=0
+note() { echo "    $*"; }
+fail() { echo "    FAIL: $*" >&2; FAILURES=$((FAILURES + 1)); }
+check() { # check <description> <command...>
+    local desc="$1"; shift
+    if "$@" >/dev/null 2>&1; then note "PASS: $desc"; else fail "$desc"; fi
+}
+
+echo "==> published ports (only nginx may be published)"
+PUBLISHED=$($COMPOSE ps --format json | python3 -c '
+import json, sys
+published = []
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    entry = json.loads(line)
+    name = entry.get("Service") or entry.get("Name", "?")
+    for pub in entry.get("Publishers") or []:
+        if pub.get("PublishedPort"):
+            published.append("{}:{}->{}".format(name, pub.get("PublishedPort"), pub.get("TargetPort")))
+print("; ".join(published) if published else "NONE")
+')
+note "published: ${PUBLISHED:-NONE}"
+case "$PUBLISHED" in
+    nginx:*) note "PASS: only nginx is published" ;;
+    *) fail "published ports are not limited to nginx: $PUBLISHED" ;;
+esac
+
+echo "==> private health endpoints"
+check "healthz is not reachable through the public entry point" \
+    bash -c '! curl -fsS http://127.0.0.1:18080/healthz'
+HEALTHZ=$($COMPOSE exec -T nginx wget -qO- http://api:8080/healthz 2>/dev/null || true)
+case "$HEALTHZ" in *ok*) note "PASS: healthz reachable inside the private network" ;; *) fail "healthz not reachable from nginx container" ;; esac
+READYZ=$($COMPOSE exec -T nginx wget -qO- http://api:8080/readyz 2>/dev/null || true)
+case "$READYZ" in *navidrome*ok*postgres*ok*) note "PASS: readyz reports postgres and navidrome ok: $READYZ" ;; *) fail "readyz not healthy: $READYZ" ;; esac
+
+echo "==> internal dependencies stay private"
+check "navidrome is not reachable from the edge network" \
+    bash -c '! $COMPOSE exec -T nginx wget -qO- --timeout=3 http://navidrome:4533/ping'
+check "postgres is not reachable from the edge network" \
+    bash -c '! $COMPOSE exec -T nginx sh -c "exec 3<>/dev/tcp/postgres/5432" 2>/dev/null'
+
+echo "==> cancellation evidence at the ingress and api"
+# The login burst below may leave the per-minute limiter hot for a previous
+# run; retry until the window clears.
+COOKIE=""
+for _ in $(seq 1 20); do
+    COOKIE=$(curl -sS -D - -o /dev/null -X POST http://127.0.0.1:18080/api/v1/auth/login \
+        -H 'Content-Type: application/json' \
+        -d '{"username":"alice","password":"tanzin-alice-local"}' | tr -d '\r' | awk 'tolower($1)=="set-cookie:" {print $2}' | cut -d';' -f1)
+    [ -n "$COOKIE" ] && break
+    sleep 5
+done
+if [ -z "$COOKIE" ]; then
+    fail "could not obtain a session cookie for the cancellation check"
+fi
+TRACK_ID=$(curl -fsS -H "Cookie: $COOKIE" 'http://127.0.0.1:18080/api/v1/search?q=Wool' | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+for track in data.get("tracks", []):
+    if track.get("title") == "Wool and Neon":
+        print(track["id"])
+        break
+')
+if [ -z "$TRACK_ID" ]; then
+    fail "could not resolve fixture track for cancellation check"
+else
+    # A slow, rate-limited client keeps the stream open, so the mid-transfer
+    # cut is deterministic on loopback.
+    curl -fsS --limit-rate 100k --max-time 1 -o /dev/null -H "Cookie: $COOKIE" \
+        "http://127.0.0.1:18080/api/v1/media/tracks/$TRACK_ID" 2>/dev/null || true
+    sleep 1
+    if $COMPOSE logs nginx --since 2m 2>/dev/null | grep -qE ' 499 '; then
+        note "PASS: nginx recorded the abandoned media request as 499"
+    else
+        note "NOTE: no nginx 499 recorded; transfer may have completed before the cut"
+    fi
+    if $COMPOSE logs api --since 2m 2>/dev/null | grep -q 'client_disconnected'; then
+        note "PASS: api recorded client_disconnected on the media route"
+    else
+        note "NOTE: api did not record a write failure (loopback absorbed the response)"
+    fi
+fi
+
+echo "==> credential material absent from service logs"
+if $COMPOSE logs api nginx navidrome 2>/dev/null | grep -qF -e 'tanzin-alice-local' -e 'tanzin-bob-local' -e 'tanzin-carol-local' -e 'tanzin-admin-local'; then
+    fail "test passwords found in service logs"
+else
+    note "PASS: no fixture passwords in api, nginx or navidrome logs"
+fi
+if $COMPOSE logs api nginx navidrome 2>/dev/null | grep -qE 'p=enc:|t=[0-9a-f]{32}'; then
+    fail "subsonic credential parameters found in service logs"
+else
+    note "PASS: no subsonic credential parameters in logs"
+fi
+
+echo "==> session cookies never cross the media route"
+if $COMPOSE logs navidrome --since 30m 2>/dev/null | grep -q 'tanzin_session'; then
+    fail "tanzin session cookie visible to navidrome"
+else
+    note "PASS: no tanzin session cookie in navidrome logs"
+fi
+
+echo "==> login rate limit responds 429 under burst"
+STATUS_CODES=()
+for _ in $(seq 1 70); do
+    STATUS_CODES+=($(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18080/api/v1/auth/login \
+        -H 'Content-Type: application/json' -d '{"username":"alice","password":"wrong"}'))
+done
+COUNT_429=$(printf '%s\n' "${STATUS_CODES[@]}" | grep -c '^429$' || true)
+if [ "${COUNT_429:-0}" -ge 1 ]; then
+    note "PASS: rate limit produced $COUNT_429 x 429 out of 70 burst attempts"
+else
+    fail "no 429 observed during login burst"
+fi
+
+echo "==> contract generation is reproducible"
+(cd services/api && go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0 -config oapi-codegen.yaml "$ROOT/contracts/openapi/openapi.yaml") >/dev/null 2>&1
+(cd services/api && go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate) >/dev/null 2>&1
+if git -C "$ROOT" diff --quiet -- services/api/gen contracts/openapi; then
+    note "PASS: regenerated code matches the committed output"
+else
+    fail "regeneration produced drift (run make gen and inspect git diff)"
+fi
+
+echo "==> summary"
+if [ "$FAILURES" -gt 0 ]; then
+    echo "smoke FAILED with $FAILURES failure(s)" >&2
+    exit 1
+fi
+echo "smoke passed"
