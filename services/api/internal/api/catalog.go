@@ -11,10 +11,32 @@ import (
 )
 
 const (
-	catalogListMax = 200
-	artworkSizeMin = 16
-	artworkSizeMax = 1024
+	catalogListMax   = 200
+	catalogOffsetMax = 100000
+	artworkSizeMin   = 16
+	artworkSizeMax   = 1024
 )
+
+// boundedListParams applies the shared bounded-pagination clamps: a missing
+// limit uses the bound, values above the bound are clamped, and only a
+// non-positive limit or a negative offset is a client error.
+func boundedListParams(rawLimit, rawOffset *int) (limit, offset int, ok bool) {
+	limit = catalogListMax
+	if rawLimit != nil {
+		if *rawLimit < 1 {
+			return 0, 0, false
+		}
+		limit = *rawLimit
+	}
+	if limit > catalogListMax {
+		limit = catalogListMax
+	}
+	offset, ok = boundedListOffset(rawOffset)
+	if !ok {
+		return 0, 0, false
+	}
+	return limit, offset, true
+}
 
 // writeCatalogUpstreamFailure maps an engine failure on a catalog read. The
 // engine answers requests for missing resources with its data-not-found code,
@@ -28,25 +50,36 @@ func (h *Handler) writeCatalogUpstreamFailure(w http.ResponseWriter, r *http.Req
 	problem.Write(w, r, http.StatusBadGateway, "Music engine request failed.")
 }
 
+// boundedListOffset validates the shared continuation offset: missing uses
+// zero, negative values are a client error. Upper bounds come from the
+// contract schema and are additionally clamped defensively.
+func boundedListOffset(raw *int) (int, bool) {
+	offset := 0
+	if raw != nil {
+		if *raw < 0 {
+			return 0, false
+		}
+		offset = *raw
+	}
+	if offset > catalogOffsetMax {
+		offset = catalogOffsetMax
+	}
+	return offset, true
+}
+
 // ListArtists implements GET /api/v1/artists.
 func (h *Handler) ListArtists(w http.ResponseWriter, r *http.Request, params genapi.ListArtistsParams) {
 	session, ok := h.requireSession(w, r)
 	if !ok {
 		return
 	}
-	limit := catalogListMax
-	if params.Limit != nil {
-		if *params.Limit < 1 {
-			problem.Write(w, r, http.StatusBadRequest, "Limit must be a positive integer.")
-			return
-		}
-		limit = *params.Limit
-	}
-	if limit > catalogListMax {
-		limit = catalogListMax
+	limit, offset, ok := boundedListParams(params.Limit, params.Offset)
+	if !ok {
+		problem.Write(w, r, http.StatusBadRequest, "Limit must be a positive integer and offset must not be negative.")
+		return
 	}
 
-	artists, err := h.nav.Artists(r.Context(), session.Username, limit)
+	artists, err := h.nav.Artists(r.Context(), session.Username, limit, offset)
 	if err != nil {
 		h.writeCatalogUpstreamFailure(w, r, err)
 		return
@@ -100,19 +133,13 @@ func (h *Handler) ListAlbums(w http.ResponseWriter, r *http.Request, params gena
 		}
 		sort = *params.Sort
 	}
-	limit := catalogListMax
-	if params.Limit != nil {
-		if *params.Limit < 1 {
-			problem.Write(w, r, http.StatusBadRequest, "Limit must be a positive integer.")
-			return
-		}
-		limit = *params.Limit
-	}
-	if limit > catalogListMax {
-		limit = catalogListMax
+	limit, offset, ok := boundedListParams(params.Limit, params.Offset)
+	if !ok {
+		problem.Write(w, r, http.StatusBadRequest, "Limit must be a positive integer and offset must not be negative.")
+		return
 	}
 
-	albums, err := h.nav.Albums(r.Context(), session.Username, string(sort), limit)
+	albums, err := h.nav.Albums(r.Context(), session.Username, string(sort), limit, offset)
 	if err != nil {
 		h.writeCatalogUpstreamFailure(w, r, err)
 		return

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import type { APIRequestContext, Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
 
 // Test-only fixture credentials mirroring scripts/bootstrap.sh.
 export const BASE = 'http://localhost:18080';
@@ -53,7 +53,7 @@ export async function preparePendingInvitedAccount(
   const existing = list.accounts.find((entry) => entry.username === account.username);
   if (existing != null) return;
   const createResponse = await request.post(`${BASE}/api/v1/admin/accounts`, {
-    headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+    headers: { Cookie: cookie, 'Content-Type': 'application/json', Origin: ORIGIN },
     data: { username: account.username, displayName },
   });
   if (createResponse.status() !== 201) {
@@ -227,9 +227,15 @@ export async function markAudioElement(page: Page): Promise<void> {
 
 // Waits until the audio element reports unpaused playback and advancing time.
 export async function expectAudioPlaying(page: Page): Promise<void> {
-  const facts = await audioFacts(page);
-  if (facts.paused) throw new Error('audio is paused');
-  const before = facts.currentTime;
+  // The play() promise resolves asynchronously after the element appears;
+  // poll briefly before declaring the player paused.
+  await expect
+    .poll(
+      async () => (await audioFacts(page)).paused,
+      { timeout: 5_000, intervals: [100, 250, 500] },
+    )
+    .toBe(false);
+  const before = (await audioFacts(page)).currentTime;
   await page.waitForTimeout(1200);
   const after = await audioFacts(page);
   if (after.currentTime <= before) {

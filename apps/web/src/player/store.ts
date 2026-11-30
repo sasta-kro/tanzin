@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { emptyQueue, type QueueState } from './queue';
 
-export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
+export type PlaybackStatus = 'idle' | 'loading' | 'buffering' | 'playing' | 'paused' | 'error';
 
 export interface PlayerUiState {
   queue: QueueState;

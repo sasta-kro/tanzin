@@ -61,8 +61,19 @@ test('signing in opens the catalog, an album plays real audio, and playback surv
   await signInThroughUi(page, DAVE);
   await expect(page.getByTestId('sidebar-user-name')).toContainText('Dave');
 
-  // Browse the library and open an album.
+  // The library card play action loads the album detail and starts it
+  // without opening the album page first.
   await expect(page.getByTestId('album-card').first()).toBeVisible();
+  await page.getByTestId('album-card-play').first().click();
+  await page.waitForSelector('audio', { state: 'attached' });
+  await expectAudioPlaying(page);
+
+  // The fixture catalog fits one bounded page, so no continuation control
+  // is offered.
+  await expect(page.getByTestId('load-more-albums')).toHaveCount(0);
+  await expect(page.getByTestId('load-more-artists')).toHaveCount(0);
+
+  // Browse the library and open an album.
   await page.getByTestId('album-card', { hasText: 'Tideglass' }).first().click();
   await expect(page.getByTestId('album-title')).toHaveText('Tideglass');
   await expect(page.getByTestId('track-row')).toHaveCount(4);

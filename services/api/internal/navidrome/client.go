@@ -489,27 +489,40 @@ type songEnvelope struct {
 	searchSong
 }
 
-// Artists lists catalog artists ordered by name, truncated to limit. The
-// engine groups artists into alphabetical index sections, so the sections are
-// flattened before truncation.
-func (c *Client) Artists(ctx context.Context, username string, limit int) ([]CatalogArtist, error) {
+// Artists lists catalog artists ordered by name. The engine's getArtists
+// endpoint has no offset parameter, so the full bounded list is flattened
+// from its alphabetical index sections and sliced here: offset+limit entries
+// are requested from the engine and the leading offset entries are dropped.
+func (c *Client) Artists(ctx context.Context, username string, limit, offset int) ([]CatalogArtist, error) {
+	fetchSize := offset + limit
+	// The engine accepts up to 500 entries per request.
+	if fetchSize > 500 {
+		fetchSize = 500
+	}
 	var envelope artistsEnvelope
 	if err := c.fetchInto(ctx, "getArtists", url.Values{}, username, "artists", &envelope); err != nil {
 		return nil, err
 	}
-	artists := make([]CatalogArtist, 0, limit)
+	all := make([]CatalogArtist, 0, fetchSize)
 	for _, section := range envelope.Index {
 		for _, entry := range section.Artist {
-			if len(artists) >= limit {
-				return artists, nil
+			if len(all) >= fetchSize {
+				break
 			}
-			artists = append(artists, CatalogArtist{
+			all = append(all, CatalogArtist{
 				Artist:     Artist{ID: entry.ID, Name: entry.Name},
 				AlbumCount: entry.AlbumCount,
 			})
 		}
 	}
-	return artists, nil
+	if offset >= len(all) {
+		return []CatalogArtist{}, nil
+	}
+	end := offset + limit
+	if end > len(all) {
+		end = len(all)
+	}
+	return all[offset:end], nil
 }
 
 // ArtistDetail returns one artist and its albums in the engine's ordering.
@@ -531,8 +544,9 @@ func (c *Client) ArtistDetail(ctx context.Context, username, artistID string) (C
 	return detail, albums, nil
 }
 
-// Albums lists catalog albums in the requested sort, truncated to limit.
-func (c *Client) Albums(ctx context.Context, username string, sort string, limit int) ([]CatalogAlbum, error) {
+// Albums lists catalog albums in the requested sort, truncated to limit,
+// starting at offset. The engine supports bounded offset paging natively.
+func (c *Client) Albums(ctx context.Context, username string, sort string, limit, offset int) ([]CatalogAlbum, error) {
 	engineSort := albumSortAlphabetical
 	if sort == "newest" {
 		engineSort = albumSortNewest
@@ -544,7 +558,7 @@ func (c *Client) Albums(ctx context.Context, username string, sort string, limit
 		limit = 500
 	}
 	params.Set("size", strconv.Itoa(limit))
-	params.Set("offset", "0")
+	params.Set("offset", strconv.Itoa(offset))
 
 	var envelope albumListEnvelope
 	if err := c.fetchInto(ctx, "getAlbumList2", params, username, "albumList2", &envelope); err != nil {

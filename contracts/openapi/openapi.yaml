@@ -590,6 +590,15 @@ paths:
             minimum: 1
             maximum: 200
             default: 200
+        - name: offset
+          in: query
+          required: false
+          description: Number of artists to skip for continuation paging.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100000
+            default: 0
       responses:
         '200':
           description: Artists ordered by name
@@ -650,6 +659,15 @@ paths:
             minimum: 1
             maximum: 200
             default: 200
+        - name: offset
+          in: query
+          required: false
+          description: Number of albums to skip for continuation paging.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100000
+            default: 0
       responses:
         '200':
           description: Albums

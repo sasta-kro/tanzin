@@ -4,13 +4,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"testing"
 )
 
-// Invitation operations are rate limited per client address. This suite runs
-// last on purpose: exhausting the windows here keeps the limiters out of the
-// other suites' way.
+// Invitation operations are rate limited per client address. These probes
+// deliberately exhaust the shared per-minute windows, so they are gated
+// behind TANZIN_RATE_LIMIT_PROBES and ordered after the browser suite (which
+// issues invitations) and before the smoke checks. Run them through
+// `make test-ratelimit`; plain `go test` skips them so a browser or
+// integration run never waits out a burned window.
+func requireRateLimitWindow(t *testing.T) {
+	t.Helper()
+	if os.Getenv("TANZIN_RATE_LIMIT_PROBES") == "" {
+		t.Skip("rate-limit probes burn the shared windows; run via make test-ratelimit")
+	}
+}
+
 func TestRedemptionRateLimit(t *testing.T) {
+	requireRateLimitWindow(t)
 	attempts := 70
 	sawLimit := false
 	for i := 0; i < attempts; i++ {
@@ -29,6 +41,7 @@ func TestRedemptionRateLimit(t *testing.T) {
 }
 
 func TestInvitationIssueRateLimit(t *testing.T) {
+	requireRateLimitWindow(t)
 	adminCookie := session(t, userAdmin, passAdmin)
 	aliceID := lookupAccountID(t, adminCookie, userAlice)
 

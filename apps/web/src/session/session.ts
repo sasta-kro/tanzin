@@ -4,15 +4,18 @@
 // the device-local persistence namespace.
 
 import type { QueryClient } from '@tanstack/react-query';
-import { login, logout, onUnauthorized, redeemInvitation } from '../api';
+import { useMutation } from '@tanstack/react-query';
+import { isCredentialCheckResponse, login, logout, onUnauthorized, redeemInvitation, type UnauthorizedInfo } from '../api';
 import { apiErrorMessage, meQuery } from '../api/queries';
 import { player } from '../player/controller';
 import { clearAllSnapshots } from '../player/persistence';
 
 let sharedQueryClient: QueryClient | null = null;
 
-export function bindSessionClient(queryClient: QueryClient): void {
+// Binds the shared client and returns it for tests and diagnostics.
+export function bindSessionClient(queryClient: QueryClient): QueryClient {
   sharedQueryClient = queryClient;
+  return queryClient;
 }
 
 function requireClient(): QueryClient {
@@ -66,20 +69,39 @@ function prepareAccountScope(accountId: string): void {
   }
 }
 
+// Signs out. The server is authoritative: only a confirmed revocation or an
+// already-gone session clears client state. Any other failure keeps the
+// session and device state intact and reports a retryable error.
 export async function signOut(): Promise<void> {
   const client = requireClient();
-  const user = client.getQueryData(meQuery().queryKey);
+  let outcome;
   try {
-    await logout();
+    outcome = await logout();
   } catch {
-    // The server session is best-effort here; local state clears regardless
-    // so no client state survives a failed logout.
+    // A network failure leaves the server session untouched.
+    throw new Error('Sign-out failed. The session stays signed in; try again.');
   }
+  const status = outcome.response?.status;
+  if (status !== 204 && status !== 401) {
+    throw new Error('Sign-out failed. The session stays signed in; try again.');
+  }
+  const user = client.getQueryData(meQuery().queryKey);
   player.resetForAccountChange(user?.id ?? null);
   // Snapshots for every account on this device are cleared on sign-out so an
   // unattended device keeps no per-account playback state.
   clearAllSnapshots();
   client.clear();
+}
+
+// One shared mutation feeds the desktop and mobile sign-out controls so both
+// surfaces show the same pending and error state.
+export function useSignOut() {
+  return useMutation({
+    mutationFn: () => signOut(),
+    onSettled: () => {
+      // Sign-out success clears the whole cache; failures keep queries.
+    },
+  });
 }
 
 export async function redeemAccountInvitation(token: string, username: string, password: string): Promise<Outcome> {
@@ -105,17 +127,38 @@ export async function redeemAccountInvitation(token: string, username: string, p
   return { ok: true, message: null };
 }
 
-// Recovery hook: any API response with 401 announces the lost session.
-// Playback stops, cached account queries clear, and the identity flips to
-// signed-out so the shell can route to the sign-in view.
+// Recovery hook: a 401 from any account-scoped request announces a possibly
+// lost session. The identity endpoint itself revalidates with the current
+// cookie before anything is dropped, so a stale 401 from a request that
+// raced a newer sign-in cannot evict the fresh session, and a 401 from the
+// identity request cannot re-trigger its own revalidation. The refetch never
+// cancels an in-flight identity check: a cancelled result would be discarded
+// and the revalidation would loop.
 export function installUnauthorizedRecovery(): () => void {
-  return onUnauthorized(() => {
-    const client = requireClient();
-    const hadUser = client.getQueryData(meQuery().queryKey) != null;
-    player.handleSessionLost();
-    clearAccountQueries();
-    if (hadUser) {
-      client.setQueryData(meQuery().queryKey, null);
-    }
+  return onUnauthorized((info) => {
+    void revalidateSession(info);
   });
+}
+
+let sessionRevalidation: Promise<void> | null = null;
+
+async function revalidateSession(info: UnauthorizedInfo): Promise<void> {
+  const client = requireClient();
+  if (isCredentialCheckResponse(info)) return;
+  if (client.getQueryData(meQuery().queryKey) == null) return;
+  sessionRevalidation ??= (async () => {
+    try {
+      await client.refetchQueries({ queryKey: meQuery().queryKey, exact: true }, { cancelRefetch: false });
+    } catch {
+      // A failed revalidation keeps the current identity; the next 401
+      // re-arms the check.
+    } finally {
+      sessionRevalidation = null;
+    }
+    if (client.getQueryData(meQuery().queryKey) == null) {
+      player.handleSessionLost();
+      clearAccountQueries();
+    }
+  })();
+  return sessionRevalidation;
 }

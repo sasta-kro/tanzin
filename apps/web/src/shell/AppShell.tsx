@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { meQuery } from '../api/queries';
-import { signOut } from '../session/session';
+import { useSignOut } from '../session/session';
 import { BrandGlyph, LibraryIcon, LogoutIcon, QueueIcon, SearchIcon } from '../components/icons';
 import { PlayerBar } from '../components/PlayerBar';
 import type { User } from '../api/client/types.gen';
@@ -83,19 +83,35 @@ function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: numbe
         <p className="truncate text-xs text-paper-faint">
           {user.username} {user.role === 'admin' ? <span className="text-brass-300">admin</span> : null}
         </p>
-        <button
-          type="button"
-          className="btn btn-ghost mt-3 w-full justify-center gap-2 py-1.5 text-xs"
-          data-testid="logout"
-          onClick={() => {
-            void signOut();
-          }}
-        >
-          <LogoutIcon size={14} />
-          Sign out
-        </button>
+        <SignOutButton className="btn btn-ghost mt-3 w-full justify-center gap-2 py-1.5 text-xs" testid="logout" />
       </div>
     </aside>
+  );
+}
+
+// Shared sign-out control: one pending/error treatment for the desktop
+// sidebar and the mobile header. Failure keeps the session and invites a
+// retry.
+function SignOutButton({ className, testid }: { className?: string; testid: string }) {
+  const signOutMutation = useSignOut();
+  return (
+    <span className={className != null && className.includes('w-full') ? 'block' : undefined}>
+      {signOutMutation.isError ? (
+        <p className="mt-1 text-xs text-clay-400" role="alert" data-testid={`${testid}-error`}>
+          {signOutMutation.error.message}
+        </p>
+      ) : null}
+      <button
+        type="button"
+        className={`btn btn-ghost mt-2 justify-center gap-2 py-1.5 text-xs ${className ?? ''}`}
+        data-testid={testid}
+        disabled={signOutMutation.isPending}
+        onClick={() => signOutMutation.mutate()}
+      >
+        <LogoutIcon size={14} />
+        {signOutMutation.isPending ? 'Signing out' : 'Sign out'}
+      </button>
+    </span>
   );
 }
 
@@ -171,17 +187,9 @@ export function AppShell() {
           <header className="flex items-center gap-2 border-b border-white/8 bg-ink-900/60 px-4 py-3 md:hidden">
             <BrandGlyph size={24} />
             <p className="wordmark text-base text-paper">Tanzin</p>
-            <button
-              type="button"
-              className="icon-btn ml-auto"
-              data-testid="logout-mobile"
-              aria-label={`Sign out ${user.displayName}`}
-              onClick={() => {
-                void signOut();
-              }}
-            >
-              <LogoutIcon size={16} />
-            </button>
+            <div className="ml-auto">
+              <SignOutButton className="icon-btn ml-auto" testid="logout-mobile" />
+            </div>
           </header>
           <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto" data-testid="main-scroll">
             <div key={pathname} className="route-enter mx-auto w-full max-w-6xl px-4 pb-10 pt-6 sm:px-6">

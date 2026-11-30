@@ -10,7 +10,7 @@ SCRATCH       := /private/tmp/tanzin-inc03-d90296e
 PNPM          := env npm_config_store_dir=$(SCRATCH)/pnpm-store pnpm
 PLAYWRIGHT    := env PLAYWRIGHT_BROWSERS_PATH=$(SCRATCH)/ms-playwright npm_config_store_dir=$(SCRATCH)/pnpm-store pnpm
 
-.PHONY: fixtures up bootstrap down logs test test-integration test-web e2e smoke gen gen-web probe verify
+.PHONY: fixtures up bootstrap down logs test test-integration test-ratelimit test-web e2e smoke gen gen-web probe verify
 
 ## Regenerate the test fixture library (required before the first `up`).
 fixtures:
@@ -34,9 +34,16 @@ test:
 	cd services/api && go test ./... -count=1
 
 ## Integration tests against the running stack (requires `make up`). Always
-## uncached so a replay exercises the live stack.
+## uncached so a replay exercises the live stack. The rate-limit probes are
+## ordered separately because they burn the shared per-minute windows.
 test-integration:
 	cd tests/integration && go test ./... -count=1 -v
+
+## Rate-limit probes against the running stack (requires `make up`). Run
+## after the browser suite and before smoke; they deliberately exhaust the
+## invitation windows the browser suite needs.
+test-ratelimit:
+	env TANZIN_RATE_LIMIT_PROBES=1 bash -c 'cd tests/integration && go test ./... -count=1 -v -run "TestRedemptionRateLimit|TestInvitationIssueRateLimit"'
 
 ## Unit tests for the web app (queue, persistence).
 test-web:
@@ -64,6 +71,7 @@ gen-web:
 probe:
 	bash scripts/probe-transcode.sh
 
-## Focused verification used for the increment handoff. Rate-limit smoke
-## deliberately runs last.
-verify: test test-web test-integration e2e smoke
+## Focused verification used for the increment handoff. The rate-limit
+## probes run after the browser suite (whose invitation flow needs the
+## windows intact) and the deliberate rate-limit smoke runs last.
+verify: test test-web test-integration e2e test-ratelimit smoke

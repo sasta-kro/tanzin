@@ -942,6 +942,10 @@ export type ListArtistsData = {
          * Maximum number of artists. Values above 200 are clamped.
          */
         limit?: number;
+        /**
+         * Number of artists to skip for continuation paging.
+         */
+        offset?: number;
     };
     url: '/api/v1/artists';
 };
@@ -1018,6 +1022,10 @@ export type ListAlbumsData = {
          * Maximum number of albums. Values above 200 are clamped.
          */
         limit?: number;
+        /**
+         * Number of albums to skip for continuation paging.
+         */
+        offset?: number;
     };
     url: '/api/v1/albums';
 };

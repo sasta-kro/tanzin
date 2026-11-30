@@ -17,7 +17,7 @@ import {
 export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?: 'md' | 'lg' }) {
   const status = playerStore((state) => statusOf(state));
   const hasQueue = playerStore((state) => state.queue.entries.length > 0);
-  const playing = status === 'playing' || status === 'loading';
+  const playing = status === 'playing' || status === 'loading' || status === 'buffering';
   const box = size === 'lg' ? 'h-14 w-14' : 'h-11 w-11';
   const glyph = size === 'lg' ? 24 : 20;
   return (

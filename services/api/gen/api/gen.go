@@ -415,6 +415,9 @@ type ListAlbumsParams struct {
 
 	// Limit Maximum number of albums. Values above 200 are clamped.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset Number of albums to skip for continuation paging.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // ListAlbumsParamsSort defines parameters for ListAlbums.
@@ -424,6 +427,9 @@ type ListAlbumsParamsSort string
 type ListArtistsParams struct {
 	// Limit Maximum number of artists. Values above 200 are clamped.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset Number of artists to skip for continuation paging.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // GetArtworkParams defines parameters for GetArtwork.
@@ -985,6 +991,19 @@ func (siw *ServerInterfaceWrapper) ListAlbums(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAlbums(w, r, params)
 	}))
@@ -1040,6 +1059,19 @@ func (siw *ServerInterfaceWrapper) ListArtists(w http.ResponseWriter, r *http.Re
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
 		}
 		return
 	}

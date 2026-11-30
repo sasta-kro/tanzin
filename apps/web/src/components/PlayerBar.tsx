@@ -9,6 +9,7 @@ import { QueueIcon } from './icons';
 const STATUS_TEXT: Record<PlaybackStatus, string> = {
   idle: 'Nothing playing',
   loading: 'Loading',
+  buffering: 'Buffering',
   playing: 'Playing',
   paused: 'Paused',
   error: 'Playback failed',
@@ -81,31 +82,28 @@ export function PlayerBar() {
         </div>
       </div>
 
-      <Link
-        to="/queue"
-        className="flex items-center gap-3 px-3 py-2 md:hidden"
-        data-testid="compact-player"
-        aria-label={`Now playing: ${entry.track.title} by ${entry.track.artist}. Open now playing`}
-      >
-        <div className="cover h-11 w-11 shrink-0">
-          <Artwork opaqueId={entry.track.albumId ?? entry.track.id} alt="" size={96} className="h-full w-full" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-paper">{entry.track.title}</p>
-          <p className="truncate text-xs text-paper-dim">{entry.track.artist}</p>
-        </div>
+      <div className="flex items-center gap-1 px-3 py-2 md:hidden" data-testid="compact-player">
+        <Link
+          to="/queue"
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1 pr-1"
+          aria-label={`Now playing: ${entry.track.title} by ${entry.track.artist}. Open now playing`}
+        >
+          <div className="cover h-11 w-11 shrink-0">
+            <Artwork opaqueId={entry.track.albumId ?? entry.track.id} alt="" size={96} className="h-full w-full" />
+          </div>
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-semibold text-paper">{entry.track.title}</span>
+            <span className="block truncate text-xs text-paper-dim">{entry.track.artist}</span>
+          </span>
+        </Link>
         <button
           type="button"
           data-testid="play-pause-compact"
-          aria-label={status === 'playing' ? 'Pause' : 'Play'}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            player.togglePlayPause();
-          }}
+          aria-label={status === 'playing' || status === 'loading' || status === 'buffering' ? 'Pause' : 'Play'}
+          onClick={() => player.togglePlayPause()}
           className="icon-btn text-paper"
         >
-          {status === 'playing' || status === 'loading' ? (
+          {status === 'playing' || status === 'loading' || status === 'buffering' ? (
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
               <rect x="7" y="5" width="3.6" height="14" rx="1.2" />
               <rect x="13.4" y="5" width="3.6" height="14" rx="1.2" />
@@ -120,11 +118,7 @@ export function PlayerBar() {
           type="button"
           data-testid="next-compact"
           aria-label="Next track"
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            player.next();
-          }}
+          onClick={() => player.next()}
           className="icon-btn text-paper-dim"
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -132,7 +126,7 @@ export function PlayerBar() {
             <rect x="16.4" y="5.5" width="2.6" height="13" rx="1.1" />
           </svg>
         </button>
-      </Link>
+      </div>
       {error != null && status === 'error' ? (
         <span className="sr-only" role="status">{error}</span>
       ) : null}

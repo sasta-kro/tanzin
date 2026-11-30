@@ -49,7 +49,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
             ) : null}
             <button
               type="button"
-              className="icon-btn opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100"
+              className="icon-btn opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100"
               aria-label={`Play ${track.title}`}
               onClick={() => {
                 if (context != null) {

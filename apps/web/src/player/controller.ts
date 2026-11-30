@@ -38,6 +38,10 @@ class PlayerController {
   private loadedUid: string | null = null;
   private lastSaveAt = 0;
   private boundUnload = false;
+  // Bumped on every load and on reset so asynchronous outcomes from a
+  // superseded request (autoplay rejections, sign-out races) are recognized
+  // as stale and dropped instead of clobbering newer playback state.
+  private loadGeneration = 0;
 
   // The element is created lazily so imports stay safe in non-browser tests.
   ensureAudio(): HTMLAudioElement {
@@ -68,13 +72,21 @@ class PlayerController {
   private attachListeners(): void {
     const audio = this.ensureAudio();
 
-    audio.addEventListener('play', () => {
+    // Playing state comes from the playing event, which fires when audio is
+    // actually being produced, not from the play() call itself.
+    audio.addEventListener('playing', () => {
       playerStore.setState({ status: 'playing', error: null });
       this.syncMediaSession(true);
     });
+    audio.addEventListener('waiting', () => {
+      const { status } = playerStore.getState();
+      if (status === 'playing' || status === 'buffering') {
+        playerStore.setState({ status: 'buffering' });
+      }
+    });
     audio.addEventListener('pause', () => {
       const { status } = playerStore.getState();
-      if (status !== 'error' && status !== 'idle') {
+      if (status !== 'error' && status !== 'idle' && status !== 'loading') {
         playerStore.setState({ status: 'paused' });
       }
       this.syncMediaSession(false);
@@ -130,6 +142,7 @@ class PlayerController {
 
   private load(entry: QueueEntry, options: { autoplay: boolean; resumeMs?: number }): void {
     const audio = this.ensureAudio();
+    const generation = ++this.loadGeneration;
     this.loadedUid = entry.uid;
     this.pendingSeekMs = options.resumeMs ?? null;
     playerStore.setState({
@@ -142,8 +155,9 @@ class PlayerController {
     audio.load();
     if (options.autoplay) {
       void audio.play().catch(() => {
-        // Autoplay was refused or the source failed; leave a paused state the
-        // listener can act on instead of looping retries.
+        // Autoplay was refused or the source failed. A newer load or a reset
+        // has already moved the player on; do not clobber its state.
+        if (generation !== this.loadGeneration) return;
         playerStore.setState({ status: 'paused' });
       });
     }
@@ -171,6 +185,9 @@ class PlayerController {
   private clearAudioSource(): void {
     const audio = this.audio;
     if (audio == null) return;
+    // Invalidate pending play() outcomes: nothing that resolves afterwards
+    // may resurrect state for a cleared or replaced queue.
+    this.loadGeneration += 1;
     audio.removeAttribute('src');
     audio.load();
     this.loadedUid = null;
@@ -185,7 +202,9 @@ class PlayerController {
       this.load(entry, { autoplay: true });
       return;
     }
+    const generation = this.loadGeneration;
     void audio.play().catch(() => {
+      if (generation !== this.loadGeneration) return;
       playerStore.setState({ status: 'paused', error: 'Playback could not start. Try again.' });
     });
   }

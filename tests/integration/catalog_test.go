@@ -7,6 +7,7 @@ package integration
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -39,36 +40,64 @@ type catalogAlbum struct {
 
 func findArtist(t *testing.T, cookie *http.Cookie, wantName string) catalogArtist {
 	t.Helper()
-	resp, body := catalogGet(t, cookie, "/api/v1/artists")
-	expectStatus(t, resp, http.StatusOK, "artist list", body)
-	var list struct {
-		Artists []catalogArtist `json:"artists"`
-	}
-	decodeJSON(t, body, &list)
-	for _, artist := range list.Artists {
+	for _, artist := range findArtists(t, cookie, 0, 200) {
 		if artist.Name == wantName {
 			return artist
 		}
 	}
-	t.Fatalf("artist %q missing from catalog listing: %s", wantName, truncate(string(body)))
+	t.Fatalf("artist %q missing from catalog listing", wantName)
 	return catalogArtist{}
+}
+
+// findArtists fetches one artist page starting at the requested offset.
+func findArtists(t *testing.T, cookie *http.Cookie, offset, limit int) []catalogArtist {
+	t.Helper()
+	resp, body := catalogGet(t, cookie, fmt.Sprintf("/api/v1/artists?limit=%d&offset=%d", limit, offset))
+	expectStatus(t, resp, http.StatusOK, "artist page", body)
+	var list struct {
+		Artists []catalogArtist `json:"artists"`
+	}
+	decodeJSON(t, body, &list)
+	return list.Artists
+}
+
+func renderArtists(artists []catalogArtist) string {
+	names := make([]string, 0, len(artists))
+	for _, artist := range artists {
+		names = append(names, artist.Name)
+	}
+	return strings.Join(names, ", ")
 }
 
 func findAlbumInList(t *testing.T, cookie *http.Cookie, sort, wantName string) catalogAlbum {
 	t.Helper()
-	resp, body := catalogGet(t, cookie, "/api/v1/albums?sort="+sort)
-	expectStatus(t, resp, http.StatusOK, "album list "+sort, body)
-	var list struct {
-		Albums []catalogAlbum `json:"albums"`
-	}
-	decodeJSON(t, body, &list)
-	for _, album := range list.Albums {
+	for _, album := range findAlbums(t, cookie, sort, 0, 200) {
 		if album.Name == wantName {
 			return album
 		}
 	}
-	t.Fatalf("album %q missing from %s listing: %s", wantName, sort, truncate(string(body)))
+	t.Fatalf("album %q missing from %s listing", wantName, sort)
 	return catalogAlbum{}
+}
+
+// findAlbums fetches one album page starting at the requested offset.
+func findAlbums(t *testing.T, cookie *http.Cookie, sort string, offset, limit int) []catalogAlbum {
+	t.Helper()
+	resp, body := catalogGet(t, cookie, fmt.Sprintf("/api/v1/albums?sort=%s&limit=%d&offset=%d", sort, limit, offset))
+	expectStatus(t, resp, http.StatusOK, "album page", body)
+	var list struct {
+		Albums []catalogAlbum `json:"albums"`
+	}
+	decodeJSON(t, body, &list)
+	return list.Albums
+}
+
+func renderAlbums(albums []catalogAlbum) string {
+	names := make([]string, 0, len(albums))
+	for _, album := range albums {
+		names = append(names, album.Name)
+	}
+	return strings.Join(names, ", ")
 }
 
 func TestCatalogListsBoundedFixtureArtistsAndAlbums(t *testing.T) {
@@ -96,6 +125,49 @@ func TestCatalogListsBoundedFixtureArtistsAndAlbums(t *testing.T) {
 
 	resp, body = catalogGet(t, cookie, "/api/v1/artists?limit=0")
 	expectStatus(t, resp, http.StatusBadRequest, "non-positive artist limit", body)
+
+	resp, body = catalogGet(t, cookie, "/api/v1/artists?offset=-1")
+	expectStatus(t, resp, http.StatusBadRequest, "negative artist offset", body)
+
+	resp, body = catalogGet(t, cookie, "/api/v1/albums?offset=-1")
+	expectStatus(t, resp, http.StatusBadRequest, "negative album offset", body)
+}
+
+// Continuation paging must walk the real fixture catalog one entry at a
+// time: each offset request returns the next catalog entry and the offsets
+// past the end return empty pages.
+func TestCatalogListsPageInSteps(t *testing.T) {
+	cookie := session(t, userAlice, passAlice)
+
+	all := findAlbums(t, cookie, "alphabetical", 0, 2)
+	if len(all) != 2 {
+		t.Fatalf("expected 2 fixture albums, got %d", len(all))
+	}
+	for offset, want := range all {
+		step := findAlbums(t, cookie, "alphabetical", offset, 1)
+		if len(step) != 1 || step[0].ID != want.ID {
+			t.Fatalf("albums offset=%d: expected exactly %q, got %s", offset, want.Name, renderAlbums(step))
+		}
+	}
+	beyond := findAlbums(t, cookie, "alphabetical", len(all), 2)
+	if len(beyond) != 0 {
+		t.Fatalf("offset past the end must return an empty page, got %d", len(beyond))
+	}
+
+	artistList := findArtists(t, cookie, 0, 2)
+	if len(artistList) != 2 {
+		t.Fatalf("expected 2 fixture artists, got %d", len(artistList))
+	}
+	for offset, want := range artistList {
+		step := findArtists(t, cookie, offset, 1)
+		if len(step) != 1 || step[0].ID != want.ID {
+			t.Fatalf("artists offset=%d: expected exactly %q, got %s", offset, want.Name, renderArtists(step))
+		}
+	}
+	beyondArtists := findArtists(t, cookie, len(artistList), 2)
+	if len(beyondArtists) != 0 {
+		t.Fatalf("offset past the end must return an empty page, got %d", len(beyondArtists))
+	}
 }
 
 func TestCatalogArtistAlbumTrackChain(t *testing.T) {

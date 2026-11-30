@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -95,31 +96,93 @@ func newStreamProxy(nav *navidrome.Client, cfg config.Config, logger *slog.Logge
 	return p
 }
 
-// mapUpstreamErrors converts the Subsonic failure-in-a-200-body pattern into
-// proper problem responses. Successful streams are untouched.
+// rasterImageTypes is the closed set of artwork formats the engine may
+// deliver. Everything else, including vector SVG that could carry script
+// content, is refused instead of relayed.
+var rasterImageTypes = map[string]bool{
+	"image/jpeg": true,
+	"image/png":  true,
+	"image/webp": true,
+	"image/gif":  true,
+}
+
+// allowedStreamType reports whether the upstream content type may be relayed
+// as a stream. Audio streams are prefix-checked; artwork must be one of the
+// safe raster types.
+func (p *mediaProxy) allowedStreamType(contentType string) bool {
+	if p.streamPrefix == "audio/" {
+		return strings.HasPrefix(contentType, "audio/")
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	return rasterImageTypes[mediaType]
+}
+
+// mapUpstreamErrors turns every upstream answer that is not a verified
+// successful stream into either a relayed protocol answer (206 partial
+// content, the 416 range rejection with its Content-Range) or safe Problem
+// Details. Upstream HTML bodies, redirects and cookies never reach the
+// client, and private no-store holds on every relayed response.
 func (p *mediaProxy) mapUpstreamErrors(resp *http.Response) error {
+	contentType := resp.Header.Get("Content-Type")
+	isJSON := strings.HasPrefix(contentType, "application/json")
+
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return p.replaceWithProblem(resp, http.StatusTooManyRequests,
-			"The music engine is at its transcode limit. Retry shortly.", true)
-	}
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
-		if resp.StatusCode == http.StatusOK && !strings.HasPrefix(resp.Header.Get("Content-Type"), p.streamPrefix) {
-			// Neither the expected stream content type nor a JSON failure
-			// envelope: refuse to relay it as media. Non-200 non-JSON
-			// responses are upstream protocol answers, such as the 416 range
-			// rejection, and pass through with their status intact.
-			return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", false)
-		}
-		// A real stream or upstream range answer: mark it private and
-		// non-storable by shared caches before it reaches the client.
-		resp.Header.Set("Cache-Control", "private, no-store")
-		resp.Header.Set("X-Content-Type-Options", "nosniff")
-		return nil
+			"The music engine is at its transcode limit. Retry shortly.", problemHeaders{retryAfter: true})
 	}
 
+	switch {
+	case resp.StatusCode == http.StatusOK && isJSON,
+		resp.StatusCode >= 400 && isJSON:
+		return p.mapJSONEnvelope(resp)
+
+	case resp.StatusCode == http.StatusOK:
+		if !p.allowedStreamType(contentType) {
+			// Neither the expected stream content type nor a JSON failure
+			// envelope: refuse to relay it as media.
+			return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", problemHeaders{})
+		}
+		return p.relayPrivate(resp)
+
+	case resp.StatusCode == http.StatusPartialContent:
+		// A successful partial stream must prove itself: audio content and a
+		// real Content-Range, or it is not media.
+		if !p.allowedStreamType(contentType) || resp.Header.Get("Content-Range") == "" {
+			return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", problemHeaders{})
+		}
+		return p.relayPrivate(resp)
+
+	case resp.StatusCode == http.StatusRequestedRangeNotSatisfiable:
+		// The 416 answer is part of the media contract. Replace the upstream
+		// body with Problem Details but keep the normative Content-Range.
+		contentRange := resp.Header.Get("Content-Range")
+		return p.replaceWithProblem(resp, http.StatusRequestedRangeNotSatisfiable,
+			"The requested range is not satisfiable.", problemHeaders{contentRange: contentRange})
+
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		// Unexpected redirects are upstream faults; the Location header and
+		// redirect target stay internal.
+		return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine request failed.", problemHeaders{})
+
+	case resp.StatusCode == http.StatusNotFound:
+		return p.replaceWithProblem(resp, http.StatusNotFound, "Catalog entry not found.", problemHeaders{})
+
+	default:
+		// Remaining upstream failures (5xx, unknown representations, HTML
+		// error pages) collapse into a sanitized gateway failure.
+		return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine request failed.", problemHeaders{})
+	}
+}
+
+// mapJSONEnvelope reads the engine's failure-in-a-body pattern regardless of
+// the HTTP status it arrived with.
+func (p *mediaProxy) mapJSONEnvelope(resp *http.Response) error {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
-		return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", false)
+		return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", problemHeaders{})
 	}
 
 	var envelope struct {
@@ -133,12 +196,12 @@ func (p *mediaProxy) mapUpstreamErrors(resp *http.Response) error {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	if err := decoder.Decode(&envelope); err != nil {
-		return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", false)
+		return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", problemHeaders{})
 	}
 	if envelope.SubsonicResponse.Status != "failed" {
-		// A successful JSON response on the media route is unexpected; refuse
-		// to relay it as audio.
-		return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", false)
+		// A successful JSON response on a media route is unexpected; refuse
+		// to relay it as media.
+		return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", problemHeaders{})
 	}
 
 	code := 0
@@ -146,14 +209,30 @@ func (p *mediaProxy) mapUpstreamErrors(resp *http.Response) error {
 		code = envelope.SubsonicResponse.Error.Code
 	}
 	if code == navidromeSubsonicCodeDataNotFound {
-		return p.replaceWithProblem(resp, http.StatusNotFound, "Track not found.", false)
+		return p.replaceWithProblem(resp, http.StatusNotFound, "Catalog entry not found.", problemHeaders{})
 	}
-	return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", false)
+	return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", problemHeaders{})
 }
 
-// replaceWithProblem swaps an upstream error response for a Problem Details
-// response. Closing the original body avoids waiting for an error payload.
-func (p *mediaProxy) replaceWithProblem(resp *http.Response, status int, detail string, keepRetryAfter bool) error {
+// relayPrivate marks a verified stream private and non-storable by shared
+// caches before it reaches the client.
+func (p *mediaProxy) relayPrivate(resp *http.Response) error {
+	resp.Header.Set("Cache-Control", "private, no-store")
+	resp.Header.Set("X-Content-Type-Options", "nosniff")
+	return nil
+}
+
+// problemHeaders names the upstream headers a replacement may carry over.
+type problemHeaders struct {
+	retryAfter   bool
+	contentRange string
+}
+
+// replaceWithProblem swaps an upstream response for a Problem Details
+// response. Closing the original body avoids waiting for an error payload,
+// and the rebuilt header set keeps upstream cookies, locations and error
+// bodies away from the client.
+func (p *mediaProxy) replaceWithProblem(resp *http.Response, status int, detail string, keep problemHeaders) error {
 	_ = resp.Body.Close()
 
 	requestID := ""
@@ -170,8 +249,11 @@ func (p *mediaProxy) replaceWithProblem(resp *http.Response, status int, detail 
 	header := http.Header{}
 	header.Set("Content-Type", "application/problem+json")
 	header.Set("Cache-Control", "no-store")
-	if keepRetryAfter && resp.Header.Get("Retry-After") != "" {
+	if keep.retryAfter && resp.Header.Get("Retry-After") != "" {
 		header.Set("Retry-After", resp.Header.Get("Retry-After"))
+	}
+	if keep.contentRange != "" {
+		header.Set("Content-Range", keep.contentRange)
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(payload))
 	resp.StatusCode = status
