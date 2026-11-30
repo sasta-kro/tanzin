@@ -95,6 +95,24 @@ func (e UserRole) Valid() bool {
 	}
 }
 
+// Defines values for ListAlbumsParamsSort.
+const (
+	Alphabetical ListAlbumsParamsSort = "alphabetical"
+	Newest       ListAlbumsParamsSort = "newest"
+)
+
+// Valid indicates whether the value is a known member of the ListAlbumsParamsSort enum.
+func (e ListAlbumsParamsSort) Valid() bool {
+	switch e {
+	case Alphabetical:
+		return true
+	case Newest:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetTrackMediaParamsQuality.
 const (
 	Original GetTrackMediaParamsQuality = "original"
@@ -150,11 +168,44 @@ type Album struct {
 	Year *int     `json:"year,omitempty"`
 }
 
+// AlbumDetail defines model for AlbumDetail.
+type AlbumDetail struct {
+	Artist   string    `json:"artist"`
+	ArtistId *OpaqueId `json:"artistId,omitempty"`
+
+	// Id Opaque Tanzin resource identifier.
+	Id   OpaqueId `json:"id"`
+	Name string   `json:"name"`
+
+	// Tracks The album's tracks in disc and track order.
+	Tracks []Track `json:"tracks"`
+	Year   *int    `json:"year,omitempty"`
+}
+
+// AlbumList defines model for AlbumList.
+type AlbumList struct {
+	Albums []Album `json:"albums"`
+}
+
 // Artist defines model for Artist.
 type Artist struct {
 	// Id Opaque Tanzin resource identifier.
 	Id   OpaqueId `json:"id"`
 	Name string   `json:"name"`
+}
+
+// ArtistDetail defines model for ArtistDetail.
+type ArtistDetail struct {
+	Albums []Album `json:"albums"`
+
+	// Id Opaque Tanzin resource identifier.
+	Id   OpaqueId `json:"id"`
+	Name string   `json:"name"`
+}
+
+// ArtistList defines model for ArtistList.
+type ArtistList struct {
+	Artists []Artist `json:"artists"`
 }
 
 // CreateAccountRequest defines model for CreateAccountRequest.
@@ -312,11 +363,26 @@ type AccountId = openapi_types.UUID
 // InvitationId defines model for InvitationId.
 type InvitationId = openapi_types.UUID
 
+// OpaqueAlbumId Opaque Tanzin resource identifier.
+type OpaqueAlbumId = OpaqueId
+
+// OpaqueArtistId Opaque Tanzin resource identifier.
+type OpaqueArtistId = OpaqueId
+
+// OpaqueArtworkId Opaque Tanzin resource identifier.
+type OpaqueArtworkId = OpaqueId
+
+// OpaqueTrackId Opaque Tanzin resource identifier.
+type OpaqueTrackId = OpaqueId
+
 // SessionId defines model for SessionId.
 type SessionId = openapi_types.UUID
 
 // AuthenticationFailed RFC 9457 Problem Details.
 type AuthenticationFailed = Problem
+
+// CatalogNotFound RFC 9457 Problem Details.
+type CatalogNotFound = Problem
 
 // Forbidden RFC 9457 Problem Details.
 type Forbidden = Problem
@@ -341,6 +407,30 @@ type UnsupportedMediaType = Problem
 
 // UpstreamUnavailable RFC 9457 Problem Details.
 type UpstreamUnavailable = Problem
+
+// ListAlbumsParams defines parameters for ListAlbums.
+type ListAlbumsParams struct {
+	// Sort Album ordering. newest orders by addition time to the catalog.
+	Sort *ListAlbumsParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
+
+	// Limit Maximum number of albums. Values above 200 are clamped.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAlbumsParamsSort defines parameters for ListAlbums.
+type ListAlbumsParamsSort string
+
+// ListArtistsParams defines parameters for ListArtists.
+type ListArtistsParams struct {
+	// Limit Maximum number of artists. Values above 200 are clamped.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetArtworkParams defines parameters for GetArtwork.
+type GetArtworkParams struct {
+	// Size Longest edge in pixels. Values outside 16 to 1024 are clamped.
+	Size *int `form:"size,omitempty" json:"size,omitempty"`
+}
 
 // GetTrackMediaParams defines parameters for GetTrackMedia.
 type GetTrackMediaParams struct {
@@ -407,6 +497,18 @@ type ServerInterface interface {
 	// RevokeInvitation Revoke an open invitation
 	// (DELETE /api/v1/admin/invitations/{invitationId})
 	RevokeInvitation(w http.ResponseWriter, r *http.Request, invitationId InvitationId)
+	// ListAlbums Bounded album list of the shared catalog
+	// (GET /api/v1/albums)
+	ListAlbums(w http.ResponseWriter, r *http.Request, params ListAlbumsParams)
+	// GetAlbum One album with its track listing
+	// (GET /api/v1/albums/{id})
+	GetAlbum(w http.ResponseWriter, r *http.Request, id OpaqueAlbumId)
+	// ListArtists Bounded artist list of the shared catalog
+	// (GET /api/v1/artists)
+	ListArtists(w http.ResponseWriter, r *http.Request, params ListArtistsParams)
+	// GetArtist One artist with its albums
+	// (GET /api/v1/artists/{id})
+	GetArtist(w http.ResponseWriter, r *http.Request, id OpaqueArtistId)
 	// Login Sign in with a Tanzin-approved account
 	// (POST /api/v1/auth/login)
 	Login(w http.ResponseWriter, r *http.Request)
@@ -425,12 +527,18 @@ type ServerInterface interface {
 	// RevokeMySession Revoke one of the authenticated account's own sessions
 	// (DELETE /api/v1/me/sessions/{sessionId})
 	RevokeMySession(w http.ResponseWriter, r *http.Request, sessionId SessionId)
+	// GetArtwork Artwork for an artist or album
+	// (GET /api/v1/media/artwork/{id})
+	GetArtwork(w http.ResponseWriter, r *http.Request, id OpaqueArtworkId, params GetArtworkParams)
 	// GetTrackMedia Stream the original bytes of a track
 	// (GET /api/v1/media/tracks/{id})
 	GetTrackMedia(w http.ResponseWriter, r *http.Request, id OpaqueId, params GetTrackMediaParams)
 	// Search Bounded search over the shared catalog
 	// (GET /api/v1/search)
 	Search(w http.ResponseWriter, r *http.Request, params SearchParams)
+	// GetTrack One track
+	// (GET /api/v1/tracks/{id})
+	GetTrack(w http.ResponseWriter, r *http.Request, id OpaqueTrackId)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -502,6 +610,30 @@ func (_ Unimplemented) RevokeInvitation(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListAlbums Bounded album list of the shared catalog
+// (GET /api/v1/albums)
+func (_ Unimplemented) ListAlbums(w http.ResponseWriter, r *http.Request, params ListAlbumsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAlbum One album with its track listing
+// (GET /api/v1/albums/{id})
+func (_ Unimplemented) GetAlbum(w http.ResponseWriter, r *http.Request, id OpaqueAlbumId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListArtists Bounded artist list of the shared catalog
+// (GET /api/v1/artists)
+func (_ Unimplemented) ListArtists(w http.ResponseWriter, r *http.Request, params ListArtistsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetArtist One artist with its albums
+// (GET /api/v1/artists/{id})
+func (_ Unimplemented) GetArtist(w http.ResponseWriter, r *http.Request, id OpaqueArtistId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // Login Sign in with a Tanzin-approved account
 // (POST /api/v1/auth/login)
 func (_ Unimplemented) Login(w http.ResponseWriter, r *http.Request) {
@@ -538,6 +670,12 @@ func (_ Unimplemented) RevokeMySession(w http.ResponseWriter, r *http.Request, s
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetArtwork Artwork for an artist or album
+// (GET /api/v1/media/artwork/{id})
+func (_ Unimplemented) GetArtwork(w http.ResponseWriter, r *http.Request, id OpaqueArtworkId, params GetArtworkParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetTrackMedia Stream the original bytes of a track
 // (GET /api/v1/media/tracks/{id})
 func (_ Unimplemented) GetTrackMedia(w http.ResponseWriter, r *http.Request, id OpaqueId, params GetTrackMediaParams) {
@@ -547,6 +685,12 @@ func (_ Unimplemented) GetTrackMedia(w http.ResponseWriter, r *http.Request, id 
 // Search Bounded search over the shared catalog
 // (GET /api/v1/search)
 func (_ Unimplemented) Search(w http.ResponseWriter, r *http.Request, params SearchParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetTrack One track
+// (GET /api/v1/tracks/{id})
+func (_ Unimplemented) GetTrack(w http.ResponseWriter, r *http.Request, id OpaqueTrackId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -806,6 +950,137 @@ func (siw *ServerInterfaceWrapper) RevokeInvitation(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListAlbums operation middleware
+func (siw *ServerInterfaceWrapper) ListAlbums(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAlbumsParams
+
+	// ------------- Optional query parameter "sort" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sort", r.URL.Query(), &params.Sort, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sort"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sort", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAlbums(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAlbum operation middleware
+func (siw *ServerInterfaceWrapper) GetAlbum(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaqueAlbumId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAlbum(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListArtists operation middleware
+func (siw *ServerInterfaceWrapper) ListArtists(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListArtistsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListArtists(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetArtist operation middleware
+func (siw *ServerInterfaceWrapper) GetArtist(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaqueArtistId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetArtist(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // Login operation middleware
 func (siw *ServerInterfaceWrapper) Login(w http.ResponseWriter, r *http.Request) {
 
@@ -902,6 +1177,48 @@ func (siw *ServerInterfaceWrapper) RevokeMySession(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// GetArtwork operation middleware
+func (siw *ServerInterfaceWrapper) GetArtwork(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaqueArtworkId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetArtworkParams
+
+	// ------------- Optional query parameter "size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "size", r.URL.Query(), &params.Size, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetArtwork(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetTrackMedia operation middleware
 func (siw *ServerInterfaceWrapper) GetTrackMedia(w http.ResponseWriter, r *http.Request) {
 
@@ -981,6 +1298,32 @@ func (siw *ServerInterfaceWrapper) Search(w http.ResponseWriter, r *http.Request
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.Search(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTrack operation middleware
+func (siw *ServerInterfaceWrapper) GetTrack(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaqueTrackId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTrack(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1157,6 +1500,24 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/search", wrapper.Search)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/artists", wrapper.ListArtists)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/artists/{id}", wrapper.GetArtist)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/albums", wrapper.ListAlbums)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/albums/{id}", wrapper.GetAlbum)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/tracks/{id}", wrapper.GetTrack)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/media/artwork/{id}", wrapper.GetArtwork)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/media/tracks/{id}", wrapper.GetTrackMedia)

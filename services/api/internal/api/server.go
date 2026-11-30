@@ -70,6 +70,7 @@ type Handler struct {
 	redeemLimiter *ratelimit.Limiter
 	inviteLimiter *ratelimit.Limiter
 	media         *mediaProxy
+	artwork       *mediaProxy
 	logger        *slog.Logger
 }
 
@@ -96,6 +97,7 @@ func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, check
 		redeemLimiter: ratelimit.New(cfg.RedeemRateLimitPerMinute, time.Minute),
 		inviteLimiter: ratelimit.New(cfg.InvitationRateLimitPerMinute, time.Minute),
 		media:         newMediaProxy(nav, cfg, logger),
+		artwork:       newArtworkProxy(nav, cfg, logger),
 		logger:        logger,
 	}
 }

@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Tanzin API
-  version: 1.0.0-inc02
+  version: 1.0.0-inc03
   description: |
-    Tanzin private music service API, increment 02 scope.
+    Tanzin private music service API, increment 03 scope.
 
     Authentication uses an opaque session cookie issued by POST /api/v1/auth/login.
     Error responses use RFC 9457 Problem Details (application/problem+json).
@@ -572,6 +572,175 @@ paths:
           $ref: '#/components/responses/AuthenticationFailed'
         '502':
           $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/artists:
+    get:
+      operationId: listArtists
+      tags: [catalog]
+      summary: Bounded artist list of the shared catalog
+      description: |
+        Requires a session. Returns catalog artists ordered by name, truncated
+        to the requested bound.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of artists. Values above 200 are clamped.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 200
+      responses:
+        '200':
+          description: Artists ordered by name
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtistList'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/artists/{id}:
+    get:
+      operationId: getArtist
+      tags: [catalog]
+      summary: One artist with its albums
+      description: |
+        Requires a session. Unknown and malformed artist identifiers fail
+        identically with 404.
+      parameters:
+        - $ref: '#/components/parameters/OpaqueArtistId'
+      responses:
+        '200':
+          description: Artist and its albums
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtistDetail'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/albums:
+    get:
+      operationId: listAlbums
+      tags: [catalog]
+      summary: Bounded album list of the shared catalog
+      description: |
+        Requires a session. Returns catalog albums in the requested order,
+        truncated to the requested bound.
+      parameters:
+        - name: sort
+          in: query
+          required: false
+          description: Album ordering. newest orders by addition time to the catalog.
+          schema:
+            type: string
+            enum: [alphabetical, newest]
+            default: alphabetical
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of albums. Values above 200 are clamped.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 200
+      responses:
+        '200':
+          description: Albums
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlbumList'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/albums/{id}:
+    get:
+      operationId: getAlbum
+      tags: [catalog]
+      summary: One album with its track listing
+      description: |
+        Requires a session. Tracks keep the album's disc and track order.
+        Unknown and malformed album identifiers fail identically with 404.
+      parameters:
+        - $ref: '#/components/parameters/OpaqueAlbumId'
+      responses:
+        '200':
+          description: Album and its tracks
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlbumDetail'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/tracks/{id}:
+    get:
+      operationId: getTrack
+      tags: [catalog]
+      summary: One track
+      description: |
+        Requires a session. Unknown and malformed track identifiers fail
+        identically with 404.
+      parameters:
+        - $ref: '#/components/parameters/OpaqueTrackId'
+      responses:
+        '200':
+          description: Track
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Track'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/media/artwork/{id}:
+    get:
+      operationId: getArtwork
+      tags: [media]
+      summary: Artwork for an artist or album
+      description: |
+        Streams the catalog artwork of an artist or album for authenticated
+        requests. Responses are private and must not be stored by shared caches.
+        Unknown, malformed and artwork-less identifiers fail identically with
+        404.
+      parameters:
+        - $ref: '#/components/parameters/OpaqueArtworkId'
+        - name: size
+          in: query
+          required: false
+          description: Longest edge in pixels. Values outside 16 to 1024 are clamped.
+          schema:
+            type: integer
+            minimum: 16
+            maximum: 1024
+      responses:
+        '200':
+          description: Artwork image
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
   /api/v1/media/tracks/{id}:
     get:
       operationId: getTrackMedia
@@ -671,6 +840,34 @@ components:
       schema:
         type: string
         format: uuid
+    OpaqueArtistId:
+      name: id
+      in: path
+      required: true
+      description: Opaque Tanzin artist identifier obtained from search or catalog endpoints.
+      schema:
+        $ref: '#/components/schemas/OpaqueId'
+    OpaqueAlbumId:
+      name: id
+      in: path
+      required: true
+      description: Opaque Tanzin album identifier obtained from search or catalog endpoints.
+      schema:
+        $ref: '#/components/schemas/OpaqueId'
+    OpaqueTrackId:
+      name: id
+      in: path
+      required: true
+      description: Opaque Tanzin track identifier obtained from search or catalog endpoints.
+      schema:
+        $ref: '#/components/schemas/OpaqueId'
+    OpaqueArtworkId:
+      name: id
+      in: path
+      required: true
+      description: Opaque Tanzin artist or album identifier whose artwork is requested.
+      schema:
+        $ref: '#/components/schemas/OpaqueId'
   schemas:
     OpaqueId:
       type: string
@@ -925,6 +1122,54 @@ components:
             - $ref: '#/components/schemas/OpaqueId'
         year:
           type: integer
+    AlbumDetail:
+      type: object
+      required: [id, name, artist, tracks]
+      properties:
+        id:
+          $ref: '#/components/schemas/OpaqueId'
+        name:
+          type: string
+        artist:
+          type: string
+        artistId:
+          allOf:
+            - $ref: '#/components/schemas/OpaqueId'
+        year:
+          type: integer
+        tracks:
+          type: array
+          description: The album's tracks in disc and track order.
+          items:
+            $ref: '#/components/schemas/Track'
+    ArtistList:
+      type: object
+      required: [artists]
+      properties:
+        artists:
+          type: array
+          items:
+            $ref: '#/components/schemas/Artist'
+    AlbumList:
+      type: object
+      required: [albums]
+      properties:
+        albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/Album'
+    ArtistDetail:
+      type: object
+      required: [id, name, albums]
+      properties:
+        id:
+          $ref: '#/components/schemas/OpaqueId'
+        name:
+          type: string
+        albums:
+          type: array
+          items:
+            $ref: '#/components/schemas/Album'
     SearchResponse:
       type: object
       required: [query, limit, tracks, artists, albums]
@@ -1014,6 +1259,12 @@ components:
             $ref: '#/components/schemas/Problem'
     TrackNotFound:
       description: Unknown track identifier
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CatalogNotFound:
+      description: Unknown or malformed artist, album, track or artwork identifier
       content:
         application/problem+json:
           schema:

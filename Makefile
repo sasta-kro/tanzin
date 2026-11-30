@@ -1,11 +1,16 @@
-# Tanzin increment 01 local workflow.
+# Tanzin increment 01 local workflow, extended for the increment 03 web app.
 # The Compose project name is pinned to tanzin-inc01 (compose.yml `name`).
 
 OAPI_VERSION  := v2.9.0
 SQLC_VERSION  := v1.31.1
 ROOT          := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: fixtures up bootstrap down logs test test-integration smoke gen probe verify
+# Scratch directory for dependency caches and Playwright browser downloads.
+SCRATCH       := /private/tmp/tanzin-inc03-d90296e
+PNPM          := env npm_config_store_dir=$(SCRATCH)/pnpm-store pnpm
+PLAYWRIGHT    := env PLAYWRIGHT_BROWSERS_PATH=$(SCRATCH)/ms-playwright npm_config_store_dir=$(SCRATCH)/pnpm-store pnpm
+
+.PHONY: fixtures up bootstrap down logs test test-integration test-web e2e smoke gen gen-web probe verify
 
 ## Regenerate the test fixture library (required before the first `up`).
 fixtures:
@@ -33,7 +38,16 @@ test:
 test-integration:
 	cd tests/integration && go test ./... -count=1 -v
 
-## Docker-requiring smoke checks (requires `make up`).
+## Unit tests for the web app (queue, persistence).
+test-web:
+	$(PNPM) --dir apps/web test
+
+## Browser end-to-end tests against the running stack (requires `make up`).
+e2e:
+	$(PLAYWRIGHT) --dir tests/e2e test
+
+## Docker-requiring smoke checks (requires `make up`). Run last: the smoke
+## burst deliberately fills the live login limiter.
 smoke:
 	bash scripts/smoke.sh
 
@@ -42,9 +56,14 @@ gen:
 	cd services/api && go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_VERSION) -config oapi-codegen.yaml $(ROOT)/contracts/openapi/openapi.yaml
 	cd services/api && go run github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION) generate
 
+## Regenerate the TypeScript client from the OpenAPI contract.
+gen-web:
+	$(PNPM) --dir apps/web gen:client
+
 ## Private single-transcode probe for increment 05 (requires `make up`).
 probe:
 	bash scripts/probe-transcode.sh
 
-## Focused verification used for the increment handoff.
-verify: test test-integration smoke
+## Focused verification used for the increment handoff. Rate-limit smoke
+## deliberately runs last.
+verify: test test-web test-integration e2e smoke

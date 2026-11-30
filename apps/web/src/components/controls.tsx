@@ -1,0 +1,172 @@
+import { useState } from 'react';
+import { player } from '../player/controller';
+import { playerStore } from '../player/store';
+import { spokenTime, formatMs } from '../lib/format';
+import {
+  NextIcon,
+  PauseIcon,
+  PlayIcon,
+  PreviousIcon,
+  RepeatIcon,
+  RepeatOneIcon,
+  ShuffleIcon,
+  VolumeIcon,
+  VolumeMutedIcon,
+} from './icons';
+
+export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?: 'md' | 'lg' }) {
+  const status = playerStore((state) => statusOf(state));
+  const hasQueue = playerStore((state) => state.queue.entries.length > 0);
+  const playing = status === 'playing' || status === 'loading';
+  const box = size === 'lg' ? 'h-14 w-14' : 'h-11 w-11';
+  const glyph = size === 'lg' ? 24 : 20;
+  return (
+    <button
+      type="button"
+      data-testid={testid}
+      aria-label={playing ? 'Pause' : 'Play'}
+      disabled={!hasQueue}
+      onClick={() => player.togglePlayPause()}
+      className={`${box} flex items-center justify-center rounded-full bg-brass-400 text-[#191307] transition hover:bg-brass-300 disabled:opacity-40 disabled:hover:bg-brass-400`}
+    >
+      {playing ? <PauseIcon size={glyph} /> : <PlayIcon size={glyph} />}
+    </button>
+  );
+}
+
+function statusOf(state: { status: string }): string {
+  return state.status;
+}
+
+// Seek rail with local scrub preview; commits on release so dragging does
+// not hammer the audio element.
+export function SeekBar({ testid = 'seek', large = false }: { testid?: string; large?: boolean }) {
+  const positionMs = playerStore((state) => state.positionMs);
+  const durationMs = playerStore((state) => state.durationMs);
+  const [scrubMs, setScrubMs] = useState<number | null>(null);
+
+  const value = scrubMs ?? positionMs;
+  const max = Math.max(durationMs, 1);
+  const fill = `${Math.min(100, (value / max) * 100)}%`;
+
+  return (
+    <div className={`flex w-full items-center gap-3 ${large ? 'gap-4' : ''}`}>
+      <span className="timecode w-10 text-right" data-testid={`${testid}-current`}>
+        {formatMs(value)}
+      </span>
+      <input
+        type="range"
+        className="rail flex-1"
+        data-testid={testid}
+        min={0}
+        max={Math.max(durationMs, 1)}
+        step={1000}
+        value={Math.round(value)}
+        aria-label="Seek"
+        aria-valuetext={`${spokenTime(value)} of ${spokenTime(durationMs)}`}
+        style={{ ['--fill' as string]: fill }}
+        onChange={(event) => setScrubMs(Number(event.target.value))}
+        onPointerUp={() => {
+          if (scrubMs != null) player.seekMs(scrubMs);
+          setScrubMs(null);
+        }}
+        onKeyUp={(event) => {
+          // Keyboard steps commit per press so arrow keys seek audibly.
+          if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') {
+            if (scrubMs != null) player.seekMs(scrubMs);
+            setScrubMs(null);
+          }
+        }}
+        onTouchEnd={() => {
+          if (scrubMs != null) player.seekMs(scrubMs);
+          setScrubMs(null);
+        }}
+      />
+      <span className="timecode w-10" data-testid={`${testid}-duration`}>
+        {formatMs(durationMs)}
+      </span>
+    </div>
+  );
+}
+
+export function TransportControls({ size = 'md' }: { size?: 'md' | 'lg' }) {
+  const shuffle = playerStore((state) => state.queue.shuffle);
+  const repeat = playerStore((state) => state.queue.repeat);
+  const iconSize = size === 'lg' ? 22 : 18;
+  return (
+    <div className="flex items-center gap-1 sm:gap-2">
+      <button
+        type="button"
+        className="icon-btn"
+        data-testid="shuffle"
+        aria-pressed={shuffle}
+        aria-label={shuffle ? 'Shuffle on' : 'Shuffle off'}
+        onClick={() => player.toggleShuffle()}
+      >
+        <ShuffleIcon size={iconSize} />
+      </button>
+      <button type="button" className="icon-btn" data-testid="previous" aria-label="Previous track" onClick={() => player.previous()}>
+        <PreviousIcon size={iconSize + 2} />
+      </button>
+      <PlayPauseButton testid={size === 'lg' ? 'play-pause-lg' : 'play-pause'} size={size} />
+      <button type="button" className="icon-btn" data-testid="next" aria-label="Next track" onClick={() => player.next()}>
+        <NextIcon size={iconSize + 2} />
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        data-testid="repeat"
+        aria-pressed={repeat !== 'off'}
+        aria-label={`Repeat ${repeat === 'off' ? 'off' : repeat}`}
+        onClick={() => player.cycleRepeat()}
+      >
+        {repeat === 'one' ? <RepeatOneIcon size={iconSize} /> : <RepeatIcon size={iconSize} />}
+      </button>
+    </div>
+  );
+}
+
+// Volume rides on the audio element; browsers that ignore element volume
+// simply keep their device-level control.
+export function VolumeControl() {
+  const volume = playerStore((state) => state.volume);
+  const muted = playerStore((state) => state.muted);
+  const effective = muted ? 0 : volume;
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        className="icon-btn"
+        data-testid="mute"
+        aria-pressed={muted}
+        aria-label={muted ? 'Unmute' : 'Mute'}
+        onClick={() => player.toggleMute()}
+      >
+        {muted || volume === 0 ? <VolumeMutedIcon /> : <VolumeIcon />}
+      </button>
+      <input
+        type="range"
+        className="rail w-24"
+        data-testid="volume"
+        min={0}
+        max={1}
+        step={0.05}
+        value={effective}
+        aria-label="Volume"
+        aria-valuetext={`${Math.round(effective * 100)} percent`}
+        style={{ ['--fill' as string]: `${effective * 100}%` }}
+        onChange={(event) => player.setVolume(Number(event.target.value))}
+      />
+    </div>
+  );
+}
+
+export function PlayingIndicator() {
+  return (
+    <span className="eq" aria-hidden>
+      <span />
+      <span />
+      <span />
+    </span>
+  );
+}

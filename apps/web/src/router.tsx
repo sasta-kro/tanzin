@@ -1,0 +1,142 @@
+import {
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  Outlet,
+  redirect,
+} from '@tanstack/react-router';
+import type { QueryClient } from '@tanstack/react-query';
+import { meQuery } from './api/queries';
+import { queryClient } from './queryClient';
+import { AppShell } from './shell/AppShell';
+import { LoginPage } from './routes/login';
+import { RedeemPage } from './routes/redeem';
+import { LibraryPage } from './routes/library';
+import { SearchPage } from './routes/search';
+import { ArtistPage } from './routes/artist';
+import { AlbumPage } from './routes/album';
+import { NowPlayingPage } from './routes/queue';
+
+interface RouterContext {
+  queryClient: QueryClient;
+}
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
+  component: () => <Outlet />,
+});
+
+const loginSearch = (search: Record<string, unknown>): { reason?: string } => ({
+  reason: typeof search.reason === 'string' ? search.reason : undefined,
+});
+
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/login',
+  validateSearch: loginSearch,
+  beforeLoad: async ({ context }) => {
+    const user = await context.queryClient.ensureQueryData(meQuery());
+    if (user != null) {
+      throw redirect({ to: '/' });
+    }
+  },
+  component: function LoginEntry() {
+    const { reason } = loginRoute.useSearch();
+    return <LoginPage reason={reason} />;
+  },
+});
+
+// The invitation token never arrives through the URL: the redeem form takes
+// a pasted token so links and referrers stay free of usable credentials.
+const redeemRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/redeem',
+  beforeLoad: async ({ context }) => {
+    const user = await context.queryClient.ensureQueryData(meQuery());
+    if (user != null) {
+      throw redirect({ to: '/' });
+    }
+  },
+  component: RedeemPage,
+});
+
+const protectedRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: 'protected',
+  beforeLoad: async ({ context }) => {
+    const user = await context.queryClient.ensureQueryData(meQuery());
+    if (user == null) {
+      throw redirect({ to: '/login', search: { reason: 'required' } });
+    }
+  },
+  // The shell reads the identity itself; the guard above guarantees it.
+  component: AppShell,
+});
+
+const libraryRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/',
+  component: LibraryPage,
+});
+
+const searchSearch = (search: Record<string, unknown>): { q?: string } => ({
+  q: typeof search.q === 'string' ? search.q : undefined,
+});
+
+const searchRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/search',
+  validateSearch: searchSearch,
+  component: function SearchEntry() {
+    const { q } = searchRoute.useSearch();
+    return <SearchPage initialQuery={q ?? ''} />;
+  },
+});
+
+const artistRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/artists/$artistId',
+  component: function ArtistEntry() {
+    const { artistId } = artistRoute.useParams();
+    return <ArtistPage artistId={artistId} />;
+  },
+});
+
+const albumRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/albums/$albumId',
+  component: function AlbumEntry() {
+    const { albumId } = albumRoute.useParams();
+    return <AlbumPage albumId={albumId} />;
+  },
+});
+
+const queueRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/queue',
+  component: NowPlayingPage,
+});
+
+// Each addChildren call returns the parent with its children registered in
+// the types the router depends on; the bare routes lose that registration.
+const protectedTree = protectedRoute.addChildren([
+  libraryRoute,
+  searchRoute,
+  artistRoute,
+  albumRoute,
+  queueRoute,
+]);
+const routeTree = rootRoute.addChildren([loginRoute, redeemRoute, protectedTree]);
+
+export const router = createRouter({
+  routeTree,
+  context: { queryClient },
+  defaultPreload: 'intent',
+});
+
+// Route types register through router-core, which owns the Register
+// interface in this router version.
+declare module '@tanstack/router-core' {
+  interface Register {
+    router: typeof router;
+  }
+}

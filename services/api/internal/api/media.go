@@ -27,16 +27,27 @@ type upstreamRequestKey struct{}
 // resource, e.g. an unknown stream identifier.
 const navidromeSubsonicCodeDataNotFound = 70
 
-// mediaProxy streams Navidrome's response to the client. It forwards byte
-// ranges and cancellation, strips every client-supplied identity header, and
-// prevents shared caching and upstream cookies on protected media responses.
+// mediaProxy streams a Navidrome binary response to the client. It forwards
+// byte ranges and cancellation, strips every client-supplied identity header,
+// and prevents shared caching and upstream cookies on protected media
+// responses. The streamPrefix selects which upstream content type is relayed
+// as a stream; JSON failure envelopes are always mapped to problem responses.
 type mediaProxy struct {
-	proxy  *httputil.ReverseProxy
-	logger *slog.Logger
+	proxy        *httputil.ReverseProxy
+	logger       *slog.Logger
+	streamPrefix string
 }
 
 func newMediaProxy(nav *navidrome.Client, cfg config.Config, logger *slog.Logger) *mediaProxy {
-	p := &mediaProxy{logger: logger}
+	return newStreamProxy(nav, cfg, logger, "audio/")
+}
+
+func newArtworkProxy(nav *navidrome.Client, cfg config.Config, logger *slog.Logger) *mediaProxy {
+	return newStreamProxy(nav, cfg, logger, "image/")
+}
+
+func newStreamProxy(nav *navidrome.Client, cfg config.Config, logger *slog.Logger, streamPrefix string) *mediaProxy {
+	p := &mediaProxy{logger: logger, streamPrefix: streamPrefix}
 	p.proxy = &httputil.ReverseProxy{
 		// The proxy bypasses the navidrome.Client request helpers, so it must
 		// still use the same private transport with its bounded connection
@@ -92,8 +103,15 @@ func (p *mediaProxy) mapUpstreamErrors(resp *http.Response) error {
 			"The music engine is at its transcode limit. Retry shortly.", true)
 	}
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
-		// A real audio stream: mark it private and non-storable by shared
-		// caches before it reaches the client.
+		if resp.StatusCode == http.StatusOK && !strings.HasPrefix(resp.Header.Get("Content-Type"), p.streamPrefix) {
+			// Neither the expected stream content type nor a JSON failure
+			// envelope: refuse to relay it as media. Non-200 non-JSON
+			// responses are upstream protocol answers, such as the 416 range
+			// rejection, and pass through with their status intact.
+			return p.replaceWithProblem(resp, http.StatusBadGateway, "Music engine stream failed.", false)
+		}
+		// A real stream or upstream range answer: mark it private and
+		// non-storable by shared caches before it reaches the client.
 		resp.Header.Set("Cache-Control", "private, no-store")
 		resp.Header.Set("X-Content-Type-Options", "nosniff")
 		return nil
@@ -193,5 +211,5 @@ func (h *Handler) GetTrackMedia(w http.ResponseWriter, r *http.Request, id strin
 		upstreamReq.Header.Set("Range", rangeHeader)
 	}
 
-	h.media.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), upstreamRequestKey{}, upstreamReq)))
+	h.media.proxy.ServeHTTP(w, r.WithContext(contextWithUpstreamRequest(r.Context(), upstreamReq)))
 }

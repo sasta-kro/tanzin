@@ -30,6 +30,15 @@ const (
 	// including the engine round trip, so login never hangs on a stalled
 	// upstream.
 	credentialCheckTimeout = 10 * time.Second
+
+	// metadataTimeout bounds every catalog metadata round trip. Media streams
+	// are not bounded here; they live for the whole playback.
+	metadataTimeout = 10 * time.Second
+
+	// Album list sorts Tanzin accepts, mapped to the engine's getAlbumList2
+	// type values.
+	albumSortAlphabetical = "alphabeticalByName"
+	albumSortNewest       = "newest"
 )
 
 var (
@@ -280,14 +289,6 @@ type Album struct {
 	Year     int
 }
 
-type searchEnvelope struct {
-	SubsonicResponse struct {
-		Status        string         `json:"status"`
-		SearchResult3 searchResult3  `json:"searchResult3"`
-		Error         *subsonicError `json:"error,omitempty"`
-	} `json:"subsonic-response"`
-}
-
 type searchResult3 struct {
 	Song   []searchSong   `json:"song"`
 	Artist []searchArtist `json:"artist"`
@@ -320,12 +321,67 @@ type searchAlbum struct {
 	Year     int    `json:"year"`
 }
 
+// fetchInto issues a metadata request as the mapped user and decodes the
+// named payload section of the successful response into out. The engine
+// reports failures inside a 200 body, so the status check precedes decoding.
+func (c *Client) fetchInto(ctx context.Context, endpoint string, query url.Values, username, payloadKey string, out any) error {
+	reqCtx, cancel := context.WithTimeout(ctx, metadataTimeout)
+	defer cancel()
+
+	req, err := c.newRequest(reqCtx, endpoint, query, username)
+	if err != nil {
+		return err
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return sanitizeTransportError(err)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%w: unexpected HTTP status %d", ErrUpstream, resp.StatusCode)
+	}
+
+	// The payload key varies per endpoint, so the response is decoded as raw
+	// maps first and the named section is decoded into the caller's type.
+	var top struct {
+		SubsonicResponse map[string]json.RawMessage `json:"subsonic-response"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&top); err != nil {
+		return fmt.Errorf("%w: undecodable response body: %v", ErrUpstream, err)
+	}
+	inner := top.SubsonicResponse
+	if inner == nil {
+		return fmt.Errorf("%w: response envelope missing", ErrUpstream)
+	}
+	if string(inner["status"]) != `"ok"` {
+		code := 0
+		var subErr struct {
+			Code int `json:"code"`
+		}
+		if raw, ok := inner["error"]; ok {
+			_ = json.Unmarshal(raw, &subErr)
+			code = subErr.Code
+		}
+		return &SubsonicError{Code: code}
+	}
+	raw, ok := inner[payloadKey]
+	if !ok {
+		return fmt.Errorf("%w: response payload %q missing", ErrUpstream, payloadKey)
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("%w: undecodable %s payload: %v", ErrUpstream, payloadKey, err)
+	}
+	return nil
+}
+
 // Search runs a bounded search3 query as the mapped user. Results keep the
 // engine's relevance order truncated to the requested counts.
 func (c *Client) Search(ctx context.Context, username, query string, songCount, artistCount, albumCount int) ([]Song, []Artist, []Album, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
 	params := url.Values{}
 	params.Set("query", query)
 	params.Set("songCount", strconv.Itoa(songCount))
@@ -335,38 +391,10 @@ func (c *Client) Search(ctx context.Context, username, query string, songCount, 
 	params.Set("albumCount", strconv.Itoa(albumCount))
 	params.Set("albumOffset", "0")
 
-	req, err := c.newRequest(reqCtx, "search3", params, username)
-	if err != nil {
+	var result searchResult3
+	if err := c.fetchInto(ctx, "search3", params, username, "searchResult3", &result); err != nil {
 		return nil, nil, nil, err
 	}
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, nil, nil, sanitizeTransportError(err)
-	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		_ = resp.Body.Close()
-	}()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, nil, nil, fmt.Errorf("%w: unexpected HTTP status %d", ErrUpstream, resp.StatusCode)
-	}
-
-	var envelope searchEnvelope
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&envelope); err != nil {
-		return nil, nil, nil, fmt.Errorf("%w: undecodable response body: %v", ErrUpstream, err)
-	}
-	sr := &envelope.SubsonicResponse
-	if sr.Status != "ok" {
-		code := 0
-		if sr.Error != nil {
-			code = sr.Error.Code
-		}
-		return nil, nil, nil, &SubsonicError{Code: code}
-	}
-
-	result := sr.SearchResult3
 	songs := make([]Song, 0, len(result.Song))
 	for _, song := range result.Song {
 		songs = append(songs, Song{
@@ -397,6 +425,210 @@ func (c *Client) Search(ctx context.Context, username, query string, songCount, 
 		})
 	}
 	return songs, artists, albums, nil
+}
+
+// CatalogArtist extends the search-result artist entry with detail fields.
+// CatalogAlbum extends the search-result album entry with count fields the
+// engine exposes on browse responses.
+type (
+	CatalogArtist struct {
+		Artist
+		AlbumCount int
+	}
+	CatalogAlbum struct {
+		Album
+		SongCount  int
+		DurationMs int
+	}
+)
+
+type artistsEnvelope struct {
+	Index []struct {
+		Name   string          `json:"name"`
+		Artist []catalogArtist `json:"artist"`
+	} `json:"index"`
+}
+
+type catalogArtist struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	AlbumCount int    `json:"albumCount"`
+}
+
+type albumListEnvelope struct {
+	Album []catalogAlbum `json:"album"`
+}
+
+type catalogAlbum struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Artist    string  `json:"artist"`
+	ArtistID  string  `json:"artistId"`
+	Year      int     `json:"year"`
+	SongCount int     `json:"songCount"`
+	Duration  float64 `json:"duration"`
+}
+
+type artistEnvelope struct {
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	AlbumCount int            `json:"albumCount"`
+	Album      []catalogAlbum `json:"album"`
+}
+
+type albumEnvelope struct {
+	ID       string       `json:"id"`
+	Name     string       `json:"name"`
+	Artist   string       `json:"artist"`
+	ArtistID string       `json:"artistId"`
+	Year     int          `json:"year"`
+	Song     []searchSong `json:"song"`
+}
+
+type songEnvelope struct {
+	searchSong
+}
+
+// Artists lists catalog artists ordered by name, truncated to limit. The
+// engine groups artists into alphabetical index sections, so the sections are
+// flattened before truncation.
+func (c *Client) Artists(ctx context.Context, username string, limit int) ([]CatalogArtist, error) {
+	var envelope artistsEnvelope
+	if err := c.fetchInto(ctx, "getArtists", url.Values{}, username, "artists", &envelope); err != nil {
+		return nil, err
+	}
+	artists := make([]CatalogArtist, 0, limit)
+	for _, section := range envelope.Index {
+		for _, entry := range section.Artist {
+			if len(artists) >= limit {
+				return artists, nil
+			}
+			artists = append(artists, CatalogArtist{
+				Artist:     Artist{ID: entry.ID, Name: entry.Name},
+				AlbumCount: entry.AlbumCount,
+			})
+		}
+	}
+	return artists, nil
+}
+
+// ArtistDetail returns one artist and its albums in the engine's ordering.
+func (c *Client) ArtistDetail(ctx context.Context, username, artistID string) (CatalogArtist, []CatalogAlbum, error) {
+	var envelope artistEnvelope
+	params := url.Values{}
+	params.Set("id", artistID)
+	if err := c.fetchInto(ctx, "getArtist", params, username, "artist", &envelope); err != nil {
+		return CatalogArtist{}, nil, err
+	}
+	albums := make([]CatalogAlbum, 0, len(envelope.Album))
+	for _, album := range envelope.Album {
+		albums = append(albums, catalogAlbumToAlbum(album))
+	}
+	detail := CatalogArtist{
+		Artist:     Artist{ID: envelope.ID, Name: envelope.Name},
+		AlbumCount: envelope.AlbumCount,
+	}
+	return detail, albums, nil
+}
+
+// Albums lists catalog albums in the requested sort, truncated to limit.
+func (c *Client) Albums(ctx context.Context, username string, sort string, limit int) ([]CatalogAlbum, error) {
+	engineSort := albumSortAlphabetical
+	if sort == "newest" {
+		engineSort = albumSortNewest
+	}
+	params := url.Values{}
+	params.Set("type", engineSort)
+	// The engine accepts up to 500 entries per list request.
+	if limit > 500 {
+		limit = 500
+	}
+	params.Set("size", strconv.Itoa(limit))
+	params.Set("offset", "0")
+
+	var envelope albumListEnvelope
+	if err := c.fetchInto(ctx, "getAlbumList2", params, username, "albumList2", &envelope); err != nil {
+		return nil, err
+	}
+	albums := make([]CatalogAlbum, 0, len(envelope.Album))
+	for _, album := range envelope.Album {
+		albums = append(albums, catalogAlbumToAlbum(album))
+	}
+	return albums, nil
+}
+
+// AlbumDetail returns one album and its songs in disc and track order.
+func (c *Client) AlbumDetail(ctx context.Context, username, albumID string) (CatalogAlbum, []Song, error) {
+	var envelope albumEnvelope
+	params := url.Values{}
+	params.Set("id", albumID)
+	if err := c.fetchInto(ctx, "getAlbum", params, username, "album", &envelope); err != nil {
+		return CatalogAlbum{}, nil, err
+	}
+	album := catalogAlbumToAlbum(catalogAlbum{
+		ID:       envelope.ID,
+		Name:     envelope.Name,
+		Artist:   envelope.Artist,
+		ArtistID: envelope.ArtistID,
+		Year:     envelope.Year,
+	})
+	songs := make([]Song, 0, len(envelope.Song))
+	for _, child := range envelope.Song {
+		songs = append(songs, songFromChild(child))
+	}
+	return album, songs, nil
+}
+
+// TrackDetail returns one track by identifier.
+func (c *Client) TrackDetail(ctx context.Context, username, trackID string) (Song, error) {
+	var envelope songEnvelope
+	params := url.Values{}
+	params.Set("id", trackID)
+	if err := c.fetchInto(ctx, "getSong", params, username, "song", &envelope); err != nil {
+		return Song{}, err
+	}
+	return songFromChild(envelope.searchSong), nil
+}
+
+func catalogAlbumToAlbum(entry catalogAlbum) CatalogAlbum {
+	return CatalogAlbum{
+		Album: Album{
+			ID:       entry.ID,
+			Name:     entry.Name,
+			Artist:   entry.Artist,
+			ArtistID: entry.ArtistID,
+			Year:     entry.Year,
+		},
+		SongCount:  entry.SongCount,
+		DurationMs: int(entry.Duration*1000 + 0.5),
+	}
+}
+
+func songFromChild(child searchSong) Song {
+	return Song{
+		ID:         child.ID,
+		Title:      child.Title,
+		Artist:     child.Artist,
+		ArtistID:   child.ArtistID,
+		Album:      child.Album,
+		AlbumID:    child.AlbumID,
+		Track:      child.Track,
+		DiscNumber: child.DiscNumber,
+		Year:       child.Year,
+		DurationMs: int(child.Duration*1000 + 0.5),
+	}
+}
+
+// NewCoverArtRequest builds the upstream artwork request for a validated
+// artist or album as the mapped user. The media proxy owns header stripping
+// and response handling.
+func (c *Client) NewCoverArtRequest(ctx context.Context, username, rawID string, size int) (*http.Request, error) {
+	query := url.Values{}
+	query.Set("id", rawID)
+	if size > 0 {
+		query.Set("size", strconv.Itoa(size))
+	}
+	return c.newRequest(ctx, "getCoverArt", query, username)
 }
 
 // NewStreamRequest builds the upstream media request for a validated track as

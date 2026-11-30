@@ -168,6 +168,43 @@ else
     fi
 fi
 
+echo "==> web app delivery at the same origin"
+SHELL_HEADERS=$(curl -sS -D - -o /dev/null http://127.0.0.1:18080/ 2>/dev/null | tr -d '\r')
+if printf '%s' "$SHELL_HEADERS" | head -1 | grep -q ' 200 ' && printf '%s' "$SHELL_HEADERS" | grep -qi '^Content-Type: text/html'; then
+    note "PASS: the app shell is served on the API origin"
+else
+    fail "app shell not served at /: $(printf '%s' "$SHELL_HEADERS" | head -1)"
+fi
+case "$SHELL_HEADERS" in
+    *Content-Security-Policy:*script-src\ \'self\'*) note "PASS: content security policy restricts scripts to same origin" ;;
+    *) fail "content security policy missing or wrong on the app shell" ;;
+esac
+case "$SHELL_HEADERS" in
+    *Referrer-Policy:\ no-referrer*) note "PASS: referrer policy is no-referrer on the app shell" ;;
+    *) fail "referrer policy missing on the app shell" ;;
+esac
+case "$SHELL_HEADERS" in
+    *Cache-Control:\ no-store*) note "PASS: the app shell is not cached" ;;
+    *) fail "app shell must be no-store" ;;
+esac
+FALLBACK_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/albums/deep-link 2>/dev/null)
+if [ "$FALLBACK_STATUS" = "200" ]; then
+    note "PASS: client-side routes fall back to the shell"
+else
+    fail "SPA fallback broken for deep links: $FALLBACK_STATUS"
+fi
+HEALTHZ_PUBLIC=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz 2>/dev/null)
+if [ "$HEALTHZ_PUBLIC" = "404" ]; then
+    note "PASS: health endpoints stay private behind the SPA entry point"
+else
+    fail "healthz must stay private at the ingress, got $HEALTHZ_PUBLIC"
+fi
+ASSET_HEADERS=$(curl -sS -D - -o /dev/null "http://127.0.0.1:18080/assets/$(curl -sS http://127.0.0.1:18080/ 2>/dev/null | grep -o 'assets/index-[^"]*\.js' | head -1)" 2>/dev/null | tr -d '\r')
+case "$ASSET_HEADERS" in
+    *Cache-Control:*immutable*) note "PASS: versioned build assets are immutable-cached" ;;
+    *) fail "build assets lack immutable caching" ;;
+esac
+
 echo "==> contract generation is reproducible"
 # Regeneration must be idempotent against the current working tree, whether
 # or not the current state is already committed.

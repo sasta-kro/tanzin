@@ -16,7 +16,6 @@ import (
 	genapi "tanzin/api/gen/api"
 	"tanzin/api/internal/auth"
 	"tanzin/api/internal/httpx"
-	"tanzin/api/internal/navidrome"
 	"tanzin/api/internal/problem"
 )
 
@@ -227,56 +226,17 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, params genapi.S
 
 	tracks := make([]genapi.Track, 0, len(songs))
 	for _, song := range songs {
-		track := genapi.Track{
-			Id:         navidrome.EncodeOpaqueID(navidrome.KindTrack, song.ID),
-			Title:      song.Title,
-			Artist:     song.Artist,
-			Album:      song.Album,
-			DurationMs: song.DurationMs,
-		}
-		if song.ArtistID != "" {
-			encoded := navidrome.EncodeOpaqueID(navidrome.KindArtist, song.ArtistID)
-			track.ArtistId = &encoded
-		}
-		if song.AlbumID != "" {
-			encoded := navidrome.EncodeOpaqueID(navidrome.KindAlbum, song.AlbumID)
-			track.AlbumId = &encoded
-		}
-		if song.Track > 0 {
-			track.TrackNumber = &song.Track
-		}
-		if song.DiscNumber > 0 {
-			track.DiscNumber = &song.DiscNumber
-		}
-		if song.Year > 0 {
-			track.Year = &song.Year
-		}
-		tracks = append(tracks, track)
+		tracks = append(tracks, toAPITrack(song))
 	}
 
 	apiArtists := make([]genapi.Artist, 0, len(artists))
 	for _, artist := range artists {
-		apiArtists = append(apiArtists, genapi.Artist{
-			Id:   navidrome.EncodeOpaqueID(navidrome.KindArtist, artist.ID),
-			Name: artist.Name,
-		})
+		apiArtists = append(apiArtists, toAPIArtist(artist))
 	}
 
 	apiAlbums := make([]genapi.Album, 0, len(albums))
 	for _, album := range albums {
-		entry := genapi.Album{
-			Id:     navidrome.EncodeOpaqueID(navidrome.KindAlbum, album.ID),
-			Name:   album.Name,
-			Artist: album.Artist,
-		}
-		if album.ArtistID != "" {
-			encoded := navidrome.EncodeOpaqueID(navidrome.KindArtist, album.ArtistID)
-			entry.ArtistId = &encoded
-		}
-		if album.Year > 0 {
-			entry.Year = &album.Year
-		}
-		apiAlbums = append(apiAlbums, entry)
+		apiAlbums = append(apiAlbums, toAPIAlbum(album))
 	}
 
 	writeJSON(w, http.StatusOK, genapi.SearchResponse{

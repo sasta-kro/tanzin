@@ -1,0 +1,10 @@
+{
+  "name": "tanzin",
+  "private": true,
+  "packageManager": "pnpm@11.15.1",
+  "scripts": {
+    "gen:client": "pnpm --filter @tanzin/web gen:client",
+    "test:web": "pnpm --filter @tanzin/web test",
+    "test:e2e": "pnpm --filter @tanzin/e2e test"
+  }
+}

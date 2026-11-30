@@ -1,0 +1,468 @@
+// The single native audio controller. One HTMLAudioElement is created once
+// and survives every route change; views reflect its state through the
+// player store instead of building independent players.
+
+import {
+  addLast,
+  advanceAfterCompletion,
+  clearQueue,
+  currentEntry,
+  cycleRepeat,
+  moveEntry,
+  playEntry,
+  playNext,
+  playTracks,
+  removeEntry,
+  skipNext,
+  skipPrevious,
+  toggleShuffle,
+  type QueueEntry,
+  type TrackMeta,
+} from './queue';
+import { initialPlayerState, playerStore } from './store';
+import {
+  clearSnapshot,
+  loadSnapshot,
+  saveSnapshot,
+  type PlayerSnapshot,
+} from './persistence';
+import { syncMediaSession, syncMediaSessionPosition } from './mediaSession';
+import { artworkUrl, trackMediaUrl } from '../api/queries';
+
+const SAVE_INTERVAL_MS = 5000;
+
+class PlayerController {
+  private audio: HTMLAudioElement | null = null;
+  private accountId: string | null = null;
+  private pendingSeekMs: number | null = null;
+  private loadedUid: string | null = null;
+  private lastSaveAt = 0;
+  private boundUnload = false;
+
+  // The element is created lazily so imports stay safe in non-browser tests.
+  ensureAudio(): HTMLAudioElement {
+    if (this.audio != null) return this.audio;
+    if (typeof document === 'undefined') {
+      throw new Error('player requires a browser document');
+    }
+    const element = document.createElement('audio');
+    element.dataset.testid = 'audio';
+    element.preload = 'metadata';
+    element.setAttribute('data-testid', 'audio');
+    document.body.appendChild(element);
+    this.audio = element;
+    this.attachListeners();
+    this.bindPageLifecycle();
+    return element;
+  }
+
+  getAudioForInspection(): HTMLAudioElement | null {
+    return this.audio;
+  }
+
+  // The account the controller currently persists snapshots for.
+  boundAccountId(): string | null {
+    return this.accountId;
+  }
+
+  private attachListeners(): void {
+    const audio = this.ensureAudio();
+
+    audio.addEventListener('play', () => {
+      playerStore.setState({ status: 'playing', error: null });
+      this.syncMediaSession(true);
+    });
+    audio.addEventListener('pause', () => {
+      const { status } = playerStore.getState();
+      if (status !== 'error' && status !== 'idle') {
+        playerStore.setState({ status: 'paused' });
+      }
+      this.syncMediaSession(false);
+      this.persistSnapshot();
+    });
+    audio.addEventListener('timeupdate', () => {
+      playerStore.setState({ positionMs: Math.round(audio.currentTime * 1000) });
+      this.maybePersistProgress();
+    });
+    audio.addEventListener('durationchange', () => {
+      playerStore.setState({ durationMs: Math.round(audio.duration * 1000) || 0 });
+    });
+    audio.addEventListener('loadedmetadata', () => {
+      // Restored sessions resume at the saved position once the element can
+      // accept seeks.
+      if (this.pendingSeekMs != null && Number.isFinite(audio.duration)) {
+        audio.currentTime = Math.min(this.pendingSeekMs / 1000, audio.duration);
+        this.pendingSeekMs = null;
+        playerStore.setState({ positionMs: Math.round(audio.currentTime * 1000) });
+      }
+      playerStore.setState({ durationMs: Math.round(audio.duration * 1000) || 0 });
+    });
+    audio.addEventListener('ended', () => {
+      this.handleEnded();
+    });
+    audio.addEventListener('error', () => {
+      if (!audio.getAttribute('src')) return;
+      playerStore.setState({
+        status: 'error',
+        error: 'Playback failed. The track may be unavailable or the connection interrupted.',
+      });
+    });
+    audio.addEventListener('volumechange', () => {
+      playerStore.setState({ volume: audio.volume, muted: audio.muted });
+      this.persistSnapshot();
+    });
+  }
+
+  private bindPageLifecycle(): void {
+    if (this.boundUnload || typeof window === 'undefined') return;
+    this.boundUnload = true;
+    const save = () => this.persistSnapshot(true);
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') save();
+    });
+  }
+
+  private setQueueState(nextQueue: ReturnType<typeof playerStore.getState>['queue']): void {
+    playerStore.setState({ queue: nextQueue });
+    this.persistSnapshot();
+  }
+
+  private load(entry: QueueEntry, options: { autoplay: boolean; resumeMs?: number }): void {
+    const audio = this.ensureAudio();
+    this.loadedUid = entry.uid;
+    this.pendingSeekMs = options.resumeMs ?? null;
+    playerStore.setState({
+      status: options.autoplay ? 'loading' : 'paused',
+      positionMs: options.resumeMs ?? 0,
+      durationMs: entry.track.durationMs,
+      error: null,
+    });
+    audio.src = trackMediaUrl(entry.track.id);
+    audio.load();
+    if (options.autoplay) {
+      void audio.play().catch(() => {
+        // Autoplay was refused or the source failed; leave a paused state the
+        // listener can act on instead of looping retries.
+        playerStore.setState({ status: 'paused' });
+      });
+    }
+    this.syncMediaSession(options.autoplay);
+    this.persistSnapshot(true);
+  }
+
+  private handleEnded(): void {
+    const { queue } = playerStore.getState();
+    const result = advanceAfterCompletion(queue);
+    playerStore.setState({ queue: result.state, positionMs: 0 });
+    if (result.finished) {
+      playerStore.setState({ status: 'idle' });
+      this.clearAudioSource();
+      this.syncMediaSession(false);
+      this.persistSnapshot(true);
+      return;
+    }
+    const entry = currentEntry(result.state);
+    if (entry != null) {
+      this.load(entry, { autoplay: true });
+    }
+  }
+
+  private clearAudioSource(): void {
+    const audio = this.audio;
+    if (audio == null) return;
+    audio.removeAttribute('src');
+    audio.load();
+    this.loadedUid = null;
+    playerStore.setState({ positionMs: 0, durationMs: 0 });
+  }
+
+  private playCurrent(): void {
+    const entry = currentEntry(playerStore.getState().queue);
+    if (entry == null) return;
+    const audio = this.ensureAudio();
+    if (this.loadedUid !== entry.uid) {
+      this.load(entry, { autoplay: true });
+      return;
+    }
+    void audio.play().catch(() => {
+      playerStore.setState({ status: 'paused', error: 'Playback could not start. Try again.' });
+    });
+  }
+
+  // Queue actions -----------------------------------------------------------
+
+  playTrackList(tracks: TrackMeta[], startIndex = 0): void {
+    const { queue } = playerStore.getState();
+    const next = playTracks(queue, tracks, startIndex);
+    if (next.entries.length === 0) {
+      this.clearQueue();
+      return;
+    }
+    playerStore.setState({ queue: next });
+    const entry = currentEntry(next);
+    if (entry != null) {
+      this.load(entry, { autoplay: true });
+    }
+  }
+
+  jumpToEntry(uid: string): void {
+    const { queue } = playerStore.getState();
+    const next = playEntry(queue, uid);
+    playerStore.setState({ queue: next });
+    const entry = currentEntry(next);
+    if (entry != null) {
+      this.load(entry, { autoplay: true });
+    }
+  }
+
+  queueTrackNext(track: TrackMeta): void {
+    this.setQueueState(playNext(playerStore.getState().queue, track));
+  }
+
+  queueTrackLast(track: TrackMeta): void {
+    this.setQueueState(addLast(playerStore.getState().queue, track));
+  }
+
+  removeQueueEntry(uid: string): void {
+    const { queue } = playerStore.getState();
+    const removingCurrent = queue.currentUid === uid;
+    const next = removeEntry(queue, uid);
+    playerStore.setState({ queue: next });
+    if (removingCurrent) {
+      this.clearAudioSource();
+      playerStore.setState({ status: 'idle' });
+      this.syncMediaSession(false);
+    }
+    this.persistSnapshot();
+  }
+
+  moveQueueEntry(uid: string, direction: 'up' | 'down'): void {
+    this.setQueueState(moveEntry(playerStore.getState().queue, uid, direction));
+  }
+
+  clearQueue(): void {
+    const next = clearQueue(playerStore.getState().queue);
+    playerStore.setState({ queue: next, status: 'idle', positionMs: 0, durationMs: 0, error: null });
+    this.clearAudioSource();
+    this.syncMediaSession(false);
+    this.persistSnapshot(true);
+  }
+
+  toggleShuffle(): void {
+    this.setQueueState(toggleShuffle(playerStore.getState().queue));
+  }
+
+  cycleRepeat(): void {
+    this.setQueueState(cycleRepeat(playerStore.getState().queue));
+  }
+
+  // Transport ---------------------------------------------------------------
+
+  togglePlayPause(): void {
+    const { status, queue } = playerStore.getState();
+    if (queue.entries.length === 0) return;
+    if (status === 'error') {
+      this.retry();
+      return;
+    }
+    if (status === 'playing') {
+      this.ensureAudio().pause();
+      return;
+    }
+    this.playCurrent();
+  }
+
+  next(): void {
+    const { queue } = playerStore.getState();
+    if (queue.entries.length === 0) return;
+    const next = skipNext(queue);
+    if (next === queue) return;
+    playerStore.setState({ queue: next });
+    const entry = currentEntry(next);
+    if (entry != null) {
+      this.load(entry, { autoplay: true });
+    }
+  }
+
+  previous(): void {
+    const { queue, positionMs } = playerStore.getState();
+    if (queue.entries.length === 0) return;
+    const next = skipPrevious(queue, positionMs);
+    playerStore.setState({ queue: next });
+    const entry = currentEntry(next);
+    if (entry == null) return;
+    if (entry.uid === this.loadedUid) {
+      // Replay of the current entry, or a boundary hold.
+      this.ensureAudio().currentTime = 0;
+      playerStore.setState({ positionMs: 0 });
+      if (playerStore.getState().status !== 'playing') this.playCurrent();
+      return;
+    }
+    this.load(entry, { autoplay: true });
+  }
+
+  seekMs(ms: number): void {
+    const audio = this.audio;
+    if (audio == null || !audio.getAttribute('src')) return;
+    const duration = Number.isFinite(audio.duration) ? audio.duration * 1000 : ms;
+    const bounded = Math.min(Math.max(ms, 0), duration);
+    audio.currentTime = bounded / 1000;
+    playerStore.setState({ positionMs: Math.round(bounded) });
+    this.persistSnapshot();
+  }
+
+  nudgeSeconds(seconds: number): void {
+    const { positionMs } = playerStore.getState();
+    this.seekMs(positionMs + seconds * 1000);
+  }
+
+  setVolume(volume: number): void {
+    const audio = this.ensureAudio();
+    audio.volume = Math.min(Math.max(volume, 0), 1);
+    if (audio.volume > 0 && audio.muted) {
+      audio.muted = false;
+    }
+  }
+
+  toggleMute(): void {
+    const audio = this.ensureAudio();
+    audio.muted = !audio.muted;
+  }
+
+  retry(): void {
+    const entry = currentEntry(playerStore.getState().queue);
+    if (entry == null) return;
+    const { positionMs } = playerStore.getState();
+    this.load(entry, { autoplay: true, resumeMs: positionMs });
+  }
+
+  // Session lifecycle -------------------------------------------------------
+
+  // Restores the device-local snapshot for the account. Playback stays
+  // stopped: the listener explicitly starts it.
+  restoreForAccount(accountId: string): void {
+    this.accountId = accountId;
+    const snapshot = loadSnapshot(accountId);
+    if (snapshot == null) {
+      this.resetUiState();
+      return;
+    }
+    const entry = snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
+    playerStore.setState({
+      queue: {
+        entries: snapshot.entries,
+        order: snapshot.order,
+        naturalOrder: snapshot.naturalOrder,
+        currentUid: entry?.uid ?? null,
+        repeat: snapshot.repeat,
+        shuffle: snapshot.shuffle,
+      },
+      volume: snapshot.volume,
+      muted: snapshot.muted,
+    });
+    const audio = this.ensureAudio();
+    audio.volume = snapshot.volume;
+    audio.muted = snapshot.muted;
+    if (entry != null) {
+      this.load(entry, { autoplay: false, resumeMs: snapshot.positionMs });
+    }
+  }
+
+  // Stops playback and wipes account-scoped client state on logout or an
+  // account switch. The snapshot for the outgoing account is removed so the
+  // next sign-in starts clean.
+  resetForAccountChange(outgoingAccountId: string | null): void {
+    if (this.audio != null) {
+      this.audio.pause();
+    }
+    this.clearAudioSource();
+    if (outgoingAccountId != null) {
+      clearSnapshot(outgoingAccountId);
+    }
+    this.accountId = null;
+    this.resetUiState();
+    this.syncMediaSession(false);
+  }
+
+  // An expired session stops playback but keeps the queue visible until the
+  // listener signs back in with the same account.
+  handleSessionLost(): void {
+    if (this.audio != null && !this.audio.paused) {
+      this.audio.pause();
+    }
+    playerStore.setState({ status: 'paused' });
+  }
+
+  private resetUiState(): void {
+    playerStore.setState(initialPlayerState);
+  }
+
+  // Persistence -------------------------------------------------------------
+
+  private snapshot(): PlayerSnapshot | null {
+    if (this.accountId == null) return null;
+    const { queue, positionMs, volume, muted } = playerStore.getState();
+    if (queue.entries.length === 0) return null;
+    return {
+      version: 1,
+      accountId: this.accountId,
+      entries: queue.entries,
+      order: queue.order,
+      naturalOrder: queue.naturalOrder,
+      currentUid: queue.currentUid,
+      repeat: queue.repeat,
+      shuffle: queue.shuffle,
+      positionMs,
+      volume,
+      muted,
+      savedAt: new Date().toISOString(),
+    };
+  }
+
+  persistSnapshot(force = false): void {
+    if (this.accountId == null) return;
+    const now = Date.now();
+    if (!force && now - this.lastSaveAt < SAVE_INTERVAL_MS) return;
+    this.lastSaveAt = now;
+    const snapshot = this.snapshot();
+    if (snapshot == null) {
+      clearSnapshot(this.accountId);
+      return;
+    }
+    saveSnapshot(this.accountId, snapshot);
+  }
+
+  private maybePersistProgress(): void {
+    this.persistSnapshot();
+  }
+
+  // Media Session -----------------------------------------------------------
+
+  private syncMediaSession(playing: boolean): void {
+    const { queue } = playerStore.getState();
+    const entry = currentEntry(queue);
+    const albumId = entry?.track.albumId;
+    syncMediaSession(
+      entry,
+      albumId != null ? artworkUrl(albumId, 300) : null,
+      playing,
+      {
+        play: () => this.togglePlayPause(),
+        pause: () => this.ensureAudio().pause(),
+        previous: () => this.previous(),
+        next: () => this.next(),
+        stop: () => this.clearQueue(),
+        seekTo: (ms) => this.seekMs(ms),
+        seekBy: (deltaMs) => this.nudgeSeconds(deltaMs / 1000),
+      },
+    );
+  }
+
+  notifyPositionForMediaSession(): void {
+    const { durationMs, positionMs } = playerStore.getState();
+    syncMediaSessionPosition(durationMs / 1000, positionMs / 1000);
+  }
+}
+
+export const player = new PlayerController();

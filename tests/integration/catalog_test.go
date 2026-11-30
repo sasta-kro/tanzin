@@ -1,0 +1,262 @@
+package integration
+
+// Catalog browsing checks against the real fixture library through Nginx.
+// The fixture catalog has two artists (Hana Ferro, Kesh Harbor) and two
+// albums (Tideglass, Wool and Neon).
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func catalogGet(t *testing.T, cookie *http.Cookie, path string) (*http.Response, []byte) {
+	t.Helper()
+	return authedRequest(t, http.MethodGet, path, cookie, nil)
+}
+
+func decodeJSON(t *testing.T, body []byte, into any) {
+	t.Helper()
+	if err := json.Unmarshal(body, into); err != nil {
+		t.Fatalf("decoding response %q: %v", truncate(string(body)), err)
+	}
+}
+
+type catalogArtist struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type catalogAlbum struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Artist   string `json:"artist"`
+	ArtistID string `json:"artistId"`
+	Year     int    `json:"year"`
+}
+
+func findArtist(t *testing.T, cookie *http.Cookie, wantName string) catalogArtist {
+	t.Helper()
+	resp, body := catalogGet(t, cookie, "/api/v1/artists")
+	expectStatus(t, resp, http.StatusOK, "artist list", body)
+	var list struct {
+		Artists []catalogArtist `json:"artists"`
+	}
+	decodeJSON(t, body, &list)
+	for _, artist := range list.Artists {
+		if artist.Name == wantName {
+			return artist
+		}
+	}
+	t.Fatalf("artist %q missing from catalog listing: %s", wantName, truncate(string(body)))
+	return catalogArtist{}
+}
+
+func findAlbumInList(t *testing.T, cookie *http.Cookie, sort, wantName string) catalogAlbum {
+	t.Helper()
+	resp, body := catalogGet(t, cookie, "/api/v1/albums?sort="+sort)
+	expectStatus(t, resp, http.StatusOK, "album list "+sort, body)
+	var list struct {
+		Albums []catalogAlbum `json:"albums"`
+	}
+	decodeJSON(t, body, &list)
+	for _, album := range list.Albums {
+		if album.Name == wantName {
+			return album
+		}
+	}
+	t.Fatalf("album %q missing from %s listing: %s", wantName, sort, truncate(string(body)))
+	return catalogAlbum{}
+}
+
+func TestCatalogListsBoundedFixtureArtistsAndAlbums(t *testing.T) {
+	cookie := session(t, userAlice, passAlice)
+
+	resp, body := catalogGet(t, cookie, "/api/v1/artists?limit=1")
+	expectStatus(t, resp, http.StatusOK, "bounded artist list", body)
+	var bounded struct {
+		Artists []catalogArtist `json:"artists"`
+	}
+	decodeJSON(t, body, &bounded)
+	if len(bounded.Artists) != 1 {
+		t.Fatalf("limit=1 must return exactly one artist, got %d", len(bounded.Artists))
+	}
+
+	findArtist(t, cookie, "Kesh Harbor")
+	findArtist(t, cookie, "Hana Ferro")
+
+	findAlbumInList(t, cookie, "alphabetical", "Tideglass")
+	findAlbumInList(t, cookie, "alphabetical", "Wool and Neon")
+	findAlbumInList(t, cookie, "newest", "Tideglass")
+
+	resp, body = catalogGet(t, cookie, "/api/v1/albums?sort=invalid")
+	expectStatus(t, resp, http.StatusBadRequest, "invalid album sort", body)
+
+	resp, body = catalogGet(t, cookie, "/api/v1/artists?limit=0")
+	expectStatus(t, resp, http.StatusBadRequest, "non-positive artist limit", body)
+}
+
+func TestCatalogArtistAlbumTrackChain(t *testing.T) {
+	cookie := session(t, userAlice, passAlice)
+
+	artist := findArtist(t, cookie, "Kesh Harbor")
+	resp, body := catalogGet(t, cookie, "/api/v1/artists/"+artist.ID)
+	expectStatus(t, resp, http.StatusOK, "artist detail", body)
+	var detail struct {
+		ID     string         `json:"id"`
+		Name   string         `json:"name"`
+		Albums []catalogAlbum `json:"albums"`
+	}
+	decodeJSON(t, body, &detail)
+	if detail.Name != "Kesh Harbor" || detail.ID != artist.ID {
+		t.Fatalf("unexpected artist detail: %s", truncate(string(body)))
+	}
+	var tideglass catalogAlbum
+	found := false
+	for _, album := range detail.Albums {
+		if album.Name == "Tideglass" {
+			tideglass = album
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Tideglass missing from artist detail: %s", truncate(string(body)))
+	}
+	if tideglass.ArtistID == "" || tideglass.Year == 0 {
+		t.Fatalf("album listing must carry artist and year references: %+v", tideglass)
+	}
+
+	// Album detail keeps the fixture disc and track order.
+	resp, body = catalogGet(t, cookie, "/api/v1/albums/"+tideglass.ID)
+	expectStatus(t, resp, http.StatusOK, "album detail", body)
+	var albumDetail struct {
+		ID     string           `json:"id"`
+		Name   string           `json:"name"`
+		Tracks []map[string]any `json:"tracks"`
+	}
+	decodeJSON(t, body, &albumDetail)
+	if albumDetail.Name != "Tideglass" || len(albumDetail.Tracks) != 4 {
+		t.Fatalf("unexpected album detail: %s", truncate(string(body)))
+	}
+	wantTitles := []string{"Tideglass", "Low Water Light", "North Pier", "Ballast Hymn"}
+	var firstTrackID string
+	for index, track := range albumDetail.Tracks {
+		if track["title"] != wantTitles[index] {
+			t.Fatalf("track order broken at %d: got %v want %s", index, track["title"], wantTitles[index])
+		}
+		if index == 0 {
+			firstTrackID, _ = track["id"].(string)
+		}
+		if track["albumId"] != tideglass.ID {
+			t.Fatalf("track album reference must equal the album id: %+v", track)
+		}
+	}
+
+	// Track detail matches the album listing entry.
+	resp, body = catalogGet(t, cookie, "/api/v1/tracks/"+firstTrackID)
+	expectStatus(t, resp, http.StatusOK, "track detail", body)
+	var trackDetail map[string]any
+	decodeJSON(t, body, &trackDetail)
+	if trackDetail["title"] != "Tideglass" || trackDetail["id"] != firstTrackID {
+		t.Fatalf("unexpected track detail: %s", truncate(string(body)))
+	}
+	duration, _ := trackDetail["durationMs"].(float64)
+	if duration != 72000 {
+		t.Fatalf("expected the 72s fixture track in ms, got %v", duration)
+	}
+}
+
+func TestCatalogArtworkDelivery(t *testing.T) {
+	cookie := session(t, userAlice, passAlice)
+
+	album := findAlbumInList(t, cookie, "alphabetical", "Tideglass")
+	resp, body := catalogGet(t, cookie, "/api/v1/media/artwork/"+album.ID+"?size=300")
+	expectStatus(t, resp, http.StatusOK, "album artwork", body)
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "image/") {
+		t.Fatalf("expected an image content type, got %q", ct)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("artwork must be private and uncacheable, got %q", got)
+	}
+	if len(body) == 0 {
+		t.Fatal("artwork body must not be empty")
+	}
+
+	resp, body = catalogGet(t, cookie, "/api/v1/media/artwork/"+album.ID)
+	if resp.StatusCode != http.StatusOK || len(body) == 0 {
+		t.Fatalf("unclamped size must still deliver artwork: %d %d bytes", resp.StatusCode, len(body))
+	}
+}
+
+func TestCatalogArtworkBoundaries(t *testing.T) {
+	album := findAlbumInList(t, session(t, userAlice, passAlice), "alphabetical", "Tideglass")
+	track := findTrack(t, session(t, userAlice, passAlice), "Wool", "Wool and Neon")
+	trackID, _ := track["id"].(string)
+
+	// No session.
+	resp, body := doRequest(t, http.MethodGet, "/api/v1/media/artwork/"+album.ID, nil, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated artwork must fail with 401, got %d %s", resp.StatusCode, truncate(string(body)))
+	}
+
+	// Track identifiers carry no artwork.
+	cookie := session(t, userAlice, passAlice)
+	resp, body = catalogGet(t, cookie, "/api/v1/media/artwork/"+trackID)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("track-kind artwork must fail with 404, got %d %s", resp.StatusCode, truncate(string(body)))
+	}
+
+	// Malformed identifiers fail identically to unknown ones.
+	for _, id := range []string{"junk", "al-", "%2e%2e"} {
+		resp, body = catalogGet(t, cookie, "/api/v1/media/artwork/"+id)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("malformed artwork id %q must fail with 404, got %d", id, resp.StatusCode)
+		}
+	}
+}
+
+func TestCatalogUnknownIdentifiersAre404(t *testing.T) {
+	cookie := session(t, userAlice, passAlice)
+
+	unknownAlbum := mustEncodeTestID(t, "al", "does-not-exist")
+	unknownArtist := mustEncodeTestID(t, "ar", "does-not-exist")
+	unknownTrack := mustEncodeTestID(t, "tr", "does-not-exist")
+	for _, path := range []string{
+		"/api/v1/albums/" + unknownAlbum,
+		"/api/v1/artists/" + unknownArtist,
+		"/api/v1/tracks/" + unknownTrack,
+	} {
+		resp, body := catalogGet(t, cookie, path)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s: unknown identifier must fail with 404, got %d %s", path, resp.StatusCode, truncate(string(body)))
+		}
+		if ct := resp.Header.Get("Content-Type"); ct != "application/problem+json" {
+			t.Fatalf("%s: expected problem+json, got %q", path, ct)
+		}
+	}
+}
+
+func TestCatalogSearchTrackResolvesThroughDetail(t *testing.T) {
+	cookie := session(t, userAlice, passAlice)
+	track := findTrack(t, cookie, "Wool", "Wool and Neon")
+	trackID, _ := track["id"].(string)
+
+	resp, body := catalogGet(t, cookie, "/api/v1/tracks/"+trackID)
+	expectStatus(t, resp, http.StatusOK, "searched track detail", body)
+	var detail map[string]any
+	decodeJSON(t, body, &detail)
+	if detail["albumId"] == "" || detail["artistId"] == "" {
+		t.Fatalf("searched track detail must carry album and artist references: %s", truncate(string(body)))
+	}
+	albumID, _ := detail["albumId"].(string)
+	resp, body = catalogGet(t, cookie, "/api/v1/albums/"+albumID)
+	expectStatus(t, resp, http.StatusOK, "album from track detail", body)
+}
+
+// mustEncodeTestID mirrors the server's opaque encoding for negative tests.
+func mustEncodeTestID(t *testing.T, prefix, raw string) string {
+	t.Helper()
+	return prefix + "-" + base64.RawURLEncoding.EncodeToString([]byte(raw))
+}

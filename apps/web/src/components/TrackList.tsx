@@ -1,0 +1,117 @@
+import { Link } from '@tanstack/react-router';
+import { player } from '../player/controller';
+import { playerStore } from '../player/store';
+import { trackFromApi, type TrackMeta } from '../player/queue';
+import type { Track } from '../api/client/types.gen';
+import { formatMs } from '../lib/format';
+import { PlayingIndicator } from './controls';
+import { PlayNextIcon, PlayIcon, PlusIcon } from './icons';
+
+function toMeta(track: Track): TrackMeta {
+  return trackFromApi(track);
+}
+
+interface TrackListProps {
+  tracks: Track[];
+  // Present when the rows belong to a playable collection, so row and
+  // header playback share the same queue context.
+  context?: { label: string };
+  showAlbumColumn?: boolean;
+  showIndex?: boolean;
+}
+
+export function TrackList({ tracks, context, showAlbumColumn = false, showIndex = true }: TrackListProps) {
+  const currentTrackId = playerStore((state) => state.queue.currentUid);
+  const entries = playerStore((state) => state.queue.entries);
+  const currentUid = currentTrackId;
+  const current = entries.find((entry) => entry.uid === currentUid);
+  const currentTrackIdLoaded = current?.track.id;
+
+  const metas = tracks.map(toMeta);
+
+  return (
+    <div role="list" aria-label={context?.label ?? 'Tracks'} className="divide-y divide-white/5">
+      {tracks.map((track, index) => {
+        const meta = metas[index];
+        const isCurrent = currentTrackIdLoaded === track.id;
+        return (
+          <div
+            role="listitem"
+            key={`${track.id}-${index}`}
+            data-testid="track-row"
+            data-track-id={track.id}
+            className={`row-hover group flex items-center gap-3 rounded-lg px-2 py-2 ${isCurrent ? 'text-brass-300' : ''}`}
+          >
+            {showIndex ? (
+              <span className="timecode w-6 text-right" aria-hidden>
+                {isCurrent ? <PlayingIndicator /> : track.trackNumber ?? index + 1}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className="icon-btn opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100"
+              aria-label={`Play ${track.title}`}
+              onClick={() => {
+                if (context != null) {
+                  player.playTrackList(metas, index);
+                } else {
+                  player.playTrackList([meta], 0);
+                }
+              }}
+            >
+              <PlayIcon size={16} />
+            </button>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-paper">{track.title}</p>
+              <p className="truncate text-xs text-paper-dim">
+                {track.artistId != null ? (
+                  <Link
+                    to="/artists/$artistId"
+                    params={{ artistId: track.artistId }}
+                    className="hover:text-brass-300 hover:underline"
+                  >
+                    {track.artist}
+                  </Link>
+                ) : (
+                  track.artist
+                )}
+              </p>
+            </div>
+            {showAlbumColumn && track.albumId != null ? (
+              <div className="hidden min-w-0 flex-1 md:block">
+                <Link
+                  to="/albums/$albumId"
+                  params={{ albumId: track.albumId }}
+                  className="truncate text-xs text-paper-dim hover:text-brass-300 hover:underline"
+                >
+                  {track.album}
+                </Link>
+              </div>
+            ) : null}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`Play ${track.title} next`}
+                title="Play next"
+                onClick={() => player.queueTrackNext(meta)}
+              >
+                <PlayNextIcon size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`Add ${track.title} to queue`}
+                title="Add to queue"
+                onClick={() => player.queueTrackLast(meta)}
+              >
+                <PlusIcon size={16} />
+              </button>
+            </div>
+            <span className="timecode w-12 text-right">{formatMs(track.durationMs)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
