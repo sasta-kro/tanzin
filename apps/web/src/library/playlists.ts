@@ -6,7 +6,7 @@ import {
   setPlaylistTracks,
   type PlaylistDetail,
 } from '../api';
-import { apiErrorMessage, playlistDetailQuery, playlistListQuery } from '../api/queries';
+import { apiErrorMessage, meQuery, playlistDetailQuery, playlistListQuery } from '../api/queries';
 
 // Playlist mutations share one discipline: every edit that changes state
 // carries the revision the client last observed, a conflict (409) surfaces
@@ -37,8 +37,9 @@ export function useCreatePlaylist() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (name: string): Promise<PlaylistEditOutcome> => {
+      const account = queryClient.getQueryData(meQuery().queryKey)?.id;
       const outcome = await toOutcome(() => createPlaylist({ body: { name } }));
-      if (outcome.ok) {
+      if (outcome.ok && account != null && account === queryClient.getQueryData(meQuery().queryKey)?.id) {
         queryClient.setQueryData(playlistDetailQuery(outcome.detail.id).queryKey, outcome.detail);
         void queryClient.invalidateQueries({ queryKey: playlistListQuery().queryKey });
       }
@@ -62,16 +63,18 @@ export function usePlaylistEdits(playlistId: string) {
 
   const rename = useMutation({
     mutationFn: async ({ name, revision }: { name: string; revision: string }): Promise<PlaylistEditOutcome> => {
+      const account = queryClient.getQueryData(meQuery().queryKey)?.id;
       const outcome = await toOutcome(() => renamePlaylist({ path: { id: playlistId }, body: { name, revision } }));
-      if (outcome.ok) writeBack(outcome.detail);
+      if (outcome.ok && account != null && account === queryClient.getQueryData(meQuery().queryKey)?.id) writeBack(outcome.detail);
       return outcome;
     },
   });
 
   const setTracks = useMutation({
     mutationFn: async ({ trackIds, revision }: { trackIds: string[]; revision: string }): Promise<PlaylistEditOutcome> => {
+      const account = queryClient.getQueryData(meQuery().queryKey)?.id;
       const outcome = await toOutcome(() => setPlaylistTracks({ path: { id: playlistId }, body: { trackIds, revision } }));
-      if (outcome.ok) writeBack(outcome.detail);
+      if (outcome.ok && account != null && account === queryClient.getQueryData(meQuery().queryKey)?.id) writeBack(outcome.detail);
       return outcome;
     },
   });

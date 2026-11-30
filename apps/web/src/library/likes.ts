@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { likeTrack, unlikeTrack, type Track } from '../api';
-import { likedTracksQuery } from '../api/queries';
+import { likedTracksQuery, meQuery } from '../api/queries';
 
 // The liked state of the signed-in account. The engine is authoritative;
 // toggles update the shared cache optimistically and reconcile by refetch
@@ -36,7 +36,9 @@ export function useLikeToggle(): {
     },
     onMutate: async ({ trackId, liked, track }) => {
       const key = likedTracksQuery().queryKey;
+      const account = queryClient.getQueryData(meQuery().queryKey)?.id;
       await queryClient.cancelQueries({ queryKey: key });
+      if (account == null || account !== queryClient.getQueryData(meQuery().queryKey)?.id) return;
       const previous = queryClient.getQueryData(key);
       queryClient.setQueryData<Track[]>(key, (old) => {
         const tracks = old ?? [];
@@ -48,10 +50,10 @@ export function useLikeToggle(): {
         }
         return tracks.filter((entry) => entry.id !== trackId);
       });
-      return { previous };
+      return { account, previous };
     },
     onError: (_error, _variables, context) => {
-      if (context?.previous !== undefined) {
+      if (context?.previous !== undefined && context.account === queryClient.getQueryData(meQuery().queryKey)?.id) {
         queryClient.setQueryData(likedTracksQuery().queryKey, context.previous);
       }
     },

@@ -117,8 +117,8 @@ export class ReportQueue {
       }
     } finally {
       this.flushing = false;
+      this.scheduleRetryTimer();
     }
-    this.scheduleRetryTimer();
   }
 
   // Arms one timer for the earliest pending retry. Playing and visibility

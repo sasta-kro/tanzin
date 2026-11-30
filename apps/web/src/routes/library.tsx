@@ -35,7 +35,7 @@ function LoadMoreButton({
 }
 
 // Quick access tiles for the personal views that are not album grids.
-function QuickAccessCards({ historyCount, likedCount }: { historyCount: number | null; likedCount: number | null }) {
+function QuickAccessCards({ historyLabel, likedCount }: { historyLabel: string; likedCount: number | null }) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="library-quick-access">
       <Link
@@ -64,7 +64,7 @@ function QuickAccessCards({ historyCount, likedCount }: { historyCount: number |
         <span className="min-w-0">
           <span className="block truncate text-sm font-semibold text-paper">Listening history</span>
           <span className="block text-xs text-paper-faint" data-testid="quick-history-count">
-            {historyCount == null ? 'Qualifying listens' : `${historyCount} ${historyCount === 1 ? 'play' : 'plays'}`}
+            {historyLabel}
           </span>
         </span>
       </Link>
@@ -143,7 +143,9 @@ export function LibraryPage() {
   const artists = artistPages.data?.pages.flat() ?? [];
   const playlistRows = playlists.data ?? [];
   const artistArtworkByAlbum = new Map(albums.map((album) => [album.artistId ?? album.id, album.id]));
-  const historyCount = history.data?.pages.reduce((sum, page) => sum + page.length, 0) ?? null;
+  const historyCount = history.data?.pages.reduce((sum, page) => sum + page.length, 0);
+  const historyLabel = historyCount == null ? 'Qualifying listens' :
+    `${historyCount}${history.hasNextPage ? '+' : ''} ${historyCount === 1 ? 'play' : 'plays'}`;
 
   return (
     <div className="space-y-10">
@@ -159,7 +161,7 @@ export function LibraryPage() {
         </div>
       </header>
 
-      <QuickAccessCards historyCount={historyCount} likedCount={liked.data ?? null} />
+      <QuickAccessCards historyLabel={historyLabel} likedCount={liked.data ?? null} />
 
       <section aria-labelledby="playlists-heading">
         <SectionHeader title="Playlists" id="playlists-heading" />

@@ -36,24 +36,39 @@ const (
 // before these semantics hold across processes.
 type playlistEditLocks struct {
 	mu    sync.Mutex
-	locks map[string]*sync.Mutex
+	locks map[string]*playlistEditLock
+}
+
+type playlistEditLock struct {
+	mu    sync.Mutex
+	users int
 }
 
 func newPlaylistEditLocks() *playlistEditLocks {
-	return &playlistEditLocks{locks: map[string]*sync.Mutex{}}
+	return &playlistEditLocks{locks: map[string]*playlistEditLock{}}
 }
 
 // lock acquires the playlist's edit mutex and returns its release func.
 func (l *playlistEditLocks) lock(engineID string) func() {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	editMu, ok := l.locks[engineID]
-	if !ok {
-		editMu = &sync.Mutex{}
-		l.locks[engineID] = editMu
+	entry := l.locks[engineID]
+	if entry == nil {
+		entry = &playlistEditLock{}
+		l.locks[engineID] = entry
 	}
-	editMu.Lock()
-	return editMu.Unlock
+	entry.users++
+	l.mu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		l.mu.Lock()
+		entry.users--
+		if entry.users == 0 {
+			delete(l.locks, engineID)
+		}
+		l.mu.Unlock()
+	}
 }
 
 // isEngineDataNotFound reports whether the engine answered its

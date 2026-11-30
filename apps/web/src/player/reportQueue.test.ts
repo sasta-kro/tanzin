@@ -123,11 +123,11 @@ describe('ReportQueue', () => {
     settle('accepted');
     await flush;
     expect(queue.pendingCount()).toBe(1);
-    const nextFlush = queue.flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1][0]).toMatchObject({ occurrenceId: 'occ-new', accountId: 'acct-new' });
     settle('accepted');
-    await nextFlush;
+    await vi.advanceTimersByTimeAsync(0);
     expect(queue.pendingCount()).toBe(0);
   });
 
