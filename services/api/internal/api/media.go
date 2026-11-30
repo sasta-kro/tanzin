@@ -134,10 +134,8 @@ func (p *mediaProxy) mapUpstreamErrors(resp *http.Response) error {
 }
 
 // replaceWithProblem swaps an upstream error response for a Problem Details
-// response. The original upstream body is drained and closed first so the
-// connection returns to the pool instead of leaking.
+// response. Closing the original body avoids waiting for an error payload.
 func (p *mediaProxy) replaceWithProblem(resp *http.Response, status int, detail string, keepRetryAfter bool) error {
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
 
 	requestID := ""

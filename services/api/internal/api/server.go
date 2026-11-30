@@ -86,18 +86,10 @@ func NewRouter(h *Handler, mw *httpx.Middleware) http.Handler {
 	return root
 }
 
-// handleValidationError renders generated parameter binding failures as
-// Problem Details. The messages come from local binding logic only and are
-// bounded before being echoed.
-func handleValidationError(w http.ResponseWriter, r *http.Request, err error) {
-	detail := err.Error()
-	if len(detail) > maxValidationDetailLen {
-		detail = detail[:maxValidationDetailLen]
-	}
-	problem.Write(w, r, http.StatusBadRequest, detail)
+// handleValidationError reports binding failures without echoing request values.
+func handleValidationError(w http.ResponseWriter, r *http.Request, _ error) {
+	problem.Write(w, r, http.StatusBadRequest, "A required parameter is missing or invalid.")
 }
-
-const maxValidationDetailLen = 200
 
 func handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")

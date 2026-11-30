@@ -133,25 +133,11 @@ func TestCredentialCheckFailureErrorIsSafe(t *testing.T) {
 	}
 }
 
-// Upstream error messages are bounded and sanitized before they are kept in
-// internal errors.
-func TestUpstreamMessageIsBoundedAndSanitized(t *testing.T) {
-	hostile := strings.Repeat("A\x00B", 500) // 1500 bytes including control characters
-	body, err := json.Marshal(map[string]any{
-		"subsonic-response": map[string]any{
-			"status": "failed",
-			"error": map[string]any{
-				"code":    0,
-				"message": hostile,
-			},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestCredentialCheckDiscardsUpstreamErrorText(t *testing.T) {
+	const upstreamDetail = "synthetic credential-bearing detail"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(body)
+		_, _ = w.Write(subsonicBody("failed", 0, upstreamDetail))
 	}))
 	defer server.Close()
 
@@ -159,16 +145,13 @@ func TestUpstreamMessageIsBoundedAndSanitized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, err = client.Search(context.Background(), "alice", "x", 5, 5, 5)
+	_, err = client.CheckCredentials(context.Background(), "alice", "test-password")
 	var subErr *SubsonicError
 	if !errors.As(err, &subErr) {
 		t.Fatalf("expected SubsonicError, got %v", err)
 	}
-	if runeCount := len([]rune(subErr.Message)); runeCount > maxUpstreamMessageLen {
-		t.Fatalf("upstream message not bounded: %d runes", runeCount)
-	}
-	if strings.ContainsRune(subErr.Message, 0x00) {
-		t.Fatal("upstream message retains control characters")
+	if strings.Contains(err.Error(), upstreamDetail) {
+		t.Fatal("credential check error retained upstream detail")
 	}
 }
 

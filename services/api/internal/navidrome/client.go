@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -31,10 +30,6 @@ const (
 	// including the engine round trip, so login never hangs on a stalled
 	// upstream.
 	credentialCheckTimeout = 10 * time.Second
-
-	// maxUpstreamMessageLen bounds upstream error text kept in internal error
-	// values, so unbounded or hostile upstream strings never grow logs.
-	maxUpstreamMessageLen = 200
 )
 
 var (
@@ -57,8 +52,7 @@ var (
 
 // SubsonicError carries the engine's error code for precise mapping.
 type SubsonicError struct {
-	Code    int
-	Message string
+	Code int
 	// HTTPStatus is set when the engine answered with a real HTTP failure
 	// status, e.g. 429 for exhausted transcode capacity.
 	HTTPStatus int
@@ -66,7 +60,7 @@ type SubsonicError struct {
 }
 
 func (e *SubsonicError) Error() string {
-	return fmt.Sprintf("navidrome: subsonic error code=%d message=%q", e.Code, e.Message)
+	return fmt.Sprintf("navidrome: subsonic error code=%d", e.Code)
 }
 
 // Client talks to the private Navidrome instance.
@@ -140,28 +134,6 @@ func sanitizeTransportError(err error) error {
 	return fmt.Errorf("%w: connection failure", ErrUpstream)
 }
 
-// sanitizeUpstreamMessage bounds upstream error text: it strips control
-// characters, guarantees valid UTF-8 and caps the length. Upstream messages
-// are never forwarded to public responses.
-func sanitizeUpstreamMessage(message string) string {
-	message = strings.ToValidUTF8(message, "�")
-	message = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			return -1
-		}
-		return r
-	}, message)
-	runes := []rune(message)
-	if len(runes) > maxUpstreamMessageLen {
-		runes = runes[:maxUpstreamMessageLen]
-	}
-	return string(runes)
-}
-
-func newSubsonicError(code int, message string) *SubsonicError {
-	return &SubsonicError{Code: code, Message: sanitizeUpstreamMessage(message)}
-}
-
 type subsonicEnvelope struct {
 	SubsonicResponse subsonicResponse `json:"subsonic-response"`
 }
@@ -173,8 +145,7 @@ type subsonicResponse struct {
 }
 
 type subsonicError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code int `json:"code"`
 }
 
 // do issues a Subsonic request. When username is non-empty the request is
@@ -211,12 +182,10 @@ func (c *Client) do(ctx context.Context, endpoint string, query url.Values, user
 		return sr, nil
 	}
 	code := 0
-	message := ""
 	if sr.Error != nil {
 		code = sr.Error.Code
-		message = sr.Error.Message
 	}
-	return nil, newSubsonicError(code, message)
+	return nil, &SubsonicError{Code: code}
 }
 
 // newRequest builds a Subsonic GET request. When username is empty the
@@ -391,12 +360,10 @@ func (c *Client) Search(ctx context.Context, username, query string, songCount, 
 	sr := &envelope.SubsonicResponse
 	if sr.Status != "ok" {
 		code := 0
-		message := ""
 		if sr.Error != nil {
 			code = sr.Error.Code
-			message = sr.Error.Message
 		}
-		return nil, nil, nil, newSubsonicError(code, message)
+		return nil, nil, nil, &SubsonicError{Code: code}
 	}
 
 	result := sr.SearchResult3
