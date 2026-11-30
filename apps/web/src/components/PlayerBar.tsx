@@ -18,22 +18,21 @@ const STATUS_TEXT: Record<PlaybackStatus, string> = {
 function useNowPlaying() {
   const queue = playerStore((state) => state.queue);
   const status = playerStore((state) => state.status);
-  const error = playerStore((state) => state.error);
   const entry = queue.entries.find((candidate) => candidate.uid === queue.currentUid);
-  return { entry, status, error };
+  return { entry, status };
 }
 
-function PlaybackError() {
+export function PlaybackError({ className = '' }: { className?: string }) {
   const error = playerStore((state) => state.error);
   const status = playerStore((state) => state.status);
   if (status !== 'error' || error == null) return null;
   return (
     <div
-      className="panel flex items-center justify-between gap-3 border-clay-400/40 px-3 py-2 text-xs text-paper-dim"
+      className={`panel flex items-center justify-between gap-3 border-clay-400/40 px-3 py-2 text-xs text-paper-dim ${className}`}
       role="status"
       data-testid="playback-error"
     >
-      <span className="truncate">{error}</span>
+      <span>{error}</span>
       <button type="button" className="btn btn-ghost px-3 py-1 text-xs" onClick={() => player.retry()}>
         Retry
       </button>
@@ -51,7 +50,7 @@ function CompactProgress() {
 // Persistent player. One bar in the DOM on desktop, a compact strip on
 // mobile; the single audio element underneath is shared by both.
 export function PlayerBar() {
-  const { entry, status, error } = useNowPlaying();
+  const { entry, status } = useNowPlaying();
   if (entry == null) return null;
 
   return (
@@ -90,35 +89,32 @@ export function PlayerBar() {
 
       <div className="compact-dock md:hidden">
         <div className="flex items-center gap-1 px-2 py-1" data-testid="compact-player">
-        <Link
-          to="/queue"
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1 pr-1"
-          aria-label={`Now playing: ${entry.track.title} by ${entry.track.artist}. Open now playing`}
-        >
-          <div className="cover h-11 w-11 shrink-0">
-            <Artwork opaqueId={entry.track.albumId ?? entry.track.id} alt="" size={96} className="h-full w-full" />
-          </div>
-          <span className="min-w-0">
-            <span className="block truncate text-sm font-semibold text-paper">{entry.track.title}</span>
-            <span className="block truncate text-xs text-paper-dim">{entry.track.artist}</span>
-          </span>
-        </Link>
-        <PlayPauseButton testid="play-pause-compact" />
-        <button
-          type="button"
-          data-testid="next-compact"
-          aria-label="Next track"
-          onClick={() => player.next()}
-          className="icon-btn h-11 w-11 shrink-0"
-        >
-          <NextIcon size={18} />
-        </button>
+          <Link
+            to="/queue"
+            className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1 pr-1"
+            aria-label={`Open now playing: ${entry.track.title} by ${entry.track.artist}`}
+          >
+            <div className="cover h-11 w-11 shrink-0">
+              <Artwork opaqueId={entry.track.albumId ?? entry.track.id} alt="" size={96} className="h-full w-full" />
+            </div>
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-semibold text-paper">{entry.track.title}</span>
+              <span className="block truncate text-xs text-paper-dim">{entry.track.artist}</span>
+            </span>
+          </Link>
+          <PlayPauseButton testid="play-pause-compact" />
+          <button
+            type="button"
+            data-testid="next-compact"
+            aria-label="Next track"
+            onClick={() => player.next()}
+            className="icon-btn compact-next shrink-0"
+          >
+            <NextIcon size={18} />
+          </button>
         </div>
         <CompactProgress />
       </div>
-      {error != null && status === 'error' ? (
-        <span className="sr-only" role="status">{error}</span>
-      ) : null}
     </div>
   );
 }

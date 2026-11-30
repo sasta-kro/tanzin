@@ -139,7 +139,9 @@ function ListeningHeader({ pathname }: { pathname: string }) {
         <BrandGlyph size={30} />
         <span className="wordmark">Tanzin</span>
       </Link>
-      <button type="button" className="header-icon hidden md:inline-flex" aria-label="Go back"
+      <button type="button"
+        className={`header-icon ${canGoBack && pathname === '/queue' ? 'inline-flex' : 'hidden md:inline-flex'}`}
+        aria-label="Go back"
         disabled={!canGoBack} onClick={() => router.history.back()}>
         <BackIcon />
       </button>
@@ -206,7 +208,7 @@ export function AppShell() {
           </main>
         </div>
       </div>
-      <PlayerBar />
+      {pathname !== '/queue' ? <PlayerBar /> : null}
       <BottomNav pathname={pathname} />
     </div>
   );

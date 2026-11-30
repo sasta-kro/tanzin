@@ -5,6 +5,7 @@ import { Artwork } from '../components/Artwork';
 import { SeekBar, TransportControls, VolumeControl } from '../components/controls';
 import { QueueList } from '../components/QueueList';
 import { EmptyState, SectionHeader } from '../components/states';
+import { PlaybackError } from '../components/PlayerBar';
 
 // Now playing: the full playback surface with the editable queue beneath it.
 export function NowPlayingPage() {
@@ -12,20 +13,17 @@ export function NowPlayingPage() {
   const entry = queue.entries.find((candidate) => candidate.uid === queue.currentUid);
 
   return (
-    <div className="space-y-10">
-      <header>
-        <p className="overline">Now playing</p>
-        <h1 className="display mt-1 text-3xl text-paper sm:text-4xl">Queue</h1>
-      </header>
+    <div className="space-y-6 sm:space-y-8">
+      <h1 className="display text-3xl text-paper sm:text-4xl">Now playing</h1>
 
       {entry == null ? (
         <EmptyState
-          title="Nothing is playing"
+          title="The queue is empty"
           hint="Start an album from the library or queue a track to see it here."
         />
       ) : (
-        <section className="flex flex-col items-center gap-6 md:flex-row md:items-start md:gap-10" data-testid="now-playing-hero">
-          <div className="cover w-full max-w-[300px] shrink-0 self-center">
+        <section className="flex flex-col items-center gap-5 md:flex-row md:gap-9" data-testid="now-playing-hero">
+          <div className="cover w-full max-w-60 shrink-0 sm:max-w-72">
             <Artwork
               opaqueId={entry.track.albumId ?? entry.track.id}
               alt={`Artwork for ${entry.track.title}`}
@@ -34,8 +32,7 @@ export function NowPlayingPage() {
             />
           </div>
           <div className="w-full min-w-0 flex-1">
-            <p className="text-xs font-semibold uppercase tracking-widest text-paper-faint">Playing now</p>
-            <h2 className="display mt-2 text-2xl text-paper sm:text-3xl" data-testid="now-playing-title">
+            <h2 className="display text-2xl text-paper sm:text-3xl" data-testid="now-playing-title">
               {entry.track.title}
             </h2>
             <p className="mt-1 text-sm text-paper-dim">
@@ -46,16 +43,12 @@ export function NowPlayingPage() {
               ) : (
                 entry.track.artist
               )}
-              {entry.track.albumId != null ? (
-                <>
-                  {' '}
-                  from{' '}
-                  <Link to="/albums/$albumId" params={{ albumId: entry.track.albumId }} className="text-paper hover:underline">
-                    {entry.track.album}
-                  </Link>
-                </>
-              ) : null}
             </p>
+            {entry.track.albumId != null ? (
+              <Link to="/albums/$albumId" params={{ albumId: entry.track.albumId }} className="text-sm text-paper-dim hover:underline">
+                {entry.track.album === entry.track.title ? 'View album' : entry.track.album ?? 'View album'}
+              </Link>
+            ) : null}
             <div className="mt-6">
               <SeekBar testid="seek-lg" large />
             </div>
@@ -65,15 +58,17 @@ export function NowPlayingPage() {
                 <VolumeControl />
               </div>
             </div>
+            <PlaybackError className="mt-4" />
           </div>
         </section>
       )}
 
-      <section aria-label="Editable queue">
-        <SectionHeader
-          title="Up next"
-          action={
-            queue.entries.length > 0 ? (
+      {queue.entries.length > 0 ? (
+        <section aria-labelledby="queue-heading">
+          <SectionHeader
+            title="Queue"
+            id="queue-heading"
+            action={
               <button
                 type="button"
                 className="btn btn-ghost px-3 py-1 text-xs"
@@ -82,11 +77,11 @@ export function NowPlayingPage() {
               >
                 Clear queue
               </button>
-            ) : null
-          }
-        />
-        <QueueList />
-      </section>
+            }
+          />
+          <QueueList />
+        </section>
+      ) : null}
     </div>
   );
 }

@@ -114,7 +114,7 @@ a.header-icon {
   padding: 0 0.95rem;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--search);
   color: var(--muted);
 }
 
@@ -189,7 +189,7 @@ a.header-icon {
   isolation: isolate;
   color: var(--hero-ink);
   background:
-    linear-gradient(90deg, var(--hero-scrim) 3%, var(--hero-scrim) 29%, transparent 82%),
+    linear-gradient(90deg, var(--hero-scrim) 3%, var(--hero-scrim) 22%, transparent 76%),
     linear-gradient(var(--hero-tint), var(--hero-tint)),
     var(--hero-image) 72% 52% / cover no-repeat,
     var(--hero-base);
@@ -205,10 +205,8 @@ a.header-icon {
 
 .featured-kicker {
   margin-bottom: 0.37rem;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
   font-weight: 500;
-  font-size: clamp(0.66rem, 0.95vw, 0.84rem);
+  font-size: clamp(0.79rem, 1.2vw, 0.95rem);
 }
 
 .featured-title {
@@ -226,6 +224,10 @@ a.header-icon {
   text-underline-offset: 0.12em;
 }
 
+.featured-title a:focus-visible {
+  outline-offset: -2px;
+}
+
 .featured-artist {
   margin-top: 0.4rem;
   overflow: hidden;
@@ -241,10 +243,18 @@ a.header-icon {
 }
 
 .featured-cover {
-  width: clamp(5rem, 15.6vw, 13rem);
+  width: clamp(5rem, 22vw, 13rem);
   aspect-ratio: 1;
   border: 1px solid color-mix(in srgb, var(--hero-ink) 33%, transparent);
   box-shadow: 0 10px 22px #190d2340;
+}
+
+[data-mode='dark'] .featured-album {
+  grid-template-columns: minmax(0, 61%);
+}
+
+[data-mode='dark'] .featured-cover {
+  display: none;
 }
 
 .section-link {
@@ -277,7 +287,9 @@ a.header-icon {
 }
 
 .player-dock {
+  --rail: var(--chrome-rail);
   flex: none;
+  background: var(--dock);
 }
 
 .play-pause {
@@ -301,14 +313,25 @@ a.header-icon {
 }
 
 .player-dock .volume-rail {
-  --progress: var(--gold);
+  --progress: var(--chrome-volume);
   width: clamp(3.25rem, 7vw, 6rem);
 }
 
 .compact-dock {
   overflow: hidden;
   border-radius: 0.8rem;
-  background: var(--chrome-raised);
+  background: var(--mini);
+}
+
+[data-palette='sakura'][data-mode='dark'] .compact-dock {
+  --primary: #f5f0e2;
+  --primary-hover: #fff8eb;
+  --muted: #fae0e9;
+}
+
+.compact-dock .compact-next {
+  width: 2.75rem;
+  height: 2.75rem;
 }
 
 .compact-progress {
@@ -321,6 +344,14 @@ a.header-icon {
   width: var(--fill, 0%);
   height: 100%;
   background: var(--progress);
+}
+
+.field-input.catalog-search-input {
+  padding-inline-start: 2.65rem;
+}
+
+.album-card-media {
+  position: relative;
 }
 
 @media (min-width: 48rem) {
@@ -360,8 +391,16 @@ a.header-icon {
     background-position: center, center, 66% 50%;
   }
 
+  .album-shelf .play-fab {
+    width: 2rem;
+    height: 2rem;
+    inset: auto 0.36rem 0.36rem auto;
+    opacity: 1;
+    transform: none;
+  }
+
   .player-dock {
-    --chrome: transparent;
     margin: 0 0.65rem 0.35rem;
+    background: transparent;
   }
 }

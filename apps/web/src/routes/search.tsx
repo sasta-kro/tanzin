@@ -35,18 +35,15 @@ export function SearchPage({ initialQuery }: { initialQuery: string }) {
   const results = useQuery({ ...searchQuery(query), enabled: query.length > 0 });
 
   return (
-    <div className="space-y-8">
-      <header>
-        <p className="overline">Shared catalog</p>
-        <h1 className="display mt-1 text-3xl text-paper sm:text-4xl">Search</h1>
-      </header>
+    <div className="space-y-5">
+      <h1 className="display text-3xl text-paper sm:text-4xl">Search</h1>
 
-      <div className="relative">
+      <div role="search" className="relative max-w-2xl">
         <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-paper-faint">
           <SearchIcon size={17} />
         </span>
         <input
-          className="field-input pl-10"
+          className="field-input catalog-search-input"
           data-testid="search-input"
           type="search"
           placeholder="Tracks, artists, albums"
@@ -57,9 +54,7 @@ export function SearchPage({ initialQuery }: { initialQuery: string }) {
         />
       </div>
 
-      {query.length === 0 ? (
-        <EmptyState title="Search the shared catalog" hint="Find a track, artist or album to start listening." />
-      ) : results.isPending ? (
+      {query.length === 0 ? null : results.isPending ? (
         <div className="space-y-6">
           <SectionHeader title={`Results for ${query}`} />
           <SkeletonRows count={6} />

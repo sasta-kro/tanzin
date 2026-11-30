@@ -32,7 +32,7 @@ export function QueueList() {
             role="listitem"
             data-testid="queue-row"
             data-entry-uid={entry.uid}
-            className={`row-hover flex items-center gap-3 rounded-lg px-2 py-2 ${isCurrent ? 'bg-white/5' : ''}`}
+            className={`row-hover flex items-center gap-3 rounded-lg px-2 py-2 ${isCurrent ? 'bg-ink-800' : ''}`}
           >
             <span className="timecode w-6 text-right" aria-hidden>
               {isCurrent ? <PlayingIndicator /> : index + 1}
@@ -46,9 +46,6 @@ export function QueueList() {
               </p>
               <p className="truncate text-xs text-paper-dim">
                 {entry.track.artist}
-                {entry.track.album != null && entry.track.album.length > 0 ? (
-                  <span className="text-paper-faint"> from {entry.track.album}</span>
-                ) : null}
               </p>
             </div>
             <div className="flex items-center gap-0.5">

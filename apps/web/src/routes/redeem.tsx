@@ -39,7 +39,6 @@ export function RedeemPage() {
         <div className="mb-8 flex flex-col items-center gap-3">
           <BrandGlyph size={44} />
           <p className="wordmark text-3xl text-paper">Tanzin</p>
-          <p className="overline">Invitation redemption</p>
         </div>
         <div className="panel p-6">
           <h1 className="display mb-1 text-xl text-paper">Redeem an invitation</h1>

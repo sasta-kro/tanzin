@@ -1,5 +1,5 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { albumPagesQuery, albumListQuery, artistPagesQuery } from '../api/queries';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { albumPagesQuery, artistPagesQuery } from '../api/queries';
 import { AlbumCard, ArtistCard } from '../components/cards';
 import { EmptyState, ErrorState, SectionHeader, SkeletonGrid } from '../components/states';
 
@@ -24,36 +24,16 @@ function LoadMoreButton({
 }
 
 export function LibraryPage() {
-  const albumsRecent = useQuery({ ...albumListQuery('newest'), select: (albums) => albums.slice(0, 6) });
   const albumPages = useInfiniteQuery(albumPagesQuery('alphabetical'));
   const artistPages = useInfiniteQuery(artistPagesQuery());
 
-  const recent = albumsRecent.data ?? [];
   const albums = albumPages.data?.pages.flat() ?? [];
   const artists = artistPages.data?.pages.flat() ?? [];
   const artistArtworkByAlbum = new Map(albums.map((album) => [album.artistId ?? album.id, album.id]));
 
   return (
     <div className="space-y-10">
-      <header>
-        <p className="overline">Shared catalog</p>
-        <h1 className="display mt-1 text-3xl text-paper sm:text-4xl">Library</h1>
-        <p className="mt-2 max-w-xl text-sm text-paper-dim">
-          The collection shared by every listener, page by page. Start an album, queue single tracks and keep browsing
-          while playback continues.
-        </p>
-      </header>
-
-      {recent.length > 0 ? (
-        <section aria-labelledby="recent-heading">
-          <SectionHeader title="Recently added" id="recent-heading" />
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-            {recent.map((album) => (
-              <AlbumCard key={album.id} album={album} />
-            ))}
-          </div>
-        </section>
-      ) : null}
+      <h1 className="display text-3xl text-paper sm:text-4xl">Library</h1>
 
       <section aria-labelledby="albums-heading">
         <SectionHeader title="Albums" id="albums-heading" />

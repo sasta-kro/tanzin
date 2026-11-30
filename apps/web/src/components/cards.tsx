@@ -18,11 +18,27 @@ export function AlbumCard({ album }: { album: Album }) {
 
   return (
     <div className="cover-card relative" data-testid="album-card" data-album-id={album.id}>
-      <Link to="/albums/$albumId" params={{ albumId: album.id }} aria-label={`Open the album ${album.name}`}>
-        <div className="cover card-artwork aspect-square">
-          <Artwork opaqueId={album.id} alt={`Cover of ${album.name}`} size={300} className="h-full w-full" />
-        </div>
-        <p className="mt-3 truncate text-sm font-semibold text-paper">{album.name}</p>
+      <div className="album-card-media">
+        <Link className="block rounded-[10px]" to="/albums/$albumId" params={{ albumId: album.id }}
+          aria-label={`Open the album ${album.name}`}>
+          <div className="cover aspect-square">
+            <Artwork opaqueId={album.id} alt="" size={300} className="h-full w-full" />
+          </div>
+        </Link>
+        <button
+          type="button"
+          className="play-fab"
+          data-testid="album-card-play"
+          aria-label={label}
+          disabled={playState === 'loading'}
+          onClick={() => void play()}
+        >
+          <PlayIcon size={20} className={playState === 'loading' ? 'animate-pulse' : undefined} />
+        </button>
+      </div>
+      <Link to="/albums/$albumId" params={{ albumId: album.id }}
+        className="mt-2 block truncate text-sm font-semibold text-paper hover:underline" tabIndex={-1}>
+        {album.name}
       </Link>
       <p className="truncate text-xs text-paper-dim">
         {album.artistId != null ? (
@@ -39,16 +55,6 @@ export function AlbumCard({ album }: { album: Album }) {
           The album could not be loaded. Try again.
         </p>
       ) : null}
-      <button
-        type="button"
-        className="play-fab"
-        data-testid="album-card-play"
-        aria-label={label}
-        disabled={playState === 'loading'}
-        onClick={() => void play()}
-      >
-        <PlayIcon size={20} className={playState === 'loading' ? 'animate-pulse' : undefined} />
-      </button>
     </div>
   );
 }

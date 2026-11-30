@@ -44,7 +44,6 @@ export function ArtistPage({ artistId }: { artistId: string }) {
           <Artwork opaqueId={ownAlbums[0]?.id ?? artist.id} alt={`Portrait of ${artist.name}`} size={300} className="h-full w-full" />
         </div>
         <div className="text-center sm:text-left">
-          <p className="overline">Artist</p>
           <h1 className="display mt-1 text-4xl text-paper sm:text-5xl">{artist.name}</h1>
           <p className="mt-2 text-sm text-paper-dim">
             {ownAlbums.length > 0

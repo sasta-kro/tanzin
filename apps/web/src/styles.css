@@ -118,14 +118,6 @@ body {
   color: var(--muted);
 }
 
-.overline {
-  text-transform: uppercase;
-  letter-spacing: 0.16em;
-  font-size: 0.68rem;
-  font-weight: 600;
-  color: var(--muted);
-}
-
 /* --------------------------------------------------------------------------
  * Surfaces
  * ------------------------------------------------------------------------ */
@@ -138,13 +130,6 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-}
-
-.rule-brass {
-  height: 2px;
-  width: 44px;
-  background: linear-gradient(90deg, var(--focus), transparent);
-  border-radius: 1px;
 }
 
 /* --------------------------------------------------------------------------
@@ -256,7 +241,7 @@ input[type="range"].rail::-webkit-slider-runnable-track {
   background: linear-gradient(
     to right,
     var(--progress) var(--fill, 0%),
-    var(--border) var(--fill, 0%)
+    var(--rail, var(--border)) var(--fill, 0%)
   );
 }
 input[type="range"].rail::-webkit-slider-thumb {
@@ -279,7 +264,7 @@ input[type="range"].rail:focus-visible::-webkit-slider-thumb {
 input[type="range"].rail::-moz-range-track {
   height: 4px;
   border-radius: 2px;
-  background: var(--border);
+  background: var(--rail, var(--border));
 }
 input[type="range"].rail::-moz-range-progress {
   height: 4px;

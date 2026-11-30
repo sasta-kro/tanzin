@@ -47,7 +47,6 @@ export function AlbumPage({ albumId }: { albumId: string }) {
           <Artwork opaqueId={detail.id} alt={`Cover of ${detail.name}`} size={600} className="h-full w-full" />
         </div>
         <div className="min-w-0 text-center sm:text-left">
-          <p className="overline">Album</p>
           <h1 className="display mt-1 text-4xl text-paper sm:text-5xl" data-testid="album-title">
             {detail.name}
           </h1>
