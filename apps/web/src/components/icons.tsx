@@ -202,18 +202,15 @@ export function ErrorIcon({ size, className }: IconProps) {
   );
 }
 
-// Brand glyph: a provisional music note on ink, mirroring the favicon and
-// the stroke conventions used across the icon set. Final branding arrives
-// later.
+// Provisional music note used across both palettes.
 export function BrandGlyph({ size = 26, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden>
-      <rect width="64" height="64" rx="14" fill="#141823" />
-      <g stroke="#e3b269" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" fill="none">
-        <path d="M40 15v22.5" />
-        <path d="M40 15l9 2.5" />
+      <rect width="64" height="64" rx="20" fill="var(--chrome-progress)" />
+      <g stroke="var(--on-primary)" strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <path d="M32 21v22M32 21l11 4" />
       </g>
-      <circle cx="35.5" cy="39.5" r="5.5" fill="#f0cf8e" />
+      <circle cx="26" cy="43" r="7.5" fill="var(--on-primary)" />
     </svg>
   );
 }

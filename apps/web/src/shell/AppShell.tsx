@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, Outlet, useCanGoBack, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
@@ -7,6 +7,8 @@ import { meQuery } from '../api/queries';
 import { useSignOut } from '../session/session';
 import { BrandGlyph, LibraryIcon, LogoutIcon, QueueIcon, SearchIcon } from '../components/icons';
 import { PlayerBar } from '../components/PlayerBar';
+import { AppearanceToggle } from '../appearance/AppearanceControls';
+import { BackIcon, HomeIcon, SettingsIcon } from './icons';
 import type { User } from '../api/client/types.gen';
 
 // Global space toggles playback when focus rests on the browsing surface,
@@ -27,63 +29,40 @@ function useGlobalPlaybackKeys() {
   }, []);
 }
 
-function NavItem({
-  to,
-  label,
-  icon,
-  testid,
-  active,
-}: {
-  to: '/' | '/search' | '/queue';
-  label: string;
-  icon: React.ReactNode;
-  testid: string;
-  active: boolean;
-}) {
-  return (
-    <Link
-      to={to}
-      className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold transition ${
-        active ? 'bg-white/8 text-brass-300' : 'text-paper-dim hover:bg-white/5 hover:text-paper'
-      }`}
-      data-testid={testid}
-      aria-current={active ? 'page' : undefined}
-    >
-      {icon}
-      {label}
-    </Link>
-  );
-}
+const primaryNav = [
+  { to: '/', label: 'Home', icon: <HomeIcon />, testid: 'nav-home' },
+  { to: '/search', label: 'Search', icon: <SearchIcon size={20} />, testid: 'nav-search' },
+  { to: '/library', label: 'Library', icon: <LibraryIcon size={20} />, testid: 'nav-library' },
+] as const;
 
 function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: number; pathname: string }) {
   return (
-    <aside className="hidden w-60 shrink-0 flex-col border-r border-white/8 bg-ink-900/60 md:flex">
-      <div className="flex items-center gap-2.5 px-5 pb-5 pt-6">
-        <BrandGlyph size={30} />
-        <div>
-          <p className="wordmark text-lg leading-none text-paper">Tanzin</p>
-          <p className="overline mt-1">Private listening</p>
-        </div>
-      </div>
+    <aside className="listening-sidebar theme-chrome hidden w-52 shrink-0 flex-col md:flex lg:w-56">
+      <Link to="/" className="shell-brand">
+        <BrandGlyph size={34} />
+        <span className="wordmark">Tanzin</span>
+      </Link>
       <nav className="flex flex-col gap-1 px-3" aria-label="Catalog">
-        <NavItem to="/" label="Library" icon={<LibraryIcon />} testid="nav-library" active={pathname === '/'} />
-        <NavItem to="/search" label="Search" icon={<SearchIcon />} testid="nav-search" active={pathname === '/search'} />
-        <NavItem
-          to="/queue"
-          label={queueCount > 0 ? `Queue (${queueCount})` : 'Queue'}
-          icon={<QueueIcon />}
-          testid="nav-queue"
-          active={pathname === '/queue'}
-        />
+        {primaryNav.map(({ to, label, icon, testid }) => (
+          <Link key={to} to={to} className="sidebar-link" data-testid={testid}
+            aria-current={pathname === to ? 'page' : undefined}>
+            {icon}
+            {label}
+          </Link>
+        ))}
+        <Link to="/queue" className="sidebar-link" data-testid="nav-queue"
+          aria-current={pathname === '/queue' ? 'page' : undefined}>
+          <QueueIcon size={20} />
+          Queue
+          {queueCount > 0 ? <span className="sidebar-count">{queueCount}</span> : null}
+        </Link>
       </nav>
-      <div className="mt-auto border-t border-white/8 p-4">
-        <p className="truncate text-sm font-semibold text-paper" data-testid="sidebar-user-name">
-          {user.displayName}
-        </p>
-        <p className="truncate text-xs text-paper-faint">
-          {user.username} {user.role === 'admin' ? <span className="text-brass-300">admin</span> : null}
-        </p>
-        <SignOutButton className="btn btn-ghost mt-3 w-full justify-center gap-2 py-1.5 text-xs" testid="logout" />
+      <div className="sidebar-footer">
+        <AppearanceToggle />
+        <div className="sidebar-account">
+          <p className="truncate text-sm font-semibold text-paper" data-testid="sidebar-user-name">{user.displayName}</p>
+          <SignOutButton className="sidebar-signout" testid="logout" />
+        </div>
       </div>
     </aside>
   );
@@ -104,7 +83,7 @@ function SignOutButton({ className, testid, compact = false }: { className?: str
       ) : null}
       <button
         type="button"
-        className={compact ? 'icon-btn' : `btn btn-ghost mt-2 justify-center gap-2 py-1.5 text-xs ${className ?? ''}`}
+        className={compact ? 'icon-btn' : className ?? 'btn btn-ghost'}
         data-testid={testid}
         aria-label={compact ? label : undefined}
         disabled={signOutMutation.isPending}
@@ -119,28 +98,60 @@ function SignOutButton({ className, testid, compact = false }: { className?: str
 
 function BottomNav({ pathname }: { pathname: string }) {
   return (
-    <nav className="flex items-stretch border-t border-white/8 bg-ink-900/95 backdrop-blur md:hidden" aria-label="Primary">
-      {(
-        [
-          { to: '/', label: 'Library', icon: <LibraryIcon />, testid: 'nav-library' },
-          { to: '/search', label: 'Search', icon: <SearchIcon />, testid: 'nav-search' },
-          { to: '/queue', label: 'Queue', icon: <QueueIcon />, testid: 'nav-queue' },
-        ] as const
-      ).map((item) => (
-        <Link
-          key={item.to}
-          to={item.to}
-          className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[0.65rem] font-semibold ${
-            pathname === item.to ? 'text-brass-300' : 'text-paper-dim'
-          }`}
-          data-testid={item.testid}
-          aria-current={pathname === item.to ? 'page' : undefined}
-        >
-          {item.icon}
-          {item.label}
+    <nav className="bottom-nav flex items-stretch md:hidden" aria-label="Primary">
+      {primaryNav.map(({ to, label, icon, testid }) => (
+        <Link key={to} to={to} className="bottom-nav-link" data-testid={testid}
+          aria-current={pathname === to ? 'page' : undefined}>
+          {icon}
+          {label}
         </Link>
       ))}
     </nav>
+  );
+}
+
+function CatalogSearch() {
+  const navigate = useNavigate();
+  const [query, setQuery] = useState('');
+  return (
+    <form role="search" className="header-search" onSubmit={(event) => {
+      event.preventDefault();
+      void navigate({ to: '/search', search: query.trim() ? { q: query.trim() } : {} });
+    }}>
+      <SearchIcon size={19} />
+      <input
+        type="search"
+        aria-label="Search tracks, artists, and albums"
+        placeholder="Search tracks, artists, and albums"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+    </form>
+  );
+}
+
+function ListeningHeader({ pathname }: { pathname: string }) {
+  const router = useRouter();
+  const canGoBack = useCanGoBack();
+  return (
+    <header className="listening-header">
+      <Link to="/" className="shell-brand md:hidden">
+        <BrandGlyph size={30} />
+        <span className="wordmark">Tanzin</span>
+      </Link>
+      <button type="button" className="header-icon hidden md:inline-flex" aria-label="Go back"
+        disabled={!canGoBack} onClick={() => router.history.back()}>
+        <BackIcon />
+      </button>
+      {pathname !== '/search' ? <CatalogSearch /> : null}
+      <div className="ml-auto flex items-center gap-1">
+        <Link to="/settings" className="header-icon" aria-label="Settings" title="Settings"
+          aria-current={pathname === '/settings' ? 'page' : undefined} data-testid="nav-settings">
+          <SettingsIcon />
+        </Link>
+        <span className="md:hidden"><SignOutButton compact testid="logout-mobile" /></span>
+      </div>
+    </header>
   );
 }
 
@@ -187,15 +198,9 @@ export function AppShell() {
       <div className="flex min-h-0 flex-1">
         <Sidebar user={user} queueCount={queueCount} pathname={pathname} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex items-center gap-2 border-b border-white/8 bg-ink-900/60 px-4 py-3 md:hidden">
-            <BrandGlyph size={24} />
-            <p className="wordmark text-base text-paper">Tanzin</p>
-            <div className="ml-auto">
-              <SignOutButton compact testid="logout-mobile" />
-            </div>
-          </header>
+          <ListeningHeader pathname={pathname} />
           <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto" data-testid="main-scroll">
-            <div key={pathname} className="route-enter mx-auto w-full max-w-6xl px-4 pb-10 pt-6 sm:px-6">
+            <div key={pathname} className="route-enter listening-content">
               <Outlet />
             </div>
           </main>

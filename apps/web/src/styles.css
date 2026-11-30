@@ -1,11 +1,7 @@
 @import "tailwindcss";
 
-/*
- * Tanzin visual system: ink surfaces, warm paper text, a single brass
- * accent. Sugo carries display titles and the wordmark, Neo Sans Pro the UI
- * face (Medium for emphasized controls), tabular mono timecodes. All assets
- * are local so the strict CSP stays intact.
- */
+@import "./appearance/theme.css";
+@import "./appearance/listening.css";
 
 /* Owner-authorized faces, served same-origin with swap so text renders on
  * the fallback stack while the files load. */
@@ -33,37 +29,32 @@
   font-display: swap;
 }
 
+@theme inline {
+  --color-ink-950: var(--page);
+  --color-ink-900: var(--surface);
+  --color-ink-850: var(--surface);
+  --color-ink-800: var(--raised);
+  --color-ink-700: var(--hover);
+  --color-ink-600: var(--border);
+  --color-paper: var(--ink);
+  --color-paper-dim: var(--muted);
+  --color-paper-faint: var(--muted);
+  --color-brass-200: var(--link);
+  --color-brass-300: var(--link);
+  --color-brass-400: var(--link);
+  --color-brass-500: var(--focus);
+  --color-brass-600: var(--focus);
+  --color-sage-400: var(--success);
+  --color-clay-400: var(--danger);
+}
+
 @theme {
-  --color-ink-950: #0a0c10;
-  --color-ink-900: #10131a;
-  --color-ink-850: #141823;
-  --color-ink-800: #1a1f2c;
-  --color-ink-700: #232a3a;
-  --color-ink-600: #2e3648;
-
-  --color-paper: #f4efe4;
-  --color-paper-dim: #b3ab99;
-  --color-paper-faint: #7f7969;
-
-  --color-brass-200: #f6ddaa;
-  --color-brass-300: #f0cf8e;
-  --color-brass-400: #e3b269;
-  --color-brass-500: #d09a45;
-  --color-brass-600: #a1762e;
-
-  --color-sage-400: #93b89d;
-  --color-clay-400: #cd8068;
-
   --font-display: "Sugo", "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   --font-body: "Neo Sans Pro", Avenir Next, Avenir, Seravek, "Segoe UI", "Trebuchet MS", Verdana, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 
   --radius-cover: 10px;
   --radius-card: 14px;
-}
-
-:root {
-  color-scheme: dark;
 }
 
 html,
@@ -73,38 +64,33 @@ body,
 }
 
 body {
-  background-color: var(--color-ink-950);
-  /* Layered brass haze for depth without any external asset. */
-  background-image:
-    radial-gradient(1100px 480px at 85% -10%, rgba(227, 178, 105, 0.07), transparent 60%),
-    radial-gradient(900px 420px at -10% 110%, rgba(147, 184, 157, 0.05), transparent 55%);
-  color: var(--color-paper);
+  background-color: var(--page);
+  color: var(--ink);
   font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background: rgba(227, 178, 105, 0.35);
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
 }
 
 /* Visible focus everywhere. */
 :focus-visible {
-  outline: 2px solid var(--color-brass-400);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
   border-radius: 4px;
 }
 
-/* Scrollbars tuned for the dark surfaces. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-ink-600) transparent;
+  scrollbar-color: var(--border) transparent;
 }
 *::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 *::-webkit-scrollbar-thumb {
-  background: var(--color-ink-600);
+  background: var(--border);
   border-radius: 6px;
   border: 2px solid transparent;
   background-clip: padding-box;
@@ -129,7 +115,7 @@ body {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 0.72rem;
-  color: var(--color-paper-dim);
+  color: var(--muted);
 }
 
 .overline {
@@ -137,7 +123,7 @@ body {
   letter-spacing: 0.16em;
   font-size: 0.68rem;
   font-weight: 600;
-  color: var(--color-paper-faint);
+  color: var(--muted);
 }
 
 /* --------------------------------------------------------------------------
@@ -145,19 +131,19 @@ body {
  * ------------------------------------------------------------------------ */
 
 .hairline {
-  border-color: rgba(244, 239, 228, 0.08);
+  border-color: var(--border);
 }
 
 .panel {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0)) var(--color-ink-900);
-  border: 1px solid rgba(244, 239, 228, 0.08);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius-card);
 }
 
 .rule-brass {
   height: 2px;
   width: 44px;
-  background: linear-gradient(90deg, var(--color-brass-400), transparent);
+  background: linear-gradient(90deg, var(--focus), transparent);
   border-radius: 1px;
 }
 
@@ -181,19 +167,19 @@ body {
   transform: translateY(1px);
 }
 .btn-brass {
-  background: var(--color-brass-400);
-  color: #191307;
+  background: var(--primary);
+  color: var(--on-primary);
 }
 .btn-brass:hover {
-  background: var(--color-brass-300);
+  background: var(--primary-hover);
 }
 .btn-ghost {
-  border: 1px solid rgba(244, 239, 228, 0.16);
-  color: var(--color-paper);
+  border: 1px solid var(--border);
+  color: var(--ink);
   background: transparent;
 }
 .btn-ghost:hover {
-  background: var(--color-ink-800);
+  background: var(--raised);
 }
 .btn:disabled {
   opacity: 0.55;
@@ -207,16 +193,16 @@ body {
   width: 2.25rem;
   height: 2.25rem;
   border-radius: 999px;
-  color: var(--color-paper-dim);
+  color: var(--muted);
   transition: color 120ms ease, background-color 120ms ease;
 }
 .icon-btn:hover {
-  color: var(--color-paper);
-  background: var(--color-ink-800);
+  color: var(--ink);
+  background: var(--raised);
 }
 .icon-btn[aria-pressed="true"],
 .icon-btn[data-active="true"] {
-  color: var(--color-brass-400);
+  color: var(--focus);
 }
 .icon-btn:disabled {
   opacity: 0.4;
@@ -227,30 +213,30 @@ body {
   display: block;
   font-size: 0.8rem;
   font-weight: 600;
-  color: var(--color-paper-dim);
+  color: var(--muted);
   margin-bottom: 0.4rem;
 }
 
 .field-input {
   width: 100%;
-  background: var(--color-ink-950);
-  border: 1px solid rgba(244, 239, 228, 0.14);
+  background: var(--page);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 0.65rem 0.85rem;
-  color: var(--color-paper);
+  color: var(--ink);
   font-size: 0.95rem;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 .field-input::placeholder {
-  color: var(--color-paper-faint);
+  color: var(--muted);
 }
 .field-input:hover {
-  border-color: rgba(244, 239, 228, 0.22);
+  border-color: var(--muted);
 }
 .field-input:focus {
   outline: none;
-  border-color: var(--color-brass-400);
-  box-shadow: 0 0 0 3px rgba(227, 178, 105, 0.18);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent);
 }
 
 /* Seek and volume rails. The fill percentage is a local style variable set
@@ -269,8 +255,8 @@ input[type="range"].rail::-webkit-slider-runnable-track {
   border-radius: 2px;
   background: linear-gradient(
     to right,
-    var(--color-brass-400) var(--fill, 0%),
-    rgba(244, 239, 228, 0.14) var(--fill, 0%)
+    var(--progress) var(--fill, 0%),
+    var(--border) var(--fill, 0%)
   );
 }
 input[type="range"].rail::-webkit-slider-thumb {
@@ -280,31 +266,31 @@ input[type="range"].rail::-webkit-slider-thumb {
   height: 12px;
   margin-top: -4px;
   border-radius: 999px;
-  background: var(--color-paper);
+  background: var(--ink);
   border: none;
-  box-shadow: 0 0 0 1px rgba(10, 12, 16, 0.6);
+  box-shadow: 0 0 0 1px var(--border);
   transition: transform 100ms ease;
 }
 input[type="range"].rail:hover::-webkit-slider-thumb,
 input[type="range"].rail:focus-visible::-webkit-slider-thumb {
   transform: scale(1.25);
-  background: var(--color-brass-200);
+  background: var(--primary-hover);
 }
 input[type="range"].rail::-moz-range-track {
   height: 4px;
   border-radius: 2px;
-  background: rgba(244, 239, 228, 0.14);
+  background: var(--border);
 }
 input[type="range"].rail::-moz-range-progress {
   height: 4px;
   border-radius: 2px;
-  background: var(--color-brass-400);
+  background: var(--progress);
 }
 input[type="range"].rail::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border-radius: 999px;
-  background: var(--color-paper);
+  background: var(--ink);
   border: none;
 }
 
@@ -314,10 +300,10 @@ input[type="range"].rail::-moz-range-thumb {
 
 .cover {
   border-radius: var(--radius-cover);
-  background: var(--color-ink-800);
-  border: 1px solid rgba(244, 239, 228, 0.09);
+  background: var(--raised);
+  border: 1px solid var(--border);
   overflow: hidden;
-  box-shadow: 0 10px 30px rgba(4, 5, 8, 0.45);
+  box-shadow: 0 3px 10px var(--shadow);
 }
 .cover img {
   width: 100%;
@@ -333,7 +319,7 @@ input[type="range"].rail::-moz-range-thumb {
 }
 .cover-card:hover {
   transform: translateY(-2px);
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--hover);
 }
 
 .play-fab {
@@ -346,12 +332,12 @@ input[type="range"].rail::-moz-range-thumb {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--color-brass-400);
-  color: #191307;
+  background: var(--primary);
+  color: var(--on-primary);
   opacity: 0;
   transform: translateY(4px);
   transition: opacity 140ms ease, transform 140ms ease;
-  box-shadow: 0 6px 18px rgba(4, 5, 8, 0.5);
+  box-shadow: 0 3px 10px var(--shadow);
 }
 .cover-card:hover .play-fab,
 .cover-card:focus-within .play-fab {
@@ -366,7 +352,7 @@ input[type="range"].rail::-moz-range-thumb {
 }
 
 .row-hover:hover {
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--hover);
 }
 
 /* --------------------------------------------------------------------------
@@ -376,7 +362,7 @@ input[type="range"].rail::-moz-range-thumb {
 .skeleton {
   position: relative;
   overflow: hidden;
-  background: var(--color-ink-800);
+  background: var(--raised);
   border-radius: 8px;
 }
 .skeleton::after {
@@ -418,7 +404,7 @@ input[type="range"].rail::-moz-range-thumb {
 .eq span {
   width: 3px;
   border-radius: 1px;
-  background: var(--color-brass-400);
+  background: var(--focus);
   animation: eq-bar 1.1s ease-in-out infinite;
 }
 .eq span:nth-child(1) {

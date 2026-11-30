@@ -16,6 +16,8 @@ import { SearchPage } from './routes/search';
 import { ArtistPage } from './routes/artist';
 import { AlbumPage } from './routes/album';
 import { NowPlayingPage } from './routes/queue';
+import { HomePage } from './routes/home';
+import { SettingsPage } from './routes/settings';
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -72,10 +74,22 @@ const protectedRoute = createRoute({
   component: AppShell,
 });
 
-const libraryRoute = createRoute({
+const homeRoute = createRoute({
   getParentRoute: () => protectedRoute,
   path: '/',
+  component: HomePage,
+});
+
+const libraryRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/library',
   component: LibraryPage,
+});
+
+const settingsRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/settings',
+  component: SettingsPage,
 });
 
 const searchSearch = (search: Record<string, unknown>): { q?: string } => ({
@@ -119,11 +133,13 @@ const queueRoute = createRoute({
 // Each addChildren call returns the parent with its children registered in
 // the types the router depends on; the bare routes lose that registration.
 const protectedTree = protectedRoute.addChildren([
+  homeRoute,
   libraryRoute,
   searchRoute,
   artistRoute,
   albumRoute,
   queueRoute,
+  settingsRoute,
 ]);
 const routeTree = rootRoute.addChildren([loginRoute, redeemRoute, protectedTree]);
 

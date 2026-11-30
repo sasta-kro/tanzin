@@ -27,7 +27,7 @@ export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?
       aria-label={playing ? 'Pause' : 'Play'}
       disabled={!hasQueue}
       onClick={() => player.togglePlayPause()}
-      className={`${box} flex items-center justify-center rounded-full bg-brass-400 text-[#191307] transition hover:bg-brass-300 disabled:opacity-40 disabled:hover:bg-brass-400`}
+      className={`${box} play-pause`}
     >
       {playing ? <PauseIcon size={glyph} /> : <PlayIcon size={glyph} />}
     </button>
@@ -146,7 +146,7 @@ export function VolumeControl() {
       </button>
       <input
         type="range"
-        className="rail w-24"
+        className="rail volume-rail w-24"
         data-testid="volume"
         min={0}
         max={1}

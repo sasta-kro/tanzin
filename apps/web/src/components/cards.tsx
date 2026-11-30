@@ -1,38 +1,13 @@
-import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { useQueryClient } from '@tanstack/react-query';
-import { player } from '../player/controller';
-import { trackFromApi } from '../player/queue';
-import { albumDetailQuery } from '../api/queries';
 import type { Album, Artist } from '../api/client/types.gen';
+import { useAlbumPlayback } from '../player/useAlbumPlayback';
 import { Artwork } from './Artwork';
 import { PlayIcon } from './icons';
-
-type CardPlayState = 'idle' | 'loading' | 'error';
 
 // Album card: the cover navigates, the artist reference is its own sibling
 // link, and the play action loads the album detail before starting playback.
 export function AlbumCard({ album }: { album: Album }) {
-  const queryClient = useQueryClient();
-  const [playState, setPlayState] = useState<CardPlayState>('idle');
-
-  const startAlbum = () => {
-    if (playState === 'loading') return;
-    setPlayState('loading');
-    void queryClient
-      .fetchQuery(albumDetailQuery(album.id))
-      .then((detail) => {
-        if (detail == null || detail.tracks.length === 0) {
-          setPlayState('error');
-          return;
-        }
-        player.playTrackList(detail.tracks.map(trackFromApi), 0);
-        setPlayState('idle');
-      })
-      .catch(() => {
-        setPlayState('error');
-      });
-  };
+  const { status: playState, play } = useAlbumPlayback(album.id);
 
   const label =
     playState === 'loading'
@@ -44,7 +19,7 @@ export function AlbumCard({ album }: { album: Album }) {
   return (
     <div className="cover-card relative" data-testid="album-card" data-album-id={album.id}>
       <Link to="/albums/$albumId" params={{ albumId: album.id }} aria-label={`Open the album ${album.name}`}>
-        <div className="cover aspect-square">
+        <div className="cover card-artwork aspect-square">
           <Artwork opaqueId={album.id} alt={`Cover of ${album.name}`} size={300} className="h-full w-full" />
         </div>
         <p className="mt-3 truncate text-sm font-semibold text-paper">{album.name}</p>
@@ -70,7 +45,7 @@ export function AlbumCard({ album }: { album: Album }) {
         data-testid="album-card-play"
         aria-label={label}
         disabled={playState === 'loading'}
-        onClick={startAlbum}
+        onClick={() => void play()}
       >
         <PlayIcon size={20} className={playState === 'loading' ? 'animate-pulse' : undefined} />
       </button>

@@ -40,10 +40,10 @@ export function Artwork({ opaqueId, alt, size = 300, className }: ArtworkProps) 
 function ArtworkFallbackGlyph() {
   return (
     <svg width="42%" height="42%" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <rect x="3" y="4" width="18" height="16" rx="3" stroke="rgba(244,239,228,0.18)" />
-      <circle cx="9.5" cy="14.5" r="1.8" fill="rgba(227,178,105,0.7)" />
-      <path d="M11.3 14.5V8.2l5.2-1.2v6" stroke="rgba(227,178,105,0.7)" strokeWidth="1.4" />
-      <circle cx="16.5" cy="13" r="1.6" fill="rgba(227,178,105,0.7)" />
+      <rect x="3" y="4" width="18" height="16" rx="3" stroke="var(--border)" />
+      <circle cx="9.5" cy="14.5" r="1.8" fill="var(--link)" />
+      <path d="M11.3 14.5V8.2l5.2-1.2v6" stroke="var(--link)" strokeWidth="1.4" />
+      <circle cx="16.5" cy="13" r="1.6" fill="var(--link)" />
     </svg>
   );
 }

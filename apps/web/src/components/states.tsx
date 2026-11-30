@@ -3,13 +3,10 @@ import { ErrorIcon } from './icons';
 
 export function SectionHeader({ title, action, id }: { title: string; action?: ReactNode; id?: string }) {
   return (
-    <div className="mb-4 flex items-end justify-between gap-4">
-      <div>
-        <h2 id={id} className="display text-xl text-paper sm:text-2xl">
-          {title}
-        </h2>
-        <div className="rule-brass mt-2" />
-      </div>
+    <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <h2 id={id} className="text-lg font-semibold text-paper sm:text-2xl">
+        {title}
+      </h2>
       {action}
     </div>
   );

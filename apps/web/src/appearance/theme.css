@@ -1,0 +1,195 @@
+:root {
+  --page: #f5f0e2;
+  --surface: #fff8ee;
+  --raised: #f1e3df;
+  --hover: #ebdad8;
+  --border: #d6c4bf;
+  --ink: #291e24;
+  --muted: #5e4a53;
+  --link: #8b3b57;
+  --focus: #9b4563;
+  --primary: #e8a6b8;
+  --primary-hover: #f3bdca;
+  --on-primary: #321c26;
+  --progress: #a44165;
+  --gold: #c9b56c;
+  --danger: #993e36;
+  --success: #376349;
+  --chrome: #2d2228;
+  --chrome-raised: #3c2b32;
+  --chrome-hover: #4e3640;
+  --chrome-ink: #fff6ed;
+  --chrome-muted: #dfc8cd;
+  --chrome-border: #634a55;
+  --chrome-focus: #ffd8e5;
+  --chrome-progress: #e8a6b8;
+  --chrome-selected: #e8a6b8;
+  --chrome-on-selected: #321c26;
+  --chrome-danger: #ffbbad;
+  --hero-base: #f2cfd8;
+  --hero-scrim: #f6dce1;
+  --hero-tint: #efbac960;
+  --hero-ink: #332129;
+  --shadow: #3d21381d;
+  color-scheme: light;
+}
+
+:root[data-palette='lavender'] {
+  --page: #f7f2e4;
+  --surface: #fff9ef;
+  --raised: #ece2f2;
+  --hover: #e8d9ed;
+  --border: #d7c5de;
+  --ink: #2b2234;
+  --muted: #584963;
+  --link: #694180;
+  --focus: #774892;
+  --primary: #c9b7e8;
+  --primary-hover: #e6ddf4;
+  --on-primary: #2e203a;
+  --progress: #805197;
+  --gold: #f0e0a3;
+  --chrome: #2b2234;
+  --chrome-raised: #3a2c43;
+  --chrome-hover: #4d3958;
+  --chrome-ink: #fff6f8;
+  --chrome-muted: #e0cce7;
+  --chrome-border: #634e71;
+  --chrome-focus: #e6ddf4;
+  --chrome-progress: #d8b5ef;
+  --chrome-selected: #d7b9ec;
+  --chrome-on-selected: #2e203a;
+  --hero-base: #e6ddf4;
+  --hero-scrim: #ebdff0;
+  --hero-tint: #d5c1e755;
+  --hero-ink: #2e203a;
+}
+
+:root[data-mode='dark'] {
+  --page: #241f24;
+  --surface: #30242b;
+  --raised: #3d2c35;
+  --hover: #47303b;
+  --border: #59434d;
+  --ink: #fff5ef;
+  --muted: #dcc3ca;
+  --link: #f3afc5;
+  --focus: #fac2d7;
+  --progress: #e8a6b8;
+  --danger: #ffbbad;
+  --success: #add7b6;
+  --chrome: #241b20;
+  --chrome-raised: #33232c;
+  --chrome-hover: #4e3643;
+  --chrome-selected: #824c62;
+  --chrome-on-selected: #fff5ef;
+  --hero-base: #593a48;
+  --hero-scrim: #563745;
+  --hero-tint: #59344935;
+  --hero-ink: #fff8f0;
+  --shadow: #0d071c40;
+  color-scheme: dark;
+}
+
+:root[data-palette='lavender'][data-mode='dark'] {
+  --page: #231b29;
+  --surface: #302437;
+  --raised: #402f48;
+  --hover: #493652;
+  --border: #584764;
+  --ink: #fff5fb;
+  --muted: #e2cce9;
+  --link: #e0bbf4;
+  --focus: #e7c2ff;
+  --primary: #f0e0a3;
+  --primary-hover: #fff0ba;
+  --on-primary: #272031;
+  --progress: #d8b5ef;
+  --chrome: #261d2d;
+  --chrome-raised: #36283f;
+  --chrome-hover: #493555;
+  --chrome-selected: #d7b9ec;
+  --chrome-on-selected: #2e203a;
+  --hero-base: #47345c;
+  --hero-scrim: #49375f;
+  --hero-tint: #563b7138;
+}
+
+.theme-chrome {
+  --surface: var(--chrome-raised);
+  --raised: var(--chrome-raised);
+  --hover: var(--chrome-hover);
+  --border: var(--chrome-border);
+  --ink: var(--chrome-ink);
+  --muted: var(--chrome-muted);
+  --link: var(--chrome-progress);
+  --focus: var(--chrome-focus);
+  --progress: var(--chrome-progress);
+  --danger: var(--chrome-danger);
+  background: var(--chrome);
+  color: var(--chrome-ink);
+}
+
+.palette-option,
+.mode-option {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.palette-option {
+  min-height: 5.25rem;
+  padding: 0.85rem;
+  border-radius: 0.85rem;
+}
+
+.mode-option {
+  min-height: 2.75rem;
+  padding: 0.55rem 0.9rem;
+  border-radius: 999px;
+}
+
+.palette-option:hover,
+.mode-option:hover {
+  background: var(--hover);
+}
+
+.palette-option:has(:checked),
+.mode-option:has(:checked) {
+  border-color: var(--focus);
+  background: var(--raised);
+}
+
+.palette-option input,
+.mode-option input {
+  accent-color: var(--focus);
+}
+
+.palette-sample {
+  display: grid;
+  width: 2.35rem;
+  height: 2.35rem;
+  place-items: end;
+  border-radius: 50%;
+  background: #e8a6b8;
+  flex: none;
+}
+
+.palette-sample span {
+  width: 45%;
+  height: 45%;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: #c9b56c;
+}
+
+[data-swatch='lavender'] .palette-sample {
+  background: #c9b7e8;
+}
+
+[data-swatch='lavender'] .palette-sample span {
+  background: #f0e0a3;
+}

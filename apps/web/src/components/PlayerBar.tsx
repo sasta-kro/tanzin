@@ -3,8 +3,8 @@ import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import type { PlaybackStatus } from '../player/store';
 import { Artwork } from './Artwork';
-import { SeekBar, TransportControls, VolumeControl } from './controls';
-import { QueueIcon } from './icons';
+import { PlayPauseButton, SeekBar, TransportControls, VolumeControl } from './controls';
+import { NextIcon, QueueIcon } from './icons';
 
 const STATUS_TEXT: Record<PlaybackStatus, string> = {
   idle: 'Nothing playing',
@@ -41,6 +41,13 @@ function PlaybackError() {
   );
 }
 
+function CompactProgress() {
+  const position = playerStore((state) => state.positionMs);
+  const duration = playerStore((state) => state.durationMs);
+  const fill = duration > 0 ? Math.min(100, position / duration * 100) : 0;
+  return <div className="compact-progress" aria-hidden="true"><span style={{ ['--fill' as string]: `${fill}%` }} /></div>;
+}
+
 // Persistent player. One bar in the DOM on desktop, a compact strip on
 // mobile; the single audio element underneath is shared by both.
 export function PlayerBar() {
@@ -48,10 +55,10 @@ export function PlayerBar() {
   if (entry == null) return null;
 
   return (
-    <div className="border-t border-white/8 bg-ink-900/95 backdrop-blur" data-testid="player-bar">
+    <div className="player-dock theme-chrome" data-testid="player-bar">
       <PlaybackError />
-      <div className="hidden items-center gap-4 px-4 py-2 md:flex" data-testid="player-bar-desktop">
-        <div className="flex min-w-0 items-center gap-3" style={{ flexBasis: '26%' }}>
+      <div className="hidden grid-cols-[1fr_minmax(18rem,2fr)_1fr] items-center gap-3 px-5 py-2.5 md:grid" data-testid="player-bar-desktop">
+        <div className="flex min-w-0 items-center gap-3">
           <div className="cover h-12 w-12 shrink-0">
             <Artwork opaqueId={entry.track.albumId ?? entry.track.id} alt="" size={96} className="h-full w-full" />
           </div>
@@ -59,16 +66,15 @@ export function PlayerBar() {
             <p className="truncate text-sm font-semibold text-paper">{entry.track.title}</p>
             <p className="truncate text-xs text-paper-dim">
               {entry.track.artist}
-              {entry.track.album != null ? <span className="text-paper-faint"> from {entry.track.album}</span> : null}
             </p>
           </div>
           <span className="sr-only" data-testid="player-status">{STATUS_TEXT[status]}</span>
         </div>
-        <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
+        <div className="mx-auto flex w-full max-w-xl min-w-0 flex-col items-center">
           <TransportControls />
           <SeekBar testid="seek" />
         </div>
-        <div className="flex items-center justify-end gap-2" style={{ flexBasis: '26%' }}>
+        <div className="flex items-center justify-end gap-2">
           <Link
             to="/queue"
             className="icon-btn"
@@ -82,7 +88,8 @@ export function PlayerBar() {
         </div>
       </div>
 
-      <div className="flex items-center gap-1 px-3 py-2 md:hidden" data-testid="compact-player">
+      <div className="compact-dock md:hidden">
+        <div className="flex items-center gap-1 px-2 py-1" data-testid="compact-player">
         <Link
           to="/queue"
           className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1 pr-1"
@@ -96,36 +103,18 @@ export function PlayerBar() {
             <span className="block truncate text-xs text-paper-dim">{entry.track.artist}</span>
           </span>
         </Link>
-        <button
-          type="button"
-          data-testid="play-pause-compact"
-          aria-label={status === 'playing' || status === 'loading' || status === 'buffering' ? 'Pause' : 'Play'}
-          onClick={() => player.togglePlayPause()}
-          className="icon-btn text-paper"
-        >
-          {status === 'playing' || status === 'loading' || status === 'buffering' ? (
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-              <rect x="7" y="5" width="3.6" height="14" rx="1.2" />
-              <rect x="13.4" y="5" width="3.6" height="14" rx="1.2" />
-            </svg>
-          ) : (
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-              <path d="M8 5.5v13a.6.6 0 0 0 .92.5l10-6.5a.6.6 0 0 0 0-1L8.92 5A.6.6 0 0 0 8 5.5Z" />
-            </svg>
-          )}
-        </button>
+        <PlayPauseButton testid="play-pause-compact" />
         <button
           type="button"
           data-testid="next-compact"
           aria-label="Next track"
           onClick={() => player.next()}
-          className="icon-btn text-paper-dim"
+          className="icon-btn h-11 w-11 shrink-0"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-            <path d="M5 6.7v10.6a.6.6 0 0 0 .93.5l8-5.3a.6.6 0 0 0 0-1l-8-5.3A.6.6 0 0 0 5 6.7Z" />
-            <rect x="16.4" y="5.5" width="2.6" height="13" rx="1.1" />
-          </svg>
+          <NextIcon size={18} />
         </button>
+        </div>
+        <CompactProgress />
       </div>
       {error != null && status === 'error' ? (
         <span className="sr-only" role="status">{error}</span>
