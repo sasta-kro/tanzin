@@ -26,6 +26,9 @@ export const th = {
     catalogRegion: 'แคตตาล็อก',
     libraryRegion: 'คลังส่วนตัว',
     primaryRegion: 'หลัก',
+    collapse: 'ย่อแถบนำทาง',
+    expand: 'ขยายแถบนำทาง',
+    resize: 'ปรับขนาดแถบนำทาง',
   },
   shell: {
     settings: 'การตั้งค่า',
@@ -37,6 +40,7 @@ export const th = {
     nextTrack: 'เพลงถัดไป',
     signOut: 'ออกจากระบบ',
     signingOut: 'กำลังออกจากระบบ',
+    dividerHint: 'ลาก หรือใช้ปุ่มลูกศรซ้ายและขวาเพื่อปรับขนาด',
   },
   login: {
     heading: 'เข้าสู่ระบบ',
@@ -283,6 +287,13 @@ export const th = {
   lyrics: {
     title: 'เนื้อเพลง',
     returnToCurrent: 'กลับไปยังบรรทัดปัจจุบัน',
+    openInNowPlaying: 'ดูเนื้อเพลงในหน้ากำลังเล่น',
+    close: 'ปิดเนื้อเพลง',
+    resize: 'ปรับขนาดแผงเนื้อเพลง',
+    loading: 'กำลังโหลดเนื้อเพลง',
+    unavailable: 'เนื้อเพลงไม่พร้อมใช้งานในขณะนี้',
+    empty: 'เพลงนี้ยังไม่มีเนื้อเพลง',
+    jump: 'แสดงเนื้อเพลง',
   },
   tracks: {
     region: 'เพลง',

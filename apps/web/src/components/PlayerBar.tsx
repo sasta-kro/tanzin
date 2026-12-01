@@ -8,7 +8,8 @@ import { trackDeliveryQuery } from '../api/queries';
 import { supportedSourceFormats } from '../player/capabilities';
 import { Artwork } from './Artwork';
 import { PlayPauseButton, SeekBar, TransportControls, VolumeControl } from './controls';
-import { NextIcon, QueueIcon } from './icons';
+import { TrackLikeButton } from './TrackLikeButton';
+import { LyricsIcon, NextIcon, QueueIcon } from './icons';
 
 const STATUS_KEYS: Record<PlaybackStatus, string> = {
   idle: 'player.nothingPlaying',
@@ -73,8 +74,16 @@ function CompactProgress() {
 }
 
 // Persistent player. One bar in the DOM on desktop, a compact strip on
-// mobile; the single audio element underneath is shared by both.
-export function PlayerBar() {
+// mobile; the single audio element underneath is shared by both. The dock
+// also carries the browsing lyrics toggle and the current-track like, both
+// of which stay reachable on every route that shows the dock.
+export function PlayerBar({
+  lyricsPane,
+}: {
+  // When the viewport fits the browsing pane the control toggles it;
+  // otherwise it hands off to the inline Now Playing lyrics.
+  lyricsPane?: { available: boolean; open: boolean; onToggle: () => void };
+}) {
   const { t } = useTranslation();
   const { entry, status } = useNowPlaying();
   if (entry == null) return null;
@@ -83,7 +92,7 @@ export function PlayerBar() {
     <div className="player-dock theme-chrome" data-testid="player-bar">
       <PlaybackError />
       <div className="hidden grid-cols-[1fr_minmax(18rem,2fr)_1fr] items-center gap-3 px-5 py-2.5 md:grid" data-testid="player-bar-desktop">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 items-center gap-2">
           <div className="cover h-12 w-12 shrink-0">
             <Artwork opaqueId={entry.track.albumId ?? entry.track.id} alt="" size={96} className="h-full w-full" />
           </div>
@@ -93,6 +102,7 @@ export function PlayerBar() {
               {entry.track.artist}
             </p>
           </div>
+          <TrackLikeButton track={entry.track} size={16} />
           <span className="sr-only" data-testid="player-status">{t(STATUS_KEYS[status])}</span>
         </div>
         <div className="mx-auto flex w-full max-w-xl min-w-0 flex-col items-center">
@@ -100,6 +110,29 @@ export function PlayerBar() {
           <SeekBar testid="seek" />
         </div>
         <div className="flex items-center justify-end gap-2">
+          {lyricsPane != null && lyricsPane.available ? (
+            <button
+              type="button"
+              className="icon-btn"
+              data-testid="lyrics-toggle"
+              aria-pressed={lyricsPane.open}
+              aria-label={t('lyrics.title')}
+              title={t('lyrics.title')}
+              onClick={lyricsPane.onToggle}
+            >
+              <LyricsIcon />
+            </button>
+          ) : (
+            <Link
+              to="/queue"
+              className="icon-btn"
+              data-testid="lyrics-in-now-playing"
+              aria-label={t('lyrics.openInNowPlaying')}
+              title={t('lyrics.openInNowPlaying')}
+            >
+              <LyricsIcon />
+            </Link>
+          )}
           <Link
             to="/queue"
             className="icon-btn"

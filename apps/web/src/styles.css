@@ -500,3 +500,12 @@ input[type="range"].rail::-moz-range-thumb {
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
+
+/* The way back to the current line rides above the scrolling text. */
+.lyrics-return {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  background: var(--surface);
+}

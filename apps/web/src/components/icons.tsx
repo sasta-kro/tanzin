@@ -282,3 +282,40 @@ export function PencilIcon({ size, className }: IconProps) {
     </svg>
   );
 }
+
+export function LyricsIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M4 5.5h16v10.5H10l-4.5 3.2v-3.2H4Z" />
+      <path d="M7.5 9h9" />
+      <path d="M7.5 12h6" />
+    </svg>
+  );
+}
+
+export function CloseIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="m6 6 12 12" />
+      <path d="m18 6-12 12" />
+    </svg>
+  );
+}
+
+export function ChevronsLeftIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="m11.5 7.5-4.5 4.5 4.5 4.5" />
+      <path d="m17.5 7.5-4.5 4.5 4.5 4.5" />
+    </svg>
+  );
+}
+
+export function ChevronsRightIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="m12.5 7.5 4.5 4.5-4.5 4.5" />
+      <path d="m6.5 7.5 4.5 4.5-4.5 4.5" />
+    </svg>
+  );
+}

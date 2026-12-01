@@ -26,6 +26,9 @@ export const en = {
     catalogRegion: 'Catalog',
     libraryRegion: 'Personal library',
     primaryRegion: 'Primary',
+    collapse: 'Collapse navigation',
+    expand: 'Expand navigation',
+    resize: 'Resize navigation',
   },
   shell: {
     settings: 'Settings',
@@ -37,6 +40,7 @@ export const en = {
     nextTrack: 'Next track',
     signOut: 'Sign out',
     signingOut: 'Signing out',
+    dividerHint: 'Drag or use the left and right arrow keys to resize',
   },
   login: {
     heading: 'Sign in',
@@ -292,6 +296,13 @@ export const en = {
   lyrics: {
     title: 'Lyrics',
     returnToCurrent: 'Return to current line',
+    openInNowPlaying: 'Show lyrics in now playing',
+    close: 'Close lyrics',
+    resize: 'Resize lyrics pane',
+    loading: 'Loading lyrics',
+    unavailable: 'Lyrics are unavailable right now.',
+    empty: 'This track has no lyrics yet.',
+    jump: 'Show lyrics',
   },
   tracks: {
     region: 'Tracks',

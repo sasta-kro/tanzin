@@ -25,7 +25,7 @@
   padding: 0.45rem 0.8rem;
   border-radius: 0.7rem;
   color: var(--ink);
-  font-size: 0.93rem;
+  font-size: 0.95rem;
   font-weight: 500;
   text-align: left;
 }
@@ -43,7 +43,7 @@
 
 .sidebar-count {
   margin-inline-start: auto;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
 }
 
 .sidebar-footer {
@@ -395,4 +395,105 @@ a.header-icon {
     margin: 0 0.65rem 0.35rem;
     background: transparent;
   }
+}
+
+/* --------------------------------------------------------------------------
+ * Resizable panes and the collapsed navigation rail
+ * ------------------------------------------------------------------------ */
+
+/* A visible resize handle between two panes. The handle overlaps the pane
+ * edges by a quarter rem each side so it adds no layout width; the centered
+ * line is always visible and strengthens on hover and keyboard focus. */
+.pane-divider {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  width: 0.5rem;
+  margin-inline: -0.25rem;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.pane-divider::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: var(--border);
+  transition: background-color 120ms ease, height 120ms ease;
+}
+
+.pane-divider:hover::after,
+.pane-divider:focus-visible::after {
+  background: var(--focus);
+}
+
+.pane-divider:focus-visible {
+  outline: none;
+}
+
+.pane-divider:focus-visible::after {
+  width: 3px;
+  top: 25%;
+  bottom: 25%;
+}
+
+/* Collapsed navigation rail: icons stay centered with their translated
+ * accessible names carried by aria-label and title. */
+.sidebar-rail .shell-brand {
+  margin: 1.4rem auto 1.35rem;
+}
+
+.sidebar-rail nav {
+  padding-inline: 0.4rem;
+}
+
+.sidebar-rail .sidebar-link {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.sidebar-link {
+  position: relative;
+}
+
+.sidebar-count-rail {
+  position: absolute;
+  top: 0.3rem;
+  right: 0.55rem;
+  min-width: 0.95rem;
+  padding-inline: 0.2rem;
+  border-radius: 999px;
+  background: var(--chrome-selected);
+  color: var(--chrome-on-selected);
+  font-size: 0.62rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.sidebar-footer .icon-btn {
+  align-self: center;
+}
+
+/* The sign-out control wraps its button (and pending/error note) in a span,
+ * so the rail centers that wrapper instead. */
+.sidebar-rail .sidebar-footer > span {
+  align-self: center;
+}
+
+/* Browsing lyrics pane: chrome surface beside the content area. The body
+ * flexes with the pane height; the shared lyric scroll viewport does the
+ * rest. */
+.lyrics-pane {
+  border-left: 1px solid var(--border);
+}
+
+.lyrics-pane-body {
+  overflow: hidden;
 }

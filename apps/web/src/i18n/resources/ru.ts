@@ -26,6 +26,9 @@ export const ru = {
     catalogRegion: 'Каталог',
     libraryRegion: 'Личная библиотека',
     primaryRegion: 'Основная',
+    collapse: 'Свернуть навигацию',
+    expand: 'Развернуть навигацию',
+    resize: 'Изменить размер навигации',
   },
   shell: {
     settings: 'Настройки',
@@ -37,6 +40,7 @@ export const ru = {
     nextTrack: 'Следующий трек',
     signOut: 'Выйти',
     signingOut: 'Выход',
+    dividerHint: 'Потяните или используйте стрелки влево и вправо, чтобы изменить размер',
   },
   login: {
     heading: 'Вход',
@@ -309,6 +313,13 @@ export const ru = {
   lyrics: {
     title: 'Текст песни',
     returnToCurrent: 'Вернуться к текущей строке',
+    openInNowPlaying: 'Открыть текст песни в разделе «Сейчас играет»',
+    close: 'Закрыть текст песни',
+    resize: 'Изменить размер панели текста песни',
+    loading: 'Загрузка текста песни',
+    unavailable: 'Текст песни сейчас недоступен',
+    empty: 'У этой песни пока нет текста',
+    jump: 'Показать текст песни',
   },
   tracks: {
     region: 'Треки',

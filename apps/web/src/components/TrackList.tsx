@@ -4,11 +4,11 @@ import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { trackFromApi, type TrackMeta } from '../player/queue';
-import { useLikedTrackIds, useLikeToggle } from '../library/likes';
 import type { Track } from '../api/client/types.gen';
 import { formatMs } from '../lib/format';
 import { PlayingIndicator } from './controls';
-import { HeartIcon, PlayNextIcon, PlayIcon, PlusIcon } from './icons';
+import { TrackLikeButton } from './TrackLikeButton';
+import { PlayNextIcon, PlayIcon, PlusIcon } from './icons';
 
 function toMeta(track: Track): TrackMeta {
   return trackFromApi(track);
@@ -23,28 +23,6 @@ interface TrackListProps {
   showIndex?: boolean;
   // Extra controls rendered at the end of each row, before the duration.
   rowActions?: (track: Track, index: number) => ReactNode;
-}
-
-// A like control owns its own pressed state from the shared liked cache so
-// the same track shows the same state on every surface.
-function LikeButton({ track }: { track: Track }) {
-  const { t } = useTranslation();
-  const likedIds = useLikedTrackIds();
-  const { toggle } = useLikeToggle();
-  const liked = likedIds.has(track.id);
-  return (
-    <button
-      type="button"
-      className={`icon-btn ${liked ? 'text-brass-300' : ''}`}
-      aria-label={liked ? t('tracks.unlike', { title: track.title }) : t('tracks.like', { title: track.title })}
-      aria-pressed={liked}
-      data-testid="track-like"
-      data-liked={liked ? 'true' : 'false'}
-      onClick={() => toggle({ trackId: track.id, liked: !liked, track })}
-    >
-      <HeartIcon size={15} filled={liked} />
-    </button>
-  );
 }
 
 export function TrackList({ tracks, context, showAlbumColumn = false, showIndex = true, rowActions }: TrackListProps) {
@@ -116,7 +94,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
               </div>
             ) : null}
             <div className="flex items-center gap-1">
-              <LikeButton track={track} />
+              <TrackLikeButton track={track} />
               <button
                 type="button"
                 className="icon-btn"

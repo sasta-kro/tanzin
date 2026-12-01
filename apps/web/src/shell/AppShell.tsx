@@ -8,6 +8,8 @@ import { meQuery, playlistListQuery } from '../api/queries';
 import { consumeIntentionalSignOut, useSignOut } from '../session/session';
 import {
   BrandGlyph,
+  ChevronsLeftIcon,
+  ChevronsRightIcon,
   HeartIcon,
   HistoryIcon,
   LibraryIcon,
@@ -17,9 +19,26 @@ import {
   ShieldIcon,
 } from '../components/icons';
 import { PlayerBar } from '../components/PlayerBar';
+import { LyricsPane } from '../components/LyricsPane';
+import { PaneDivider } from '../components/PaneDivider';
 import { AppearanceToggle } from '../appearance/AppearanceControls';
+import { useMediaQuery } from '../lib/useMediaQuery';
+import {
+  NAV_DEFAULT_WIDTH,
+  LYRICS_DEFAULT_WIDTH,
+  clampLyricsWidth,
+  clampNavWidth,
+  loadLayoutPrefs,
+  saveLayoutPrefs,
+  NAV_RAIL_WIDTH,
+  type LayoutPrefs,
+} from './layoutPrefs';
 import { BackIcon, HomeIcon, SettingsIcon } from './icons';
 import type { User } from '../api/client/types.gen';
+
+// The browsing lyrics pane needs room for the content area beside it; below
+// this width the dock hands lyrics off to the inline Now Playing view.
+const LYRICS_PANE_QUERY = '(min-width: 64rem)';
 
 // Global space toggles playback when focus rests on the browsing surface,
 // never while typing or on interactive controls that own the key.
@@ -48,55 +67,165 @@ function useNavItems() {
   ] as const;
 }
 
-function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: number; pathname: string }) {
+// A navigation link that keeps its translated accessible name, current-page
+// state and visible focus in both the expanded pane and the icon rail.
+function NavLink({
+  to,
+  label,
+  icon,
+  testid,
+  pathname,
+  rail,
+  children,
+}: {
+  to: string;
+  label: string;
+  icon: React.ReactNode;
+  testid?: string;
+  pathname: string;
+  rail: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <Link
+      to={to}
+      className="sidebar-link"
+      data-testid={testid}
+      aria-current={pathname === to ? 'page' : undefined}
+      aria-label={rail ? label : undefined}
+      title={rail ? label : undefined}
+    >
+      {icon}
+      {rail ? null : label}
+      {children}
+    </Link>
+  );
+}
+
+function Sidebar({
+  user,
+  queueCount,
+  pathname,
+  collapsed,
+  width,
+  onToggleCollapse,
+}: {
+  user: User;
+  queueCount: number;
+  pathname: string;
+  collapsed: boolean;
+  width: number;
+  onToggleCollapse: () => void;
+}) {
   const { t } = useTranslation();
   const playlists = useQuery(playlistListQuery());
   const primaryNav = useNavItems();
+  const collapseLabel = collapsed ? t('nav.expand') : t('nav.collapse');
+
   return (
-    <aside className="listening-sidebar theme-chrome hidden w-52 shrink-0 flex-col md:flex lg:w-56">
-      <Link to="/" className="shell-brand">
-        <BrandGlyph size={34} />
-        <span className="wordmark">Tanzin</span>
+    <aside
+      className={`listening-sidebar theme-chrome hidden shrink-0 flex-col md:flex ${collapsed ? 'sidebar-rail' : ''}`}
+      style={{ width: `${collapsed ? NAV_RAIL_WIDTH : width}px` }}
+      data-testid="listening-sidebar"
+      data-collapsed={collapsed ? 'true' : 'false'}
+    >
+      <Link to="/" className="shell-brand" aria-label="Tanzin">
+        <BrandGlyph size={collapsed ? 30 : 34} />
+        {collapsed ? null : <span className="wordmark">Tanzin</span>}
       </Link>
       <nav className="flex flex-col gap-1 px-3" aria-label={t('nav.catalogRegion')}>
         {primaryNav.map(({ to, label, icon, testid }) => (
-          <Link key={to} to={to} className="sidebar-link" data-testid={testid}
-            aria-current={pathname === to ? 'page' : undefined}>
-            {icon}
-            {label}
-          </Link>
+          <NavLink key={to} to={to} label={label} icon={icon} testid={testid} pathname={pathname} rail={collapsed} />
         ))}
-        <Link to="/queue" className="sidebar-link" data-testid="nav-queue"
-          aria-current={pathname === '/queue' ? 'page' : undefined}>
+        <Link
+          to="/queue"
+          className="sidebar-link"
+          data-testid="nav-queue"
+          aria-current={pathname === '/queue' ? 'page' : undefined}
+          aria-label={collapsed ? t('nav.queue') : undefined}
+          title={collapsed ? t('nav.queue') : undefined}
+        >
           <QueueIcon size={20} />
-          {t('nav.queue')}
-          {queueCount > 0 ? <span className="sidebar-count">{queueCount}</span> : null}
+          {collapsed ? null : t('nav.queue')}
+          {queueCount > 0 ? (
+            collapsed ? (
+              <span className="sidebar-count-rail" aria-hidden>
+                {queueCount}
+              </span>
+            ) : (
+              <span className="sidebar-count">{queueCount}</span>
+            )
+          ) : null}
         </Link>
       </nav>
-      <nav className="mt-4 min-h-0 overflow-y-auto border-t border-[var(--border)] px-3 pt-3" aria-label={t('nav.libraryRegion')}>
-        <Link to="/liked" className="sidebar-link" data-testid="nav-liked" aria-current={pathname === '/liked' ? 'page' : undefined}>
-          <HeartIcon /> {t('nav.liked')}
-        </Link>
-        <Link to="/history" className="sidebar-link" data-testid="nav-history" aria-current={pathname === '/history' ? 'page' : undefined}>
-          <HistoryIcon /> {t('nav.history')}
-        </Link>
+      <nav
+        className="mt-4 min-h-0 overflow-y-auto border-t border-[var(--border)] px-3 pt-3"
+        aria-label={t('nav.libraryRegion')}
+      >
+        <NavLink
+          to="/liked"
+          label={t('nav.liked')}
+          icon={<HeartIcon size={20} />}
+          testid="nav-liked"
+          pathname={pathname}
+          rail={collapsed}
+        />
+        <NavLink
+          to="/history"
+          label={t('nav.history')}
+          icon={<HistoryIcon size={20} />}
+          testid="nav-history"
+          pathname={pathname}
+          rail={collapsed}
+        />
         {user.role === 'admin' ? (
-          <Link to="/admin" className="sidebar-link" data-testid="nav-admin" aria-current={pathname === '/admin' ? 'page' : undefined}>
-            <ShieldIcon /> {t('nav.admin')}
-          </Link>
+          <NavLink
+            to="/admin"
+            label={t('nav.admin')}
+            icon={<ShieldIcon size={20} />}
+            testid="nav-admin"
+            pathname={pathname}
+            rail={collapsed}
+          />
         ) : null}
         {playlists.data?.slice(0, 6).map((playlist) => (
-          <Link key={playlist.id} to="/playlists/$playlistId" params={{ playlistId: playlist.id }} className="sidebar-link">
-            <LibraryIcon /><span className="truncate">{playlist.name}</span>
+          <Link
+            key={playlist.id}
+            to="/playlists/$playlistId"
+            params={{ playlistId: playlist.id }}
+            className="sidebar-link"
+            aria-label={playlist.name}
+            title={playlist.name}
+          >
+            <LibraryIcon size={20} />
+            {collapsed ? null : <span className="truncate">{playlist.name}</span>}
           </Link>
         ))}
       </nav>
       <div className="sidebar-footer">
-        <AppearanceToggle />
-        <div className="sidebar-account">
-          <p className="truncate text-sm font-semibold text-paper" data-testid="sidebar-user-name">{user.displayName}</p>
-          <SignOutButton className="sidebar-signout" testid="logout" />
-        </div>
+        <button
+          type="button"
+          className={collapsed ? 'icon-btn self-center' : 'shell-tool'}
+          data-testid="nav-collapse"
+          aria-label={collapseLabel}
+          title={collapseLabel}
+          aria-expanded={!collapsed}
+          onClick={onToggleCollapse}
+        >
+          {collapsed ? <ChevronsRightIcon size={18} /> : <ChevronsLeftIcon size={16} />}
+          {collapsed ? null : collapseLabel}
+        </button>
+        <AppearanceToggle compact={collapsed} />
+        {collapsed ? (
+          <SignOutButton compact testid="logout" />
+        ) : (
+          <div className="sidebar-account">
+            <p className="truncate text-sm font-semibold text-paper" data-testid="sidebar-user-name">
+              {user.displayName}
+            </p>
+            <SignOutButton className="sidebar-signout" testid="logout" />
+          </div>
+        )}
       </div>
     </aside>
   );
@@ -199,10 +328,28 @@ function ListeningHeader({ pathname }: { pathname: string }) {
 export function AppShell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const queueCount = playerStore((state) => state.queue.entries.length);
+  const hasCurrentEntry = playerStore(
+    (state) => state.queue.entries.some((entry) => entry.uid === state.queue.currentUid),
+  );
   const mainRef = useRef<HTMLElement>(null);
   const navigate = useNavigate();
   const identity = useQuery(meQuery());
   const user = identity.data as User | null | undefined;
+  const { t } = useTranslation();
+
+  // Device-local layout: navigation width and collapse, lyrics pane width
+  // and open state. Writes are debounced so pointer drags do not hammer
+  // storage.
+  const [layout, setLayout] = useState<LayoutPrefs>(() => loadLayoutPrefs());
+  useEffect(() => {
+    const timer = window.setTimeout(() => saveLayoutPrefs(layout), 300);
+    return () => window.clearTimeout(timer);
+  }, [layout]);
+
+  const paneFits = useMediaQuery(LYRICS_PANE_QUERY);
+  // One visible lyrics view: while Now Playing is open the pane stands down
+  // and the inline lyrics carry the track.
+  const paneVisible = layout.lyricsOpen && paneFits && pathname !== '/queue' && hasCurrentEntry;
 
   useGlobalPlaybackKeys();
 
@@ -242,7 +389,25 @@ export function AppShell() {
   return (
     <div className="flex h-dvh flex-col">
       <div className="flex min-h-0 flex-1">
-        <Sidebar user={user} queueCount={queueCount} pathname={pathname} />
+        <Sidebar
+          user={user}
+          queueCount={queueCount}
+          pathname={pathname}
+          collapsed={layout.navCollapsed}
+          width={layout.navWidth}
+          onToggleCollapse={() =>
+            setLayout((previous) => ({ ...previous, navCollapsed: !previous.navCollapsed }))
+          }
+        />
+        <PaneDivider
+          className="hidden md:block"
+          growDirection="east"
+          label={t('nav.resize')}
+          onWidthDelta={(delta) =>
+            setLayout((previous) => ({ ...previous, navWidth: clampNavWidth(previous.navWidth + delta) }))
+          }
+          onReset={() => setLayout((previous) => ({ ...previous, navWidth: NAV_DEFAULT_WIDTH }))}
+        />
         <div className="flex min-w-0 flex-1 flex-col">
           <ListeningHeader pathname={pathname} />
           <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto" data-testid="main-scroll">
@@ -251,8 +416,33 @@ export function AppShell() {
             </div>
           </main>
         </div>
+        {paneVisible ? (
+          <>
+            <PaneDivider
+              className="hidden lg:block"
+              growDirection="west"
+              label={t('lyrics.resize')}
+              onWidthDelta={(delta) =>
+                setLayout((previous) => ({ ...previous, lyricsWidth: clampLyricsWidth(previous.lyricsWidth + delta) }))
+              }
+              onReset={() => setLayout((previous) => ({ ...previous, lyricsWidth: LYRICS_DEFAULT_WIDTH }))}
+            />
+            <LyricsPane
+              width={layout.lyricsWidth}
+              onClose={() => setLayout((previous) => ({ ...previous, lyricsOpen: false }))}
+            />
+          </>
+        ) : null}
       </div>
-      {pathname !== '/queue' ? <PlayerBar /> : null}
+      {pathname !== '/queue' ? (
+        <PlayerBar
+          lyricsPane={{
+            available: paneFits,
+            open: layout.lyricsOpen,
+            onToggle: () => setLayout((previous) => ({ ...previous, lyricsOpen: !previous.lyricsOpen })),
+          }}
+        />
+      ) : null}
       <BottomNav pathname={pathname} />
     </div>
   );
