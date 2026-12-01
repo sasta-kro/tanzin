@@ -6,6 +6,7 @@ import {
   clearPlayEvents,
   expectAudioPlaying,
   holdConversionSlot,
+  markAudioElement,
   sidebarNav,
   signInThroughUi,
 } from './helpers';
@@ -308,15 +309,17 @@ test.describe('playback recovery surfaces', () => {
   // output state to native defaults.
   test('advancing to the preloaded track keeps volume and mute', async ({ page }) => {
     test.setTimeout(120_000);
-    clearPlayEvents(['alice']);
     await signInThroughUi(page, ALICE);
 
     await page.goto('/search');
     await page.getByTestId('search-input').fill('Tideglass');
     await page.getByTestId('album-card').filter({ hasText: 'Tideglass' }).first().click();
+    const requests = trackMediaRequests(page);
     await page.getByTestId('play-album').click();
     await page.waitForSelector('audio', { state: 'attached' });
     await expectAudioPlaying(page);
+    await expect.poll(() => new Set(requests.map((request) => new URL(request.url()).pathname)).size).toBe(2);
+    await markAudioElement(page);
 
     // Low volume plus mute through the real controls.
     await page.getByTestId('volume').fill('0.25');
@@ -333,6 +336,7 @@ test.describe('playback recovery surfaces', () => {
     await page.getByTestId('next').click();
     await page.waitForSelector('audio', { state: 'attached' });
     await expectAudioPlaying(page);
+    await expect(page.locator('audio')).not.toHaveAttribute('data-marker', 'tanzin-persistent');
     await expect
       .poll(async () =>
         page.evaluate(() => {
