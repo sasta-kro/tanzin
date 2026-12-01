@@ -380,16 +380,14 @@ class PlayerController {
       this.cancelPreload();
     }
     const audio = this.ensureAudio();
-    audio.src = this.mediaUrlFor(entry.track.id);
-    audio.load();
-    this.startLoadedEntry(audio, entry, options);
+    this.startLoadedEntry(audio, entry, options, this.mediaUrlFor(entry.track.id));
   }
 
   // Both load paths converge on an element that is ready to play one entry:
   // the entry becomes the loaded one, the store reflects the intended start,
   // and an autoplay rejection settles through the load generation that
   // started it, so a superseded start never writes stale state.
-  private startLoadedEntry(element: HTMLAudioElement, entry: QueueEntry, options: LoadOptions): void {
+  private startLoadedEntry(element: HTMLAudioElement, entry: QueueEntry, options: LoadOptions, source?: string): void {
     const generation = ++this.loadGeneration;
     this.loadedUid = entry.uid;
     this.beginOrContinueOccurrence(entry, options, options.resumeMs ?? 0);
@@ -400,6 +398,10 @@ class PlayerController {
       durationMs: entry.track.durationMs,
       error: null,
     });
+    if (source != null) {
+      element.src = source;
+      element.load();
+    }
     if (options.autoplay) {
       void element.play().catch(() => {
         this.settlePlayRejection(generation);
