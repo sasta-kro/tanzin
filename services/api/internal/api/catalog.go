@@ -42,7 +42,7 @@ func boundedListParams(rawLimit, rawOffset *int) (limit, offset int, ok bool) {
 // engine answers requests for missing resources with its data-not-found code,
 // which becomes 404; every other engine failure stays a sanitized 502.
 func (h *Handler) writeCatalogUpstreamFailure(w http.ResponseWriter, r *http.Request, err error) {
-	if subErr := navidrome.ParseSubsonicError(err); subErr != nil && subErr.Code == navidromeSubsonicCodeDataNotFound {
+	if isEngineDataNotFound(err) {
 		problem.Write(w, r, http.StatusNotFound, "Catalog entry not found.")
 		return
 	}

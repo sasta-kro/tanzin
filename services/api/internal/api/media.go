@@ -524,7 +524,7 @@ func (h *Handler) resolveDelivery(w http.ResponseWriter, r *http.Request, userna
 
 	song, err := h.nav.TrackDetail(r.Context(), username, rawID)
 	if err != nil {
-		if subErr := navidrome.ParseSubsonicError(err); subErr != nil && subErr.Code == navidromeSubsonicCodeDataNotFound {
+		if isEngineDataNotFound(err) {
 			problem.Write(w, r, http.StatusNotFound, "Track not found.")
 			return media.Decision{}, navidrome.Song{}, false
 		}

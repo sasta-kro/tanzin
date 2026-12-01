@@ -72,8 +72,8 @@ func (l *playlistEditLocks) lock(engineID string) func() {
 }
 
 // isEngineDataNotFound reports whether the engine answered its
-// data-not-found code, which covers unknown playlists and unknown tracks,
-// including tracks referenced by a playlist edit.
+// data-not-found code, which covers unknown catalog resources: playlists,
+// albums and tracks, including tracks referenced by a playlist edit.
 func isEngineDataNotFound(err error) bool {
 	subErr := navidrome.ParseSubsonicError(err)
 	return subErr != nil && subErr.Code == navidromeSubsonicCodeDataNotFound
