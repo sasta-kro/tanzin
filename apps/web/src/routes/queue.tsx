@@ -7,7 +7,7 @@ import { Artwork } from '../components/Artwork';
 import { SeekBar, TransportControls, VolumeControl } from '../components/controls';
 import { QueueList } from '../components/QueueList';
 import { EmptyState, SectionHeader } from '../components/states';
-import { PlaybackError } from '../components/PlayerBar';
+import { LinkPlaybackStatus, PlaybackError } from '../components/PlayerBar';
 import { DeliveryStatus } from '../components/DeliveryStatus';
 import { LyricsPanel } from '../components/LyricsPanel';
 import { TrackLikeButton } from '../components/TrackLikeButton';
@@ -102,6 +102,7 @@ export function NowPlayingPage() {
               </button>
             </div>
             <PlaybackError className="mt-4" />
+            <LinkPlaybackStatus className="mt-2" />
           </div>
         </section>
       )}

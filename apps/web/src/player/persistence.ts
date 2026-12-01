@@ -69,8 +69,16 @@ export function parseSnapshot(raw: string, accountId: string): PlayerSnapshot | 
   } catch {
     return null;
   }
-  if (parsed == null || typeof parsed !== 'object') return null;
-  const candidate = parsed as Partial<PlayerSnapshot>;
+  return validateSnapshot(parsed, accountId);
+}
+
+// Validates an already-decoded snapshot value. Shared with the cross-tab
+// link, whose message payloads use the same representation and the same
+// trust rules: a snapshot that does not belong to this account, or whose
+// queue shape is off, is dropped whole.
+export function validateSnapshot(value: unknown, accountId: string): PlayerSnapshot | null {
+  if (value == null || typeof value !== 'object') return null;
+  const candidate = value as Partial<PlayerSnapshot>;
   if (candidate.version !== SNAPSHOT_VERSION) return null;
   if (candidate.accountId !== accountId) return null;
   if (!Array.isArray(candidate.entries) || !Array.isArray(candidate.order)) return null;

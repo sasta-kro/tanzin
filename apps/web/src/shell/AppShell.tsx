@@ -19,6 +19,7 @@ import {
   ShieldIcon,
 } from '../components/icons';
 import { PlayerBar } from '../components/PlayerBar';
+import { TabPlaybackDialog } from '../components/TabPlaybackDialog';
 import { LyricsPane } from '../components/LyricsPane';
 import { PaneDivider } from '../components/PaneDivider';
 import { AppearanceToggle } from '../appearance/AppearanceControls';
@@ -320,6 +321,9 @@ export function AppShell() {
   const hasCurrentEntry = playerStore(
     (state) => state.queue.entries.some((entry) => entry.uid === state.queue.currentUid),
   );
+  // The new-tab playback choice stays open until the listener picks a mode;
+  // ordinary navigation never re-asks.
+  const linkPrompt = playerStore((state) => state.link.prompt);
   const mainRef = useRef<HTMLElement>(null);
   const navigate = useNavigate();
   const identity = useQuery(meQuery());
@@ -457,6 +461,7 @@ export function AppShell() {
         />
       ) : null}
       <BottomNav pathname={pathname} />
+      {linkPrompt ? <TabPlaybackDialog /> : null}
     </div>
   );
 }

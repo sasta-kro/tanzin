@@ -19,19 +19,26 @@ export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?
   const { t } = useTranslation();
   const status = playerStore((state) => statusOf(state));
   const hasQueue = playerStore((state) => state.queue.entries.length > 0);
+  // The shared audio is produced in another linked tab: the control offers
+  // a genuine Play that moves the audio here, even while the mirrored
+  // status already says playing.
+  const audioElsewhere = playerStore(
+    (state) => state.link.mode === 'linked' && state.link.remoteAudio,
+  );
   const playing = status === 'playing' || status === 'loading' || status === 'buffering';
+  const showsPause = playing && !audioElsewhere;
   const box = size === 'lg' ? 'h-14 w-14' : 'h-11 w-11';
   const glyph = size === 'lg' ? 24 : 20;
   return (
     <button
       type="button"
       data-testid={testid}
-      aria-label={playing ? t('controls.pause') : t('controls.play')}
+      aria-label={showsPause ? t('controls.pause') : audioElsewhere ? t('tabPlayback.playHere') : t('controls.play')}
       disabled={!hasQueue}
       onClick={() => player.togglePlayPause()}
       className={`${box} play-pause`}
     >
-      {playing ? <PauseIcon size={glyph} /> : <PlayIcon size={glyph} />}
+      {showsPause ? <PauseIcon size={glyph} /> : <PlayIcon size={glyph} />}
     </button>
   );
 }

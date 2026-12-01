@@ -84,3 +84,30 @@ export function qualifies(occurrence: OccurrenceState): boolean {
 export function markReported(occurrence: OccurrenceState): OccurrenceState {
   return { ...occurrence, reported: true };
 }
+
+// Validates a received occurrence before a linked tab continues it. The
+// payload is untrusted input: any malformed field drops the whole value so
+// the receiving tab starts a fresh occurrence instead of adopting nonsense.
+export function parseOccurrence(value: unknown): OccurrenceState | null {
+  if (value == null || typeof value !== 'object') return null;
+  const candidate = value as Partial<OccurrenceState>;
+  if (typeof candidate.occurrenceId !== 'string' || candidate.occurrenceId.length === 0) return null;
+  if (typeof candidate.trackId !== 'string' || candidate.trackId.length === 0) return null;
+  if (typeof candidate.durationMs !== 'number' || !Number.isFinite(candidate.durationMs)) return null;
+  if (typeof candidate.accumulatedMs !== 'number' || !Number.isFinite(candidate.accumulatedMs) || candidate.accumulatedMs < 0) return null;
+  if (typeof candidate.lastPositionMs !== 'number' || !Number.isFinite(candidate.lastPositionMs) || candidate.lastPositionMs < 0) {
+    if (candidate.lastPositionMs !== null) return null;
+  }
+  if (typeof candidate.reported !== 'boolean') return null;
+  return {
+    occurrenceId: candidate.occurrenceId,
+    trackId: candidate.trackId,
+    durationMs: candidate.durationMs,
+    thresholdMs: typeof candidate.thresholdMs === 'number' && Number.isFinite(candidate.thresholdMs) && candidate.thresholdMs > 0
+      ? candidate.thresholdMs
+      : qualifyingThresholdMs(candidate.durationMs),
+    accumulatedMs: candidate.accumulatedMs,
+    reported: candidate.reported,
+    lastPositionMs: candidate.lastPositionMs ?? null,
+  };
+}
