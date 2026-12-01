@@ -137,7 +137,7 @@ then
 fi
 echo "    manifest structure verified"
 
-if ! docker run --rm --network none --entrypoint sh -v "$BACKUP_DIR/secrets.tar.gz:/arc.tar.gz:ro" alpine:3.24 \
+if ! docker run --rm --network none -v "$BACKUP_DIR/secrets.tar.gz:/arc.tar.gz:ro" postgres:17.12-alpine \
         tar -tzf /arc.tar.gz >/dev/null 2>&1; then
     echo "FAIL: secrets.tar.gz is not a readable archive; refusing to touch the target" >&2
     exit 2
@@ -330,10 +330,30 @@ check_engine_value() {
 check_engine_value "playlists count" navidrome playlists "select count(*) from playlist"
 check_engine_value "playlist entries" navidrome playlist_entries "select count(*) from playlist_tracks"
 check_engine_value "likes count" navidrome starred "select count(*) from annotation where starred = 1"
-check_engine_value "playlists digest" navidrome_digests playlists \
-    "select md5(coalesce(group_concat(id, ','), '')) from (select id from playlist order by id)"
-check_engine_value "likes digest" navidrome_digests starred \
-    "select md5(coalesce(group_concat(user_id || ':' || item_id, ','), '')) from (select user_id, item_id from annotation where starred = 1 order by user_id, item_id)"
+# Engine digests hash the ordered concatenation host-side, exactly as
+# prod-backup.sh records them: the sqlite3 build inside the engine image
+# ships no md5 SQL function.
+host_md5() {
+    if command -v md5 >/dev/null 2>&1; then
+        printf '%s' "$1" | md5 -q
+    else
+        printf '%s' "$1" | md5sum | cut -d' ' -f1
+    fi
+}
+check_engine_digest() {
+    local name="$1" key="$2" query="$3" want concat
+    want=$(count_field navidrome_digests "$key")
+    if [ "$want" = "None" ]; then
+        echo "    $name: not recorded in the backup manifest, skipping"
+        return
+    fi
+    concat=$(engine_query "$query")
+    check_value "$name" "$(host_md5 "$concat")" "$want"
+}
+check_engine_digest "playlists digest" playlists \
+    "select coalesce(group_concat(id, ','), '') from (select id from playlist order by id)"
+check_engine_digest "likes digest" starred \
+    "select coalesce(group_concat(user_id || ':' || item_id, ','), '') from (select user_id, item_id from annotation where starred = 1 order by user_id, item_id)"
 
 if [ "$DRIFT" -eq 1 ]; then
     echo "restore verification FAILED" >&2

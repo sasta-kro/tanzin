@@ -118,20 +118,23 @@ echo "==> counts and digests from the artifacts"
 # dump restorable.
 PG_COUNTS_SCRIPT=$(cat <<'PGEOF'
 set -e
+# The image keeps uid 0 when its entrypoint is overridden, so the caller
+# runs this as --user postgres. The throwaway instance listens on a unix
+# socket only: no network, no port, and local trust authentication.
 initdb -U postgres -D /tmp/pgcheck >/dev/null 2>&1
-pg_ctl -D /tmp/pgcheck -o "-c listen_addresses= -p 55432" -w -t 30 start >/dev/null 2>&1
-psql -h 127.0.0.1 -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 -q -c "create database tanzincheck" >/dev/null
+pg_ctl -D /tmp/pgcheck -o "-c listen_addresses= -c unix_socket_directories=/tmp -p 55432" -w -t 30 start >/dev/null 2>&1
+psql -h /tmp -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 -q -c "create database tanzincheck" >/dev/null
 # The dump carries no roles, so everything is restored and queried as the
 # throwaway superuser; --no-owner leaves no ownership references behind.
-pg_restore -h 127.0.0.1 -p 55432 -U postgres -d tanzincheck --no-owner "$DUMP" >/dev/null 2>&1
-psql -h 127.0.0.1 -p 55432 -U postgres -d tanzincheck -At -F' ' -c \
+pg_restore -h /tmp -p 55432 -U postgres -d tanzincheck --no-owner "$DUMP" >/dev/null 2>&1
+psql -h /tmp -p 55432 -U postgres -d tanzincheck -At -F' ' -c \
   "select count(*), md5(coalesce(string_agg(id::text, ',' order by id), '')) from users" \
   -c "select count(*), md5(coalesce(string_agg(id::text, ',' order by id), '')) from sessions" \
   -c "select count(*), md5(coalesce(string_agg(id::text, ',' order by id), '')) from play_events"
 pg_ctl -D /tmp/pgcheck stop >/dev/null 2>&1
 PGEOF
 )
-PG_COUNTS=$(docker run --rm --network none \
+PG_COUNTS=$(docker run --rm --network none --user postgres \
     -v "$STAGE_DIR:/backup:ro" -e DUMP=/backup/postgres.dump -e PGDATA=/tmp/pgcheck \
     -e COUNTS="$PG_COUNTS_SCRIPT" \
     --entrypoint sh postgres:17.12-alpine -c 'cd /tmp && eval "$COUNTS"')
@@ -153,7 +156,16 @@ done
 # Engine figures come from the copied database file, not the live engine.
 # Navidrome 0.65 stores likes in annotation.starred and playlist entries in
 # playlist_tracks; an unreadable figure records null and the restore skips
-# it rather than comparing garbage.
+# it rather than comparing garbage. Digests hash the ordered concatenation
+# HOST-side: the sqlite3 build inside the engine image ships no md5 SQL
+# function.
+host_md5() {
+    if command -v md5 >/dev/null 2>&1; then
+        printf '%s' "$1" | md5 -q
+    else
+        printf '%s' "$1" | md5sum | cut -d' ' -f1
+    fi
+}
 engine_count() {
     local query="$1"
     local value
@@ -162,19 +174,22 @@ engine_count() {
         -c "cp /backup/navidrome.db /tmp/check.db && sqlite3 /tmp/check.db \"$query\"" 2>/dev/null || true)
     if [[ "$value" =~ ^[0-9]+$ ]]; then echo "$value"; else echo null; fi
 }
-engine_digest() {
+engine_concat() {
     local query="$1"
-    local value
-    value=$(docker run --rm --network none --entrypoint sh \
+    docker run --rm --network none --entrypoint sh \
         -v "$STAGE_DIR:/backup:ro" deluan/navidrome:0.65.0 \
-        -c "cp /backup/navidrome.db /tmp/check.db && sqlite3 /tmp/check.db \"$query\"" 2>/dev/null || true)
-    if [[ "$value" =~ ^[0-9a-f]{32}$ ]]; then echo "\"$value\""; else echo null; fi
+        -c "cp /backup/navidrome.db /tmp/check.db && sqlite3 /tmp/check.db \"$query\"" 2>/dev/null || true
+}
+engine_digest() {
+    local digest
+    digest=$(host_md5 "$(engine_concat "$1")")
+    if [[ "$digest" =~ ^[0-9a-f]{32}$ ]]; then echo "\"$digest\""; else echo null; fi
 }
 PLAYLISTS=$(engine_count "select count(*) from playlist")
-PLAYLISTS_DIGEST=$(engine_digest "select md5(coalesce(group_concat(id, ','), '')) from (select id from playlist order by id)")
+PLAYLISTS_DIGEST=$(engine_digest "select coalesce(group_concat(id, ','), '') from (select id from playlist order by id)")
 ENTRIES=$(engine_count "select count(*) from playlist_tracks")
 STARRED=$(engine_count "select count(*) from annotation where starred = 1")
-STARRED_DIGEST=$(engine_digest "select md5(coalesce(group_concat(user_id || ':' || item_id, ','), '')) from (select user_id, item_id from annotation where starred = 1 order by user_id, item_id)")
+STARRED_DIGEST=$(engine_digest "select coalesce(group_concat(user_id || ':' || item_id, ','), '') from (select user_id, item_id from annotation where starred = 1 order by user_id, item_id)")
 
 cat > "$STAGE_DIR/counts.json" <<EOF
 {

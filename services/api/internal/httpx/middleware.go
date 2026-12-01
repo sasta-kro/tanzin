@@ -94,11 +94,17 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 		clientAddr := m.ClientAddr(r)
 		r = r.WithContext(context.WithValue(r.Context(), clientAddrKey{}, clientAddr))
 		defer func() {
-			route := routeOrPath(r)
-			// Metrics use the bounded route label: unmatched raw paths, which
-			// could carry arbitrary identifiers, collapse to a fixed value.
-			m.Metrics.ObserveRequest(observe.RouteLabel(route), r.Method, sw.status, time.Since(start))
-			observe.RecordRouteOnSpan(r.Context(), r.Method, route)
+			route, matched := routeOrPath(r)
+			// Telemetry uses the bounded route template, and any unmatched
+			// raw path collapses to a fixed value: unmatched paths can carry
+			// session or invitation identifiers, which must never become
+			// metric labels or span attributes.
+			telemetryRoute := observe.RouteLabel(route)
+			if !matched {
+				telemetryRoute = observe.UnmatchedRoute
+			}
+			m.Metrics.ObserveRequest(telemetryRoute, r.Method, sw.status, time.Since(start))
+			observe.RecordRouteOnSpan(r.Context(), r.Method, telemetryRoute)
 			logFields := []any{
 				"msg", "request",
 				"request_id", id,
@@ -152,13 +158,15 @@ func (m *Middleware) ClientAddr(r *http.Request) string {
 
 // routeOrPath prefers the matched route template over the raw path so URL
 // identifiers never reach the logs. It falls back to the raw path when no
-// route matched. The pattern lives in chi's route context, which carries it
-// after the handler has run.
-func routeOrPath(r *http.Request) string {
+// route matched and reports whether a template matched, letting callers
+// collapse unmatched paths in telemetry while keeping them in local logs.
+// The pattern lives in chi's route context, which carries it after the
+// handler has run.
+func routeOrPath(r *http.Request) (string, bool) {
 	if rctx := chi.RouteContext(r.Context()); rctx != nil {
 		if pattern := rctx.RoutePattern(); pattern != "" {
-			return pattern
+			return pattern, true
 		}
 	}
-	return r.URL.Path
+	return r.URL.Path, false
 }

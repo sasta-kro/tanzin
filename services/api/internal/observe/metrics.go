@@ -155,8 +155,17 @@ func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }
 
-// RouteLabel bounds a route label value. Matched route templates pass through;
-// anything missing, overlong or suspicious collapses to "unmatched".
+// UnmatchedRoute is the fixed telemetry label for any request that did not
+// match a declared route template. A raw unmatched path can carry session
+// or invitation identifiers, so it must never become a metric label or a
+// span attribute, unlike the local request log which keeps the bounded raw
+// path for diagnosis.
+const UnmatchedRoute = unmatched
+
+// RouteLabel bounds a route label value. Matched route templates pass
+// through; anything missing, overlong or suspicious collapses to a fixed
+// value. Callers pass UnmatchedRoute themselves when no route matched, so
+// raw paths never reach telemetry even under the length bound.
 func RouteLabel(route string) string {
 	if route == "" || len(route) > maxRouteLabel {
 		return unmatched

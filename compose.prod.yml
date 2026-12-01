@@ -303,6 +303,10 @@ services:
       - ALL
     deploy:
       <<: *deploy-defaults
+      # Host metrics are wanted wherever the guest kernel allows the root
+      # mount; rehearsals on Docker Desktop, whose VM has no shared root
+      # mount, set TANZIN_NODE_EXPORTER_REPLICAS=0 in their env file.
+      replicas: ${TANZIN_NODE_EXPORTER_REPLICAS:-1}
       resources:
         limits:
           cpus: "0.20"
