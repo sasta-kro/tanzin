@@ -342,7 +342,7 @@ export async function holdConversionSlot(
       '--limit-rate', '10k', '--max-time', String(maxSeconds), '-sS', '-o', '/dev/null',
       // loginViaApi already returns the full name=value cookie pair.
       '-H', `Cookie: ${cookie}`,
-      `http://api:8080/api/v1/media/tracks/${trackId}?quality=datasaver`,
+      `http://api:8080/api/v1/media/tracks/${trackId}?quality=standard`,
     ],
     { stdio: 'ignore' },
   );

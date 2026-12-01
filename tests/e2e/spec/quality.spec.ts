@@ -269,20 +269,16 @@ test.describe('playback recovery surfaces', () => {
     await page.getByTestId('album-card').filter({ hasText: 'Wool and Neon' }).first().click();
     await expect(page.getByTestId('album-title')).toHaveText('Wool and Neon');
     const trackId = await resolveFirstTrackId(page, 'Wool and Neon');
+    // The longer Standard stream sustains backpressure even when cached.
     const release = await holdConversionSlot(request, trackId);
-
-    // The holder must actually hold the single slot before the browser
-    // plays: a cheap probe reports busy exactly when the slot is taken.
-    await expect
-      .poll(async () => {
-        const probe = await request.get(`http://localhost:18080/api/v1/media/tracks/${trackId}?quality=datasaver`, {
-          headers: { Range: 'bytes=0-1' },
-        });
-        return probe.status();
-      }, { timeout: 20_000, intervals: [250, 500, 1000] })
-      .toBe(429);
+    const activeConversions = async () => {
+      const info = await request.get(`/api/v1/tracks/${trackId}/media?quality=datasaver`);
+      if (!info.ok()) throw new Error(`Media information failed with status ${info.status()}`);
+      return (await info.json()).conversionsActive;
+    };
 
     try {
+      await expect.poll(activeConversions).toBe(1);
       await page.getByTestId('play-album').click();
       await page.waitForSelector('audio', { state: 'attached' });
 
@@ -297,6 +293,7 @@ test.describe('playback recovery surfaces', () => {
       // Releasing the slot lets the same occurrence resume with a converted
       // stream and the honest cold-seek hint.
       release();
+      await expect.poll(activeConversions).toBe(0);
       await page.getByTestId('playback-error').getByRole('button', { name: 'Retry' }).click();
       await expectAudioPlaying(page);
       await expect(page.getByTestId('delivery-badge')).toHaveText('Converted to MP3 at 64 kbps');
