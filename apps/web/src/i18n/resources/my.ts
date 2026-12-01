@@ -124,6 +124,12 @@ export const my = {
     matchedPlaylists_other: 'သီချင်းစာရင်း {{count, number}} ခု',
     combinedTracks_other: 'ပေါင်းလိုက်သော သီချင်း {{count, number}} ပုဒ်',
     tagFilterTruncated: 'ပေါင်းလိုက်သော စာရင်းကို သီချင်း {{limit, number}} ပုဒ်တွင် ဖြတ်ထားသည်။',
+    playlistFinder: 'သီချင်းစာရင်း ရှာဖွေရန်',
+    playlistFinderPlaceholder: 'သီချင်းစာရင်း အမည်',
+    playlistFinderClear: 'သီချင်းစာရင်း ရှာဖွေမှု ရှင်းလင်းရန်',
+    playlistFinderNoMatches: '{{query}} နှင့် ကိုက်ညီသော သီချင်းစာရင်း မရှိပါ။',
+    playlistFinderNoMatchesHint: 'စာလုံးပေါင်း ပြန်စစ်ဆေးပါ သို့မဟုတ် ပိုတိုသော စကားလုံးဖြင့် စမ်းကြည့်ပါ။',
+    playlistFinderNestedIn: '{{chain}} အတွင်း',
   },
   album: {
     playAlbum: 'အယ်လဘမ် ဖွင့်ရန်',

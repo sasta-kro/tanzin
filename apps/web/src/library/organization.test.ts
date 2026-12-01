@@ -4,6 +4,7 @@ import {
   buildPlaylistTree,
   collectTagChoices,
   descendantIds,
+  matchPlaylistsByName,
   parentChoices,
 } from './organization';
 
@@ -17,6 +18,10 @@ function summary(id: string, parentId?: string, tags?: string[]): PlaylistSummar
     ...(parentId != null ? { parentId } : {}),
     ...(tags != null ? { tags } : {}),
   };
+}
+
+function named(id: string, name: string, parentId?: string): PlaylistSummary {
+  return { ...summary(id, parentId), name };
 }
 
 describe('buildPlaylistTree', () => {
@@ -94,5 +99,80 @@ describe('descendantIds', () => {
     ];
     expect(descendantIds(playlists, 'root')).toEqual(new Set(['a', 'b', 'a1', 'a1x']));
     expect(descendantIds(playlists, 'stranger')).toEqual(new Set());
+  });
+});
+
+describe('matchPlaylistsByName', () => {
+  it('answers null for a blank or whitespace-only query', () => {
+    const playlists = [named('a', 'Chill Mix'), named('b', 'Focus')];
+    expect(matchPlaylistsByName(playlists, '')).toBeNull();
+    expect(matchPlaylistsByName(playlists, '   ')).toBeNull();
+    expect(matchPlaylistsByName(playlists, '\t\n')).toBeNull();
+  });
+
+  it('matches exact and partial names case-insensitively', () => {
+    const playlists = [named('a', 'Chill Mix'), named('b', 'Focus')];
+    const exact = matchPlaylistsByName(playlists, 'Chill Mix');
+    const partial = matchPlaylistsByName(playlists, 'chill');
+    const middle = matchPlaylistsByName(playlists, 'LL M');
+    const upper = matchPlaylistsByName(playlists, 'FOCUS');
+    expect(exact?.map((match) => match.playlist.id)).toEqual(['a']);
+    expect(partial?.map((match) => match.playlist.id)).toEqual(['a']);
+    expect(middle?.map((match) => match.playlist.id)).toEqual(['a']);
+    expect(upper?.map((match) => match.playlist.id)).toEqual(['b']);
+  });
+
+  it('ignores surrounding whitespace on the query', () => {
+    const playlists = [named('a', 'Chill Mix'), named('b', 'Focus')];
+    const padded = matchPlaylistsByName(playlists, '  chill mix  ');
+    expect(padded?.map((match) => match.playlist.id)).toEqual(['a']);
+  });
+
+  it('carries the root-first ancestor chain for a nested match', () => {
+    const playlists = [
+      named('root', 'Others'),
+      named('child', 'Deep Mix', 'root'),
+      named('grandchild', 'Late Night', 'child'),
+    ];
+    const matches = matchPlaylistsByName(playlists, 'late');
+    expect(matches?.map((match) => match.playlist.id)).toEqual(['grandchild']);
+    expect(matches?.[0].ancestors.map((ancestor) => ancestor.id)).toEqual(['root', 'child']);
+    const roots = matchPlaylistsByName(playlists, 'others');
+    expect(roots?.[0].ancestors).toEqual([]);
+  });
+
+  it('keeps similarly named duplicates as separate matches with their own context', () => {
+    const playlists = [
+      named('root-a', 'Road'),
+      named('dup-a', 'Chill Mix', 'root-a'),
+      named('root-b', 'Study'),
+      named('dup-b', 'Chill Mix', 'root-b'),
+    ];
+    const matches = matchPlaylistsByName(playlists, 'chill mix');
+    expect(matches?.map((match) => match.playlist.id)).toEqual(['dup-a', 'dup-b']);
+    expect(matches?.[0].ancestors.map((ancestor) => ancestor.id)).toEqual(['root-a']);
+    expect(matches?.[1].ancestors.map((ancestor) => ancestor.id)).toEqual(['root-b']);
+  });
+
+  it('answers no matches without dropping the query state', () => {
+    const playlists = [named('a', 'Chill Mix')];
+    expect(matchPlaylistsByName(playlists, 'jazz')).toEqual([]);
+  });
+
+  it('keeps a match whose parent left the list, with a truncated chain', () => {
+    const playlists = [named('orphan', 'Late Night', 'deleted-parent')];
+    const matches = matchPlaylistsByName(playlists, 'late');
+    expect(matches?.map((match) => match.playlist.id)).toEqual(['orphan']);
+    expect(matches?.[0].ancestors).toEqual([]);
+  });
+
+  it('degrades looping stale links instead of hanging', () => {
+    const playlists = [named('a', 'Loop A', 'b'), named('b', 'Loop B', 'a')];
+    const matches = matchPlaylistsByName(playlists, 'loop');
+    expect(matches?.map((match) => match.playlist.id).sort()).toEqual(['a', 'b']);
+    // Each entry keeps the one resolvable parent as context and stops at
+    // the loop rather than hanging.
+    expect(matches?.find((match) => match.playlist.id === 'a')?.ancestors.map((ancestor) => ancestor.id)).toEqual(['b']);
+    expect(matches?.find((match) => match.playlist.id === 'b')?.ancestors.map((ancestor) => ancestor.id)).toEqual(['a']);
   });
 });

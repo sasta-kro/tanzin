@@ -81,6 +81,47 @@ export function foldTag(tag: string): string {
   return tag.trim().toLowerCase();
 }
 
+export interface PlaylistNameMatch {
+  playlist: PlaylistSummary;
+  // Root-first chain of ancestors between the library root and the
+  // match's direct parent, so similarly named lists stay distinguishable.
+  ancestors: PlaylistSummary[];
+}
+
+// Finds the playlists whose name carries the query as a case-insensitive
+// substring, keeping the list order. A blank or whitespace-only query
+// answers null so the caller keeps the plain hierarchy view instead of an
+// effectively unfiltered result. A parent missing from the list truncates
+// the ancestor chain without dropping the match, matching the hierarchy's
+// root fallback for stale links.
+export function matchPlaylistsByName(playlists: PlaylistSummary[], query: string): PlaylistNameMatch[] | null {
+  const needle = query.trim().toLowerCase();
+  if (needle.length === 0) return null;
+  const byId = new Map(playlists.map((playlist) => [playlist.id, playlist]));
+  const matches: PlaylistNameMatch[] = [];
+  for (const playlist of playlists) {
+    if (!playlist.name.toLowerCase().includes(needle)) continue;
+    matches.push({ playlist, ancestors: ancestorChain(playlist, byId) });
+  }
+  return matches;
+}
+
+// The root-first chain of parents that still resolve in the list. A
+// visited set degrades stale looping links the same way the tree walk does.
+function ancestorChain(playlist: PlaylistSummary, byId: Map<string, PlaylistSummary>): PlaylistSummary[] {
+  const chain: PlaylistSummary[] = [];
+  const visited = new Set<string>([playlist.id]);
+  let parentId = playlist.parentId;
+  while (parentId != null && !visited.has(parentId)) {
+    const parent = byId.get(parentId);
+    if (parent == null) break;
+    visited.add(parent.id);
+    chain.unshift(parent);
+    parentId = parent.parentId;
+  }
+  return chain;
+}
+
 // The playlists the parent picker may offer: every playlist except the one
 // being organized and its own descendants, so a choice made in the editor
 // can never request a cycle.

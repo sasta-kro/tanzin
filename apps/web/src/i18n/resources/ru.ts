@@ -138,6 +138,12 @@ export const ru = {
     combinedTracks_many: '{{count, number}} объединённых треков',
     combinedTracks_other: '{{count, number}} объединённых трека',
     tagFilterTruncated: 'Объединённая подборка обрезана на {{limit, number}} треках.',
+    playlistFinder: 'Найти плейлист',
+    playlistFinderPlaceholder: 'Название плейлиста',
+    playlistFinderClear: 'Очистить поиск плейлиста',
+    playlistFinderNoMatches: 'Нет плейлистов, соответствующих {{query}}',
+    playlistFinderNoMatchesHint: 'Проверьте написание или попробуйте более короткий фрагмент.',
+    playlistFinderNestedIn: 'в {{chain}}',
   },
   album: {
     playAlbum: 'Слушать альбом',

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
@@ -17,12 +17,13 @@ import {
   buildPlaylistTree,
   collectTagChoices,
   foldTag,
+  matchPlaylistsByName,
   type PlaylistBranch,
 } from '../library/organization';
 import { trackFromApi } from '../player/queue';
 import { AlbumCard, ArtistCard, PlaylistCard, PlaylistSummaryRow } from '../components/cards';
 import { EmptyState, ErrorState, SectionHeader, SkeletonGrid, SkeletonRows } from '../components/states';
-import { HistoryIcon, HeartIcon, PlayIcon, ShieldIcon, ShuffleIcon, TagIcon } from '../components/icons';
+import { CloseIcon, HistoryIcon, HeartIcon, PlayIcon, SearchIcon, ShieldIcon, ShuffleIcon, TagIcon } from '../components/icons';
 import type { PlaylistSummary } from '../api/client/types.gen';
 
 // The tag-filter request carries at most this many selected labels.
@@ -180,6 +181,107 @@ function PlaylistHierarchy({ playlists }: { playlists: PlaylistSummary[] }) {
         </div>
       ))}
     </div>
+  );
+}
+
+// Name search over the listener's playlists, matched locally against the
+// account-scoped list. The plain hierarchy stays in place until the query
+// carries text, so a blank or whitespace-only field never rewrites the
+// Library view. Enter opens the first match, Escape and the clear button
+// empty the field again, and each compact row names its parent chain so
+// similarly named lists navigate unambiguously to their own playlist.
+function PlaylistFinder({ playlists, children }: { playlists: PlaylistSummary[]; children: ReactNode }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const matches = useMemo(() => matchPlaylistsByName(playlists, query), [playlists, query]);
+  const searching = matches != null;
+
+  const clear = () => {
+    setQuery('');
+    inputRef.current?.focus();
+  };
+
+  const openFirstMatch = () => {
+    const first = matches?.[0];
+    if (first != null) {
+      void navigate({ to: '/playlists/$playlistId', params: { playlistId: first.playlist.id } });
+    }
+  };
+
+  return (
+    <>
+      <section className="panel p-4" aria-labelledby="playlist-finder-heading" data-testid="playlist-finder">
+        <label
+          id="playlist-finder-heading"
+          htmlFor="playlist-finder-input"
+          className="flex items-center gap-2 text-sm font-semibold text-paper"
+        >
+          <SearchIcon size={15} className="text-brass-300" />
+          {t('libraryPage.playlistFinder')}
+        </label>
+        <div className="mt-3 flex gap-2">
+          <input
+            ref={inputRef}
+            id="playlist-finder-input"
+            className="field-input flex-1"
+            type="text"
+            autoComplete="off"
+            data-testid="playlist-finder-input"
+            placeholder={t('libraryPage.playlistFinderPlaceholder')}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') clear();
+              if (event.key === 'Enter') openFirstMatch();
+            }}
+          />
+          <button
+            type="button"
+            className="btn btn-ghost shrink-0 px-3 py-1.5"
+            aria-label={t('libraryPage.playlistFinderClear')}
+            data-testid="playlist-finder-clear"
+            disabled={query.trim().length === 0}
+            onClick={clear}
+          >
+            <CloseIcon size={14} />
+          </button>
+        </div>
+        {searching ? (
+          matches.length === 0 ? (
+            <div className="mt-3 space-y-1" data-testid="playlist-finder-empty">
+              <p className="text-sm text-paper-dim">
+                {t('libraryPage.playlistFinderNoMatches', { query: query.trim() })}
+              </p>
+              <p className="text-xs text-paper-faint">{t('libraryPage.playlistFinderNoMatchesHint')}</p>
+            </div>
+          ) : (
+            <div className="mt-3" data-testid="playlist-finder-results">
+              <p className="text-xs text-paper-dim">{t('libraryPage.matchedPlaylists', { count: matches.length })}</p>
+              <ul className="mt-1 space-y-1">
+                {matches.map(({ playlist, ancestors }) => (
+                  <li key={playlist.id}>
+                    <PlaylistSummaryRow
+                      playlist={playlist}
+                      showIcon
+                      context={
+                        ancestors.length > 0
+                          ? t('libraryPage.playlistFinderNestedIn', {
+                              chain: ancestors.map((ancestor) => ancestor.name).join(', '),
+                            })
+                          : undefined
+                      }
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )
+        ) : null}
+      </section>
+      {searching ? null : children}
+    </>
   );
 }
 
@@ -390,7 +492,11 @@ export function LibraryPage() {
             hint={t('libraryPage.noPlaylistsHint')}
           />
         ) : (
-          <PlaylistHierarchy playlists={playlistRows} />
+          <div className="space-y-4">
+            <PlaylistFinder playlists={playlistRows}>
+              <PlaylistHierarchy playlists={playlistRows} />
+            </PlaylistFinder>
+          </div>
         )}
       </section>
 
