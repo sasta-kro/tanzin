@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
 	sdkresource "go.opentelemetry.io/otel/sdk/resource"
@@ -37,13 +38,13 @@ type TracingOptions struct {
 // nil provider state when no endpoint is configured.
 func InitTracing(ctx context.Context, opts TracingOptions) (func(context.Context) error, error) {
 	noop := func(context.Context) error { return nil }
+	// The W3C propagator is installed unconditionally: incoming trace context
+	// is propagated in logs and upstream requests even without export.
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
 	if strings.TrimSpace(opts.Endpoint) == "" {
-		// Still install the W3C propagator: incoming trace context is
-		// propagated in logs and upstream requests even without export.
-		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
-			propagation.TraceContext{},
-			propagation.Baggage{},
-		))
 		return noop, nil
 	}
 
@@ -92,11 +93,105 @@ func InitTracing(ctx context.Context, opts TracingOptions) (func(context.Context
 		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(opts.SampleRatio))),
 	)
 	otel.SetTracerProvider(provider)
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
-		propagation.TraceContext{},
-		propagation.Baggage{},
-	))
 	return provider.Shutdown, nil
+}
+
+// serverTracerName and upstreamTracerName name the two tracer scopes. All
+// spans they create carry only explicitly allow-listed attributes: raw URLs,
+// query strings, URL identifiers and upstream credentials must never reach
+// an exporter.
+const (
+	serverTracerName   = "tanzin-api/server"
+	upstreamTracerName = "tanzin-api/upstream"
+)
+
+// BoundMethod collapses an HTTP method to a fixed label set. Arbitrary
+// method verbs from a hostile client must not become metric or span label
+// values.
+func BoundMethod(method string) string {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions,
+		http.MethodTrace, http.MethodConnect:
+		return strings.ToUpper(strings.TrimSpace(method))
+	default:
+		return "other"
+	}
+}
+
+// TracingMiddleware wraps the whole handler with W3C trace context
+// extraction and a server span. The span is created with a bounded method
+// attribute only; the matched route template is attached after the handler
+// runs through RecordRouteOnSpan. Raw request targets and query strings,
+// which can carry session and invitation identifiers, are deliberately
+// never attached. With tracing disabled the global tracer is a no-op, so
+// this middleware is unconditionally cheap.
+func TracingMiddleware(next http.Handler) http.Handler {
+	tracer := otel.Tracer(serverTracerName)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		ctx, span := tracer.Start(ctx, "request",
+			trace.WithAttributes(semconv.HTTPRequestMethodKey.String(BoundMethod(r.Method))))
+		defer span.End()
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// upstreamURLScrubber removes URLs from error text before the text reaches
+// a span event: upstream transport errors embed the full request URL, and
+// engine requests carry their credentials in the query string.
+var upstreamURLScrubber = regexp.MustCompile(`https?://\S+`)
+
+// TraceTransport wraps an upstream transport so requests to the music engine
+// join the current trace and carry propagated context downstream. The client
+// span records only the bounded method and the URL path template: engine
+// endpoints place authentication material in the query string, so the full
+// URL, its query and raw transport error text are never recorded. Error
+// events keep their text with URLs collapsed to a fixed placeholder.
+func TraceTransport(base http.RoundTripper) http.RoundTripper {
+	tracer := otel.Tracer(upstreamTracerName)
+	return roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		ctx, span := tracer.Start(r.Context(), fmt.Sprintf("%s %s", BoundMethod(r.Method), r.URL.Path),
+			trace.WithSpanKind(trace.SpanKindClient),
+			trace.WithAttributes(
+				semconv.HTTPRequestMethodKey.String(BoundMethod(r.Method)),
+				// Path only, by construction without the query. Engine paths
+				// are fixed endpoint names and carry no identifiers.
+				attribute.String("url.path", r.URL.Path),
+			))
+		defer span.End()
+		otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(r.Header))
+		resp, err := base.RoundTrip(r.WithContext(ctx))
+		if err != nil {
+			message := upstreamURLScrubber.ReplaceAllString(err.Error(), "[url]")
+			span.RecordError(sanitizedUpstreamError{message})
+			span.SetAttributes(semconv.HTTPResponseStatusCode(0))
+			return nil, err
+		}
+		span.SetAttributes(semconv.HTTPResponseStatusCode(resp.StatusCode))
+		return resp, nil
+	})
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type sanitizedUpstreamError struct{ message string }
+
+func (e sanitizedUpstreamError) Error() string { return e.message }
+
+// RecordRouteOnSpan renames the current server span to the matched route
+// template and records the same bounded template as the span path so trace
+// queries aggregate by route, not by raw path, keeping URL identifiers out
+// of telemetry.
+func RecordRouteOnSpan(ctx context.Context, method, route string) {
+	span := trace.SpanFromContext(ctx)
+	if span.IsRecording() {
+		route = RouteLabel(route)
+		span.SetName(fmt.Sprintf("%s %s", BoundMethod(method), route))
+		span.SetAttributes(semconv.HTTPRoute(route))
+	}
 }
 
 // parseOTLPEndpoint accepts either "host:port" or a URL with a scheme. The
@@ -117,20 +212,4 @@ func parseOTLPEndpoint(raw string, insecure bool) (string, bool, error) {
 		return parsed.Host, true, nil
 	}
 	return raw, insecure, nil
-}
-
-// TraceTransport wraps an upstream transport so requests to the music engine
-// join the current trace and carry propagated context downstream.
-func TraceTransport(base http.RoundTripper) http.RoundTripper {
-	return otelhttp.NewTransport(base)
-}
-
-// RecordRouteOnSpan renames the current server span to the matched route
-// template so trace queries aggregate by route, not by raw path, keeping
-// URL identifiers out of telemetry.
-func RecordRouteOnSpan(ctx context.Context, method, route string) {
-	span := trace.SpanFromContext(ctx)
-	if span.IsRecording() {
-		span.SetName(fmt.Sprintf("%s %s", method, RouteLabel(route)))
-	}
 }

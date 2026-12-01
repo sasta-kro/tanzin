@@ -83,7 +83,9 @@ services:
       TANZIN_REDEEM_RATE_LIMIT_PER_MINUTE: "10"
       TANZIN_INVITATION_RATE_LIMIT_PER_MINUTE: "30"
       TANZIN_TELEMETRY_RATE_LIMIT_PER_MINUTE: "30"
-      TANZIN_MAX_CONCURRENT_CONVERSIONS: "2"
+      # The accepted conversion bound is ONE concurrent upstream conversion
+      # (increment 05 default), protected across config edits here.
+      TANZIN_MAX_CONCURRENT_CONVERSIONS: "1"
       TANZIN_LOG_LEVEL: "info"
       TANZIN_SERVICE_VERSION: "${TANZIN_RELEASE_VERSION:-dev}"
       # Tracing stays disabled until the operator points it at the optional

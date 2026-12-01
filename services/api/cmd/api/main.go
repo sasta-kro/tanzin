@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"tanzin/api/db"
 	"tanzin/api/internal/accounts"
@@ -108,9 +107,10 @@ func run() error {
 	mw := &httpx.Middleware{Logger: logger, Metrics: metrics, TrustedProxyCIDRs: cfg.TrustedProxyCIDRs}
 	server := &http.Server{
 		Addr: cfg.ListenAddr,
-		// otelhttp wraps the whole handler so every request carries W3C
-		// propagation, including media streams and health probes.
-		Handler:           otelhttp.NewHandler(api.NewRouter(handler, mw, metrics.Handler()), "tanzin-api"),
+		// The tracing middleware extracts W3C trace context for every request,
+		// including media streams and health probes, and owns the server span
+		// so only bounded route templates reach any exporter.
+		Handler:           observe.TracingMiddleware(api.NewRouter(handler, mw, metrics.Handler())),
 		ReadHeaderTimeout: 10 * time.Second,
 		// No overall read or write timeout: media streams live for as long as
 		// the client keeps them open.

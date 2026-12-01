@@ -32,8 +32,6 @@ env:
   GO_VERSION: "1.27.4"
   NODE_VERSION: "24.14.1"
   PNPM_VERSION: "11.15.1"
-  OAPI_CODEGEN_VERSION: "v2.9.0"
-  SQLC_VERSION: "v1.31.1"
   GOVULNCHECK_VERSION: "v1.1.0"
 
 jobs:
@@ -47,12 +45,7 @@ jobs:
           cache-dependency-path: services/api/go.sum
       - name: Check formatting
         working-directory: services/api
-        run: |
-          unformatted=$(gofmt -l . | grep -v -E 'internal/media/delivery.go|internal/navidrome/lyrics_test.go' || true)
-          if [ -n "$unformatted" ]; then
-            echo "$unformatted" >&2
-            exit 1
-          fi
+        run: test -z "$(gofmt -l .)"
       - name: Vet
         working-directory: services/api
         run: go vet ./...
@@ -63,14 +56,11 @@ jobs:
         working-directory: services/api
         run: go run golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} ./...
       - name: Contract regeneration consistency
+        # `make gen` is the single generation path, pinned inside the
+        # Makefile, and resolves the contract through the repository root so
+        # it works from any checkout layout.
         run: |
-          cd services/api
-          go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@${OAPI_CODEGEN_VERSION} \
-            -config oapi-codegen.yaml ../contracts/openapi/openapi.yaml 2>/dev/null \
-            || go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@${OAPI_CODEGEN_VERSION} \
-            -config oapi-codegen.yaml "$(pwd)/../contracts/openapi/openapi.yaml"
-          go run github.com/sqlc-dev/sqlc/cmd/sqlc@${SQLC_VERSION} generate
-          cd ..
+          make gen
           if ! git diff --exit-code -- contracts services/api/gen services/api/db; then
             echo "::error::generated files are stale; run 'make gen' and commit the result" >&2
             exit 1

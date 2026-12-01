@@ -164,14 +164,15 @@ func RouteLabel(route string) string {
 	return route
 }
 
-// ObserveRequest records one handled request. The route label is bounded
-// here as well as at the middleware boundary, so no caller can introduce
-// unbounded cardinality.
+// ObserveRequest records one handled request. The route and method labels
+// are bounded here as well as at the middleware boundary, so no caller can
+// introduce unbounded cardinality.
 func (m *Metrics) ObserveRequest(route, method string, status int, duration time.Duration) {
 	if m == nil {
 		return
 	}
 	route = RouteLabel(route)
+	method = BoundMethod(method)
 	m.httpRequests.WithLabelValues(route, method, statusClass(status)).Inc()
 	m.httpDuration.WithLabelValues(route, method).Observe(duration.Seconds())
 }

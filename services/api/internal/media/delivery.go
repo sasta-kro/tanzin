@@ -42,8 +42,8 @@ var mp3BaselineAccept = []string{"mp3"}
 
 // Source is the engine-reported shape of the track being delivered.
 type Source struct {
-	Format     string // container suffix reported by the engine, e.g. flac
-	BitRateKbps int   // source bitrate, 0 when the engine reports none
+	Format      string // container suffix reported by the engine, e.g. flac
+	BitRateKbps int    // source bitrate, 0 when the engine reports none
 }
 
 // Reason explains a conversion decision.
@@ -57,10 +57,10 @@ const (
 // Decision is the delivery plan for one track in one quality mode.
 type Decision struct {
 	Direct            bool
-	Reason            Reason  // set when not Direct
-	OutputFormat      string  // set when not Direct
-	OutputBitRateKbps int     // set when not Direct; never above the source bitrate
-	RangeCeilingKbps  int     // maxBitRate sent upstream when not Direct; 0 when Direct
+	Reason            Reason // set when not Direct
+	OutputFormat      string // set when not Direct
+	OutputBitRateKbps int    // set when not Direct; never above the source bitrate
+	RangeCeilingKbps  int    // maxBitRate sent upstream when not Direct; 0 when Direct
 }
 
 // Ceiling returns the bitrate ceiling of a transcodable quality mode. Original
