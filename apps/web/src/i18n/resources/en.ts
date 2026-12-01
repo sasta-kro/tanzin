@@ -128,6 +128,12 @@ export const en = {
     combinedTracks_one: '{{count, number}} combined track',
     combinedTracks_other: '{{count, number}} combined tracks',
     tagFilterTruncated: 'The combined selection is cut at {{limit, number}} tracks.',
+    playlistFinder: 'Find a playlist',
+    playlistFinderPlaceholder: 'Playlist name',
+    playlistFinderClear: 'Clear the playlist search',
+    playlistFinderNoMatches: 'No playlists match {{query}}',
+    playlistFinderNoMatchesHint: 'Check the spelling or try a shorter fragment.',
+    playlistFinderNestedIn: 'in {{chain}}',
   },
   album: {
     playAlbum: 'Play album',

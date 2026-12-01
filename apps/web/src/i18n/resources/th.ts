@@ -123,6 +123,12 @@ export const th = {
     matchedPlaylists_other: 'เพลย์ลิสต์ {{count, number}} รายการ',
     combinedTracks_other: 'รวม {{count, number}} เพลง',
     tagFilterTruncated: 'รายการที่รวมกันถูกตัดที่ {{limit, number}} เพลง',
+    playlistFinder: 'ค้นหาเพลย์ลิสต์',
+    playlistFinderPlaceholder: 'ชื่อเพลย์ลิสต์',
+    playlistFinderClear: 'ล้างการค้นหาเพลย์ลิสต์',
+    playlistFinderNoMatches: 'ไม่มีเพลย์ลิสต์ที่ตรงกับ {{query}}',
+    playlistFinderNoMatchesHint: 'ตรวจสอบการสะกดหรือลองใช้ข้อความที่สั้นกว่า',
+    playlistFinderNestedIn: 'ใน {{chain}}',
   },
   album: {
     playAlbum: 'เล่นอัลบั้ม',

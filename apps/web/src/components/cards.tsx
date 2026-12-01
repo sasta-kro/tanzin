@@ -105,8 +105,18 @@ export function PlaylistCard({ playlist, artworkId }: { playlist: PlaylistSummar
 
 // One compact navigable row for a nested playlist: name, track count and
 // tags. Shared by the Library hierarchy rows and the playlist detail
-// sub-playlist list; only the detail rows carry the playlist glyph.
-export function PlaylistSummaryRow({ playlist, showIcon = false }: { playlist: PlaylistSummary; showIcon?: boolean }) {
+// sub-playlist list; only the detail rows carry the playlist glyph. The
+// optional context line names the parent chain, which search results use
+// to distinguish similarly named lists.
+export function PlaylistSummaryRow({
+  playlist,
+  showIcon = false,
+  context,
+}: {
+  playlist: PlaylistSummary;
+  showIcon?: boolean;
+  context?: string;
+}) {
   const { t } = useTranslation();
   const tags = playlist.tags ?? [];
   return (
@@ -117,6 +127,7 @@ export function PlaylistSummaryRow({ playlist, showIcon = false }: { playlist: P
     >
       {showIcon ? <PlaylistIcon size={13} className="self-center text-paper-faint" /> : null}
       <span className="truncate font-medium">{playlist.name}</span>
+      {context != null ? <span className="text-xs text-paper-faint">{context}</span> : null}
       <span className="text-xs text-paper-faint">{t('playlist.tracks', { count: playlist.trackCount })}</span>
       {tags.length > 0 ? <span className="text-xs text-paper-faint">{tags.join(', ')}</span> : null}
     </Link>
