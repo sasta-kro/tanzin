@@ -22,9 +22,7 @@ import { useUiLocale } from '../i18n';
 import { formatDateTime } from '../lib/format';
 
 // The admin console works through the accepted account and invitation APIs.
-// A listener who reaches this route sees the server's own authorization
-// failure in the section error surfaces; no client-side role gate stands
-// between the browser and the API decision.
+// The section error surfaces reflect the API authorization decision.
 //
 // The one-time invitation token lives in component state only: it is shown
 // in the issue flow, never stored, never routed through a URL, and gone
@@ -38,7 +36,7 @@ function accountsQuery() {
     queryKey: ADMIN_ACCOUNTS_KEY,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const { data, error } = await listAccounts({ signal });
-      if (error != null) throw new Error(apiErrorMessage(error));
+      if (error != null) throw new Error(apiErrorMessage(error, 'errors.administratorRequired'));
       return data?.accounts ?? [];
     },
     retry: false,
@@ -51,7 +49,7 @@ function invitationsQuery() {
     queryKey: ADMIN_INVITATIONS_KEY,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const { data, error } = await listInvitations({ signal });
-      if (error != null) throw new Error(apiErrorMessage(error));
+      if (error != null) throw new Error(apiErrorMessage(error, 'errors.administratorRequired'));
       return data?.invitations ?? [];
     },
     retry: false,

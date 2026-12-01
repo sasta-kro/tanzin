@@ -13,20 +13,20 @@ import {
   listMyHistory,
   listPlaylists,
   search,
-  type Problem,
 } from './index';
 import type { QualityMode } from '../player/quality';
 import i18n from '../i18n';
 
-// Reads a human-facing message from a Problem response without leaking any
-// internal detail beyond what the contract already exposes. Server-provided
-// detail passes through as upstream text; only the app-owned fallback is
-// translated.
-export function apiErrorMessage(error: unknown): string {
-  if (error != null && typeof error === 'object' && 'detail' in error) {
-    const problem = error as Problem;
-    if (typeof problem.detail === 'string' && problem.detail.length > 0) {
-      return problem.detail;
+// Problem Details prose can change independently of the interface locale.
+export function apiErrorMessage(error: unknown, forbiddenKey = 'errors.forbidden'): string {
+  if (error != null && typeof error === 'object' && 'status' in error) {
+    switch (error.status) {
+      case 400: return i18n.t('errors.invalidRequest');
+      case 401: return i18n.t('errors.signInRequired');
+      case 403: return i18n.t(forbiddenKey);
+      case 404: return i18n.t('errors.notFound');
+      case 409: return i18n.t('errors.conflict');
+      case 429: return i18n.t('errors.rateLimited');
     }
   }
   return i18n.t('errors.requestFailed');

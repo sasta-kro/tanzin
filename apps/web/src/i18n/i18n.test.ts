@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import i18next from 'i18next';
+import { apiErrorMessage } from '../api/queries';
 import {
   LANGUAGE_STORAGE_KEY,
   SUPPORTED_LANGUAGES,
@@ -169,6 +170,14 @@ describe('translation behavior', () => {
     expect(i18next.t('libraryPage.tracks', { count: 3 })).toBe('3 трека');
     expect(i18next.t('libraryPage.tracks', { count: 5 })).toBe('5 треков');
     expect(i18next.t('libraryPage.tracks', { count: 21 })).toBe('21 трек');
+  });
+
+  it('localizes API failures without displaying the server detail', async () => {
+    await i18next.changeLanguage('ru');
+    const error = { status: 403, detail: 'Internal server detail' };
+    expect(apiErrorMessage(error)).toBe('Доступ запрещён.');
+    expect(apiErrorMessage(error, 'errors.administratorRequired')).toBe('Требуются права администратора.');
+    expect(apiErrorMessage({ status: 500, detail: error.detail })).toBe(i18next.t('errors.requestFailed'));
   });
 
   it('uses the single Thai and Burmese plural form', async () => {

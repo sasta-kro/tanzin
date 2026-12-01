@@ -347,6 +347,13 @@ export const en = {
     darkMode: 'Dark mode',
   },
   errors: {
+    invalidRequest: 'Check the entered information and try again.',
+    signInRequired: 'Sign in to continue.',
+    forbidden: 'Access denied.',
+    administratorRequired: 'Administrator role required.',
+    notFound: 'The requested item could not be found.',
+    conflict: 'The item is in a conflicting state. Refresh and try again.',
+    rateLimited: 'Too many requests. Wait a moment and try again.',
     requestFailed: 'The request failed. Check the connection and try again.',
     invalidCredentials: 'The username or password is not valid, or the account is not approved.',
     signInRateLimited: 'Too many sign-in attempts. Wait a moment and try again.',
