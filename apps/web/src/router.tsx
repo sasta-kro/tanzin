@@ -23,6 +23,7 @@ import { AdminPage } from './routes/admin';
 import { SearchPage } from './routes/search';
 import { ArtistPage } from './routes/artist';
 import { AlbumPage } from './routes/album';
+import { TrackPage } from './routes/track';
 import { NowPlayingPage } from './routes/queue';
 import { SettingsPage } from './routes/settings';
 
@@ -167,6 +168,17 @@ const queueRoute = createRoute({
   component: NowPlayingPage,
 });
 
+const trackRoute = createRoute({
+  getParentRoute: () => protectedRoute,
+  path: '/tracks/$trackId',
+  component: function TrackEntry() {
+    const { trackId } = trackRoute.useParams();
+    // Keying by the route parameter resets the lyrics expansion and the
+    // condensed bar when the same route navigates to a different song.
+    return <TrackPage key={trackId} trackId={trackId} />;
+  },
+});
+
 // Each addChildren call returns the parent with its children registered in
 // the types the router depends on; the bare routes lose that registration.
 const protectedTree = protectedRoute.addChildren([
@@ -180,6 +192,7 @@ const protectedTree = protectedRoute.addChildren([
   artistRoute,
   albumRoute,
   queueRoute,
+  trackRoute,
   settingsRoute,
 ]);
 const routeTree = rootRoute.addChildren([loginRoute, redeemRoute, protectedTree]);
