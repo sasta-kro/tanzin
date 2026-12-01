@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link, Outlet, useCanGoBack, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -75,33 +75,38 @@ function useNavItems() {
 // state and visible focus in both the expanded pane and the icon rail.
 function NavLink({
   to,
+  params,
   label,
   icon,
   testid,
   pathname,
-  rail,
-  children,
+  count,
 }: {
   to: string;
+  params?: { playlistId: string };
   label: string;
   icon: React.ReactNode;
   testid?: string;
   pathname: string;
-  rail: boolean;
-  children?: React.ReactNode;
+  count?: number;
 }) {
+  const currentPath = params == null ? to : to.replace('$playlistId', params.playlistId);
+  const showCount = count != null && count > 0;
+  const countId = showCount && testid != null ? `${testid}-count` : undefined;
   return (
     <Link
       to={to}
+      params={params}
       className="sidebar-link"
       data-testid={testid}
-      aria-current={pathname === to ? 'page' : undefined}
-      aria-label={rail ? label : undefined}
-      title={rail ? label : undefined}
+      aria-current={pathname === currentPath ? 'page' : undefined}
+      aria-label={label}
+      aria-describedby={countId}
+      title={label}
     >
       {icon}
-      {rail ? null : label}
-      {children}
+      <span className="sidebar-label">{label}</span>
+      {showCount ? <span className="sidebar-count" id={countId}>{count}</span> : null}
     </Link>
   );
 }
@@ -130,41 +135,29 @@ function Sidebar({
     <aside
       id="listening-sidebar"
       className={`listening-sidebar theme-chrome hidden shrink-0 flex-col md:flex ${collapsed ? 'sidebar-rail' : ''}`}
-      style={{ width: `${collapsed ? NAV_RAIL_WIDTH : width}px` }}
+      style={{ width: collapsed ? NAV_RAIL_WIDTH : width, '--sidebar-rail-width': `${NAV_RAIL_WIDTH}px` } as CSSProperties}
       data-testid="listening-sidebar"
       data-collapsed={collapsed ? 'true' : 'false'}
     >
       <Link to="/" className="shell-brand" aria-label="Tanzin">
-        <BrandGlyph size={collapsed ? 30 : 34} />
-        {collapsed ? null : <span className="wordmark">Tanzin</span>}
+        <BrandGlyph size={34} />
+        <span className="sidebar-label wordmark">Tanzin</span>
       </Link>
-      <nav className="flex flex-col gap-1 px-3" aria-label={t('nav.catalogRegion')}>
+      <nav className="flex flex-col gap-1" aria-label={t('nav.catalogRegion')}>
         {primaryNav.map(({ to, label, icon, testid }) => (
-          <NavLink key={to} to={to} label={label} icon={icon} testid={testid} pathname={pathname} rail={collapsed} />
+          <NavLink key={to} to={to} label={label} icon={icon} testid={testid} pathname={pathname} />
         ))}
-        <Link
+        <NavLink
           to="/queue"
-          className="sidebar-link"
-          data-testid="nav-queue"
-          aria-current={pathname === '/queue' ? 'page' : undefined}
-          aria-label={collapsed ? t('nav.queue') : undefined}
-          title={collapsed ? t('nav.queue') : undefined}
-        >
-          <QueueIcon size={20} />
-          {collapsed ? null : t('nav.queue')}
-          {queueCount > 0 ? (
-            collapsed ? (
-              <span className="sidebar-count-rail" aria-hidden>
-                {queueCount}
-              </span>
-            ) : (
-              <span className="sidebar-count">{queueCount}</span>
-            )
-          ) : null}
-        </Link>
+          label={t('nav.queue')}
+          icon={<QueueIcon size={20} />}
+          testid="nav-queue"
+          pathname={pathname}
+          count={queueCount}
+        />
       </nav>
       <nav
-        className="mt-4 min-h-0 overflow-y-auto border-t border-[var(--border)] px-3 pt-3"
+        className="mt-4 min-h-0 overflow-y-auto border-t border-[var(--border)] pt-3"
         aria-label={t('nav.libraryRegion')}
       >
         <NavLink
@@ -173,7 +166,6 @@ function Sidebar({
           icon={<HeartIcon size={20} />}
           testid="nav-liked"
           pathname={pathname}
-          rail={collapsed}
         />
         <NavLink
           to="/history"
@@ -181,7 +173,6 @@ function Sidebar({
           icon={<HistoryIcon size={20} />}
           testid="nav-history"
           pathname={pathname}
-          rail={collapsed}
         />
         {user.role === 'admin' ? (
           <NavLink
@@ -190,47 +181,39 @@ function Sidebar({
             icon={<ShieldIcon size={20} />}
             testid="nav-admin"
             pathname={pathname}
-            rail={collapsed}
           />
         ) : null}
         {playlists.data?.slice(0, 6).map((playlist) => (
-          <Link
+          <NavLink
             key={playlist.id}
             to="/playlists/$playlistId"
             params={{ playlistId: playlist.id }}
-            className="sidebar-link"
-            aria-label={playlist.name}
-            title={playlist.name}
-          >
-            <LibraryIcon size={20} />
-            {collapsed ? null : <span className="truncate">{playlist.name}</span>}
-          </Link>
+            label={playlist.name}
+            icon={<LibraryIcon size={20} />}
+            pathname={pathname}
+          />
         ))}
       </nav>
       <div className="sidebar-footer">
         <button
           type="button"
-          className={collapsed ? 'icon-btn self-center' : 'shell-tool'}
+          className="shell-tool"
           data-testid="nav-collapse"
           aria-label={collapseLabel}
           title={collapseLabel}
           aria-expanded={!collapsed}
           onClick={onToggleCollapse}
         >
-          {collapsed ? <ChevronsRightIcon size={18} /> : <ChevronsLeftIcon size={16} />}
-          {collapsed ? null : collapseLabel}
+          {collapsed ? <ChevronsRightIcon size={18} /> : <ChevronsLeftIcon size={18} />}
+          <span className="sidebar-label">{collapseLabel}</span>
         </button>
-        <AppearanceToggle compact={collapsed} />
-        {collapsed ? (
-          <SignOutButton compact testid="logout" />
-        ) : (
-          <div className="sidebar-account">
-            <p className="truncate text-sm font-semibold text-paper" data-testid="sidebar-user-name">
-              {user.displayName}
-            </p>
-            <SignOutButton className="sidebar-signout" testid="logout" />
-          </div>
-        )}
+        <AppearanceToggle />
+        <div className="sidebar-account">
+          <p className="sidebar-account-name truncate text-sm font-semibold text-paper" data-testid="sidebar-user-name">
+            {user.displayName}
+          </p>
+          <SignOutButton className="shell-tool sidebar-signout" testid="logout" />
+        </div>
       </div>
     </aside>
   );
@@ -244,7 +227,7 @@ function SignOutButton({ className, testid, compact = false }: { className?: str
   const signOutMutation = useSignOut();
   const label = signOutMutation.isPending ? t('shell.signingOut') : t('shell.signOut');
   return (
-    <span className={className != null && className.includes('w-full') ? 'block' : undefined}>
+    <span>
       {signOutMutation.isError ? (
         <p className="mt-1 text-xs text-clay-400" role="alert" data-testid={`${testid}-error`}>
           {signOutMutation.error.message}
@@ -254,12 +237,13 @@ function SignOutButton({ className, testid, compact = false }: { className?: str
         type="button"
         className={compact ? 'icon-btn' : className ?? 'btn btn-ghost'}
         data-testid={testid}
-        aria-label={compact ? label : undefined}
+        aria-label={label}
+        title={label}
         disabled={signOutMutation.isPending}
         onClick={() => signOutMutation.mutate()}
       >
         <LogoutIcon size={14} />
-        {compact ? null : label}
+        {compact ? null : <span className="sidebar-label">{label}</span>}
       </button>
     </span>
   );

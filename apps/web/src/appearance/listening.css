@@ -1,4 +1,6 @@
 .listening-sidebar {
+  --sidebar-inset: 0.4rem;
+  --sidebar-icon-column: calc(var(--sidebar-rail-width) - 2 * var(--sidebar-inset));
   border-right: 1px solid var(--border);
 }
 
@@ -13,21 +15,42 @@
 }
 
 .listening-sidebar > .shell-brand {
-  margin: 1.55rem 1.15rem 1.8rem;
+  display: grid;
+  grid-template-columns: var(--sidebar-icon-column) auto;
+  gap: 0;
+  margin: 1.55rem var(--sidebar-inset) 1.8rem;
+}
+
+.listening-sidebar nav {
+  padding-inline: var(--sidebar-inset);
 }
 
 .sidebar-link,
 .shell-tool {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--sidebar-icon-column) minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.7rem;
   min-height: 2.65rem;
-  padding: 0.45rem 0.8rem;
+  padding: 0.45rem 0.8rem 0.45rem 0;
   border-radius: 0.7rem;
   color: var(--ink);
   font-size: 0.975rem;
   font-weight: 500;
   text-align: left;
+}
+
+.listening-sidebar > .shell-brand > svg,
+.sidebar-link > svg,
+.shell-tool > svg {
+  grid-column: 1;
+  justify-self: center;
+}
+
+.sidebar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar-link:hover,
@@ -42,7 +65,8 @@
 }
 
 .sidebar-count {
-  margin-inline-start: auto;
+  grid-column: 3;
+  margin-inline-start: 0.4rem;
   font-size: 0.8rem;
 }
 
@@ -51,23 +75,25 @@
   flex-direction: column;
   gap: 0.5rem;
   margin-top: auto;
-  padding: 0.65rem 0.75rem 0.85rem;
+  padding: 0.65rem var(--sidebar-inset) 0.85rem;
 }
 
 .sidebar-account {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
-  padding: 0.75rem 0.8rem 0;
+  padding-top: 0.75rem;
   border-top: 1px solid var(--border);
 }
 
+.sidebar-account-name {
+  padding-inline: 0.8rem;
+}
+
 .sidebar-signout {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  width: 100%;
   min-height: 2.35rem;
-  padding: 0.25rem 0.45rem;
-  margin-inline-start: -0.45rem;
+  padding-block: 0.25rem;
   border-radius: 0.45rem;
   color: var(--muted);
   font-size: 0.8rem;
@@ -444,29 +470,24 @@ a.header-icon {
   bottom: 25%;
 }
 
-/* Collapsed navigation rail: icons stay centered with their translated
- * accessible names carried by aria-label and title. */
-.sidebar-rail .shell-brand {
-  margin: 1.4rem auto 1.35rem;
+/* The rail hides labels while preserving the icon column and row positions. */
+.sidebar-rail .sidebar-label {
+  display: none;
 }
 
-.sidebar-rail nav {
-  padding-inline: 0.4rem;
+.sidebar-rail .sidebar-account-name {
+  visibility: hidden;
 }
 
-.sidebar-rail .sidebar-link {
-  justify-content: center;
-  padding-inline: 0;
+.sidebar-rail .sidebar-link,
+.sidebar-rail .shell-tool {
+  padding-inline-end: 0;
 }
 
-.sidebar-link {
-  position: relative;
-}
-
-.sidebar-count-rail {
+.sidebar-rail .sidebar-count {
   position: absolute;
-  top: 0.3rem;
-  right: 0.55rem;
+  inset-block-start: 0.3rem;
+  inset-inline-end: 0.55rem;
   min-width: 0.95rem;
   padding-inline: 0.2rem;
   border-radius: 999px;
@@ -476,16 +497,6 @@ a.header-icon {
   font-weight: 600;
   line-height: 1.3;
   text-align: center;
-}
-
-.sidebar-footer .icon-btn {
-  align-self: center;
-}
-
-/* The sign-out control wraps its button (and pending/error note) in a span,
- * so the rail centers that wrapper instead. */
-.sidebar-rail .sidebar-footer > span {
-  align-self: center;
 }
 
 /* Browsing lyrics pane: chrome surface beside the content area. The body

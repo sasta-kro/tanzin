@@ -88,7 +88,7 @@ export function AppearanceSettings() {
 
 // The mode toggle keeps its translated accessible name in both the expanded
 // sidebar and the collapsed icon rail.
-export function AppearanceToggle({ compact = false }: { compact?: boolean }) {
+export function AppearanceToggle() {
   const { t } = useTranslation();
   const { resolvedMode } = useAppearance();
   const nextMode = resolvedMode === 'dark' ? 'light' : 'dark';
@@ -97,13 +97,13 @@ export function AppearanceToggle({ compact = false }: { compact?: boolean }) {
   return (
     <button
       type="button"
-      className={compact ? 'icon-btn self-center' : 'shell-tool'}
-      aria-label={compact ? label : undefined}
-      title={compact ? label : undefined}
+      className="shell-tool"
+      aria-label={label}
+      title={label}
       onClick={() => window.tanzinAppearance.setPreference({ mode: nextMode })}
     >
       {nextMode === 'light' ? <SunIcon size={18} /> : <MoonIcon size={18} />}
-      {compact ? null : label}
+      <span className="sidebar-label">{label}</span>
     </button>
   );
 }
