@@ -25,7 +25,7 @@
   padding: 0.45rem 0.8rem;
   border-radius: 0.7rem;
   color: var(--ink);
-  font-size: 0.95rem;
+  font-size: 0.975rem;
   font-weight: 500;
   text-align: left;
 }
@@ -321,7 +321,8 @@ a.header-icon {
   --muted: #fae0e9;
 }
 
-.compact-dock .compact-next {
+.compact-dock .compact-next,
+.compact-dock .track-like {
   width: 2.75rem;
   height: 2.75rem;
 }

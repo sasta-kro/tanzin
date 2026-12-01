@@ -11,6 +11,10 @@ const KEYBOARD_STEP_PX = 24;
 export function PaneDivider({
   label,
   growDirection,
+  controls,
+  width,
+  minWidth,
+  maxWidth,
   onWidthDelta,
   onReset,
   className = '',
@@ -19,6 +23,10 @@ export function PaneDivider({
   // Which horizontal arrow widens the controlled pane: the navigation pane
   // grows east (ArrowRight), the right lyrics pane grows west (ArrowLeft).
   growDirection: 'east' | 'west';
+  controls: string;
+  width: number;
+  minWidth: number;
+  maxWidth: number;
   onWidthDelta: (deltaPx: number) => void;
   onReset: () => void;
   className?: string;
@@ -28,6 +36,12 @@ export function PaneDivider({
 
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'Home' || event.key === 'End' || event.key === 'Enter') {
+        event.preventDefault();
+        if (event.key === 'Enter') onReset();
+        else onWidthDelta((event.key === 'Home' ? minWidth : maxWidth) - width);
+        return;
+      }
       const east = event.key === 'ArrowRight';
       const west = event.key === 'ArrowLeft';
       if (!east && !west) return;
@@ -35,10 +49,11 @@ export function PaneDivider({
       const widening = growDirection === 'east' ? east : west;
       onWidthDelta(widening ? KEYBOARD_STEP_PX : -KEYBOARD_STEP_PX);
     },
-    [growDirection, onWidthDelta],
+    [growDirection, maxWidth, minWidth, onReset, onWidthDelta, width],
   );
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     lastXRef.current = event.clientX;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -68,6 +83,10 @@ export function PaneDivider({
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
+      aria-controls={controls}
+      aria-valuemin={minWidth}
+      aria-valuemax={maxWidth}
+      aria-valuenow={width}
       title={t('shell.dividerHint')}
       tabIndex={0}
       data-testid={`divider-${growDirection}`}

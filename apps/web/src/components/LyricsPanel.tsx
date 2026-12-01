@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { playerStore } from '../player/store';
@@ -26,10 +26,12 @@ function prefersReducedMotion(): boolean {
 // the line above it stays in context and upcoming lines remain legible
 // below. Trailing space inside the scroll container lets the closing lines
 // of a song reach the same anchor.
-function leadLine(container: HTMLElement, line: HTMLElement): void {
-  const lead = line.offsetHeight + 12;
-  const target = Math.max(0, line.offsetTop - lead);
-  container.scrollTo({ top: target, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+function leadLine(container: HTMLElement, line: HTMLElement, immediate = false): void {
+  const lead = Math.min(line.offsetHeight + 12, 52);
+  const relativeTop = line.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  const target = Math.max(0, container.scrollTop + relativeTop - lead);
+  const jump = immediate || Math.abs(target - container.scrollTop) >= container.clientHeight;
+  container.scrollTo({ top: target, behavior: jump || prefersReducedMotion() ? 'instant' : 'smooth' });
 }
 
 function useLyricsLines(trackId: string | undefined) {
@@ -66,6 +68,7 @@ export function LyricsBody({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLParagraphElement | null>(null);
+  const tailRef = useRef<HTMLDivElement | null>(null);
   const followPausedUntilRef = useRef(0);
   const selfScrollUntilRef = useRef(0);
   const [away, setAway] = useState(false);
@@ -73,8 +76,34 @@ export function LyricsBody({
   const synced = isSyncedLyrics(lines);
   const activeIndex = synced ? activeLyricLineIndex(lines, positionMs) : -1;
 
+  // Reset before following a track that already has a saved playback position.
+  useLayoutEffect(() => {
+    followPausedUntilRef.current = 0;
+    selfScrollUntilRef.current = 0;
+    setAway(false);
+    containerRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+  }, [trackId]);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const tail = tailRef.current;
+    if (!synced || container == null || tail == null) return;
+    const update = () => {
+      tail.style.height = `${container.clientHeight}px`;
+      const line = activeLineRef.current;
+      if (line == null || performance.now() < followPausedUntilRef.current) return;
+      selfScrollUntilRef.current = performance.now() + SELF_SCROLL_GRACE_MS;
+      leadLine(container, line, true);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [synced, trackId, lyrics.data]);
+
   // Follow the current line whenever the listener has not scrolled away.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!synced || activeIndex < 0) return;
     if (performance.now() < followPausedUntilRef.current) return;
     const container = containerRef.current;
@@ -84,13 +113,6 @@ export function LyricsBody({
     leadLine(container, line);
     setAway(false);
   }, [activeIndex, synced, trackId]);
-
-  // A new track resets the follow pause and the scroll position.
-  useEffect(() => {
-    followPausedUntilRef.current = 0;
-    setAway(false);
-    containerRef.current?.scrollTo({ top: 0 });
-  }, [trackId]);
 
   if (trackId == null) return null;
 
@@ -144,7 +166,7 @@ export function LyricsBody({
     const line = activeLineRef.current;
     if (container == null || line == null) return;
     selfScrollUntilRef.current = performance.now() + SELF_SCROLL_GRACE_MS;
-    leadLine(container, line);
+    leadLine(container, line, true);
   };
 
   return (
@@ -162,8 +184,11 @@ export function LyricsBody({
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className={`lyrics-scroll space-y-3 overflow-y-auto pr-1 pb-40 ${scrollClassName}`}
+        className={`lyrics-scroll space-y-3 overflow-y-auto pr-1 ${scrollClassName}`}
+        data-synced={synced}
         data-testid="lyrics-scroll"
+        tabIndex={0}
+        aria-label={t('lyrics.title')}
       >
         {lines.map((line, index) => {
           const active = index === activeIndex;
@@ -178,6 +203,7 @@ export function LyricsBody({
             </p>
           );
         })}
+        {synced ? <div ref={tailRef} aria-hidden="true" /> : null}
       </div>
     </div>
   );
@@ -194,12 +220,13 @@ export function LyricsPanel({ className = '' }: { className?: string }) {
   return (
     <section
       id="now-playing-lyrics"
+      tabIndex={-1}
       className={`panel p-4 sm:p-5 ${className}`}
       aria-label={t('lyrics.title')}
       data-testid="lyrics-panel"
     >
       <h3 className="mb-3 text-sm font-semibold text-paper-dim">{t('lyrics.title')}</h3>
-      <LyricsBody trackId={entry.track.id} scrollClassName="max-h-[min(18rem,45dvh)]" />
+      <LyricsBody trackId={entry.track.id} scrollClassName="lyrics-scroll-inline" />
     </section>
   );
 }

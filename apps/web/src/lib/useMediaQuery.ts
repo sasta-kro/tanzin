@@ -1,4 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+
+function subscribeToViewport(notify: () => void) {
+  window.addEventListener('resize', notify);
+  return () => window.removeEventListener('resize', notify);
+}
+
+export function useViewportWidth(): number {
+  return useSyncExternalStore(subscribeToViewport, () => window.innerWidth, () => 0);
+}
 
 // Reactive viewport query for layout decisions the components must know
 // about in JS (for example, whether a dock control toggles a pane or links

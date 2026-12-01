@@ -494,8 +494,8 @@ input[type="range"].rail::-moz-range-thumb {
 }
 
 .lyrics-scroll {
-  /* The lyric lines anchor their offsetTop to this scroll container. */
   position: relative;
+  overflow-anchor: none;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
@@ -508,4 +508,12 @@ input[type="range"].rail::-moz-range-thumb {
   right: 0;
   z-index: 2;
   background: var(--surface);
+}
+
+.lyrics-scroll-inline {
+  max-height: min(18rem, 45dvh);
+}
+
+.lyrics-scroll-inline[data-synced='true'] {
+  height: min(18rem, 45dvh);
 }

@@ -16,6 +16,7 @@ export function LyricsPane({ width, onClose }: { width: number; onClose: () => v
 
   return (
     <aside
+      id="listening-lyrics"
       className="lyrics-pane theme-chrome hidden shrink-0 flex-col lg:flex"
       style={{ width: `${width}px` }}
       aria-label={t('lyrics.title')}
@@ -43,6 +44,7 @@ export function LyricsPane({ width, onClose }: { width: number; onClose: () => v
         </button>
       </header>
       <div className="lyrics-pane-body flex min-h-0 flex-1 flex-col px-4 pb-4">
+        <h2 className="mb-2 text-sm font-semibold text-paper-dim">{t('lyrics.title')}</h2>
         <LyricsBody
           trackId={entry.track.id}
           className="flex h-full min-h-0 flex-col"

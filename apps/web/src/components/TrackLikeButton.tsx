@@ -16,7 +16,7 @@ export function TrackLikeButton({ track, size = 17 }: { track: Track; size?: num
   return (
     <button
       type="button"
-      className={`icon-btn ${liked ? 'text-brass-300' : ''}`}
+      className={`icon-btn track-like shrink-0 ${liked ? 'text-brass-300' : ''}`}
       aria-label={label}
       title={label}
       aria-pressed={liked}

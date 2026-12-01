@@ -1,4 +1,5 @@
-import { Link } from '@tanstack/react-router';
+import { useEffect } from 'react';
+import { Link, useRouterState } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
@@ -17,6 +18,12 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function revealLyrics(smooth: boolean): void {
+  const panel = document.getElementById('now-playing-lyrics');
+  panel?.focus({ preventScroll: true });
+  panel?.scrollIntoView({ behavior: smooth && !prefersReducedMotion() ? 'smooth' : 'instant', block: 'start' });
+}
+
 // Now playing: the full playback surface with the editable queue beneath
 // it. The hero stays compact on phones so the current lyric stays reachable,
 // and the jump control brings the inline lyrics into view directly.
@@ -24,13 +31,14 @@ export function NowPlayingPage() {
   const { t } = useTranslation();
   const queue = playerStore((state) => state.queue);
   const entry = queue.entries.find((candidate) => candidate.uid === queue.currentUid);
+  const lyricsRequested = useRouterState({ select: (state) => state.location.hash === 'now-playing-lyrics' });
+  const hasTrack = entry != null;
 
-  const showLyrics = () => {
-    document.getElementById('now-playing-lyrics')?.scrollIntoView({
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      block: 'start',
-    });
-  };
+  useEffect(() => {
+    if (!lyricsRequested || !hasTrack) return;
+    const frame = requestAnimationFrame(() => revealLyrics(false));
+    return () => cancelAnimationFrame(frame);
+  }, [lyricsRequested, hasTrack]);
 
   return (
     <div className="space-y-4 sm:space-y-8">
@@ -87,7 +95,7 @@ export function NowPlayingPage() {
                 type="button"
                 className="btn btn-ghost px-3 py-1.5 text-xs"
                 data-testid="show-lyrics"
-                onClick={showLyrics}
+                onClick={() => revealLyrics(true)}
               >
                 <LyricsIcon size={16} />
                 {t('lyrics.jump')}

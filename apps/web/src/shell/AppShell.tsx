@@ -22,10 +22,13 @@ import { PlayerBar } from '../components/PlayerBar';
 import { LyricsPane } from '../components/LyricsPane';
 import { PaneDivider } from '../components/PaneDivider';
 import { AppearanceToggle } from '../appearance/AppearanceControls';
-import { useMediaQuery } from '../lib/useMediaQuery';
+import { useMediaQuery, useViewportWidth } from '../lib/useMediaQuery';
 import {
   NAV_DEFAULT_WIDTH,
   LYRICS_DEFAULT_WIDTH,
+  LYRICS_MIN_WIDTH,
+  NAV_MAX_WIDTH,
+  NAV_MIN_WIDTH,
   clampLyricsWidth,
   clampNavWidth,
   loadLayoutPrefs,
@@ -39,17 +42,18 @@ import type { User } from '../api/client/types.gen';
 // The browsing lyrics pane needs room for the content area beside it; below
 // this width the dock hands lyrics off to the inline Now Playing view.
 const LYRICS_PANE_QUERY = '(min-width: 64rem)';
+const CONTENT_MIN_WIDTH = 400;
 
 // Global space toggles playback when focus rests on the browsing surface,
 // never while typing or on interactive controls that own the key.
 function useGlobalPlaybackKeys() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'Space') return;
+      if (event.code !== 'Space' || event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       const tagName = target?.tagName ?? '';
       const interactive = ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(tagName);
-      if (interactive || target?.isContentEditable) return;
+      if (interactive || target?.isContentEditable || target?.closest('.lyrics-scroll')) return;
       event.preventDefault();
       player.togglePlayPause();
     };
@@ -124,6 +128,7 @@ function Sidebar({
 
   return (
     <aside
+      id="listening-sidebar"
       className={`listening-sidebar theme-chrome hidden shrink-0 flex-col md:flex ${collapsed ? 'sidebar-rail' : ''}`}
       style={{ width: `${collapsed ? NAV_RAIL_WIDTH : width}px` }}
       data-testid="listening-sidebar"
@@ -342,14 +347,24 @@ export function AppShell() {
   // storage.
   const [layout, setLayout] = useState<LayoutPrefs>(() => loadLayoutPrefs());
   useEffect(() => {
-    const timer = window.setTimeout(() => saveLayoutPrefs(layout), 300);
-    return () => window.clearTimeout(timer);
+    const persist = () => saveLayoutPrefs(layout);
+    const timer = window.setTimeout(persist, 300);
+    window.addEventListener('pagehide', persist);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', persist);
+    };
   }, [layout]);
 
+  const viewportWidth = useViewportWidth();
   const paneFits = useMediaQuery(LYRICS_PANE_QUERY);
   // One visible lyrics view: while Now Playing is open the pane stands down
   // and the inline lyrics carry the track.
   const paneVisible = layout.lyricsOpen && paneFits && pathname !== '/queue' && hasCurrentEntry;
+  const navMax = paneVisible ? clampNavWidth(viewportWidth - CONTENT_MIN_WIDTH - LYRICS_MIN_WIDTH) : NAV_MAX_WIDTH;
+  const navWidth = layout.navCollapsed ? NAV_RAIL_WIDTH : Math.min(layout.navWidth, navMax);
+  const lyricsMax = clampLyricsWidth(viewportWidth - CONTENT_MIN_WIDTH - navWidth);
+  const lyricsWidth = Math.min(layout.lyricsWidth, lyricsMax);
 
   useGlobalPlaybackKeys();
 
@@ -394,20 +409,28 @@ export function AppShell() {
           queueCount={queueCount}
           pathname={pathname}
           collapsed={layout.navCollapsed}
-          width={layout.navWidth}
+          width={navWidth}
           onToggleCollapse={() =>
             setLayout((previous) => ({ ...previous, navCollapsed: !previous.navCollapsed }))
           }
         />
-        <PaneDivider
-          className="hidden md:block"
-          growDirection="east"
-          label={t('nav.resize')}
-          onWidthDelta={(delta) =>
-            setLayout((previous) => ({ ...previous, navWidth: clampNavWidth(previous.navWidth + delta) }))
-          }
-          onReset={() => setLayout((previous) => ({ ...previous, navWidth: NAV_DEFAULT_WIDTH }))}
-        />
+        {layout.navCollapsed ? null : (
+          <PaneDivider
+            className="hidden md:block"
+            growDirection="east"
+            label={t('nav.resize')}
+            controls="listening-sidebar"
+            width={navWidth}
+            minWidth={NAV_MIN_WIDTH}
+            maxWidth={navMax}
+            onWidthDelta={(delta) =>
+              setLayout((previous) => ({
+                ...previous, navWidth: Math.min(navMax, clampNavWidth(Math.min(previous.navWidth, navMax) + delta)),
+              }))
+            }
+            onReset={() => setLayout((previous) => ({ ...previous, navWidth: NAV_DEFAULT_WIDTH }))}
+          />
+        )}
         <div className="flex min-w-0 flex-1 flex-col">
           <ListeningHeader pathname={pathname} />
           <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto" data-testid="main-scroll">
@@ -422,13 +445,19 @@ export function AppShell() {
               className="hidden lg:block"
               growDirection="west"
               label={t('lyrics.resize')}
+              controls="listening-lyrics"
+              width={lyricsWidth}
+              minWidth={LYRICS_MIN_WIDTH}
+              maxWidth={lyricsMax}
               onWidthDelta={(delta) =>
-                setLayout((previous) => ({ ...previous, lyricsWidth: clampLyricsWidth(previous.lyricsWidth + delta) }))
+                setLayout((previous) => ({
+                  ...previous, lyricsWidth: Math.min(lyricsMax, clampLyricsWidth(Math.min(previous.lyricsWidth, lyricsMax) + delta)),
+                }))
               }
               onReset={() => setLayout((previous) => ({ ...previous, lyricsWidth: LYRICS_DEFAULT_WIDTH }))}
             />
             <LyricsPane
-              width={layout.lyricsWidth}
+              width={lyricsWidth}
               onClose={() => setLayout((previous) => ({ ...previous, lyricsOpen: false }))}
             />
           </>

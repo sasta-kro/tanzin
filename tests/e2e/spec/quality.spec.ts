@@ -222,7 +222,8 @@ test.describe('quality, lyrics and playback recovery', () => {
     await expectAudioPlaying(page);
 
     await openQueue(page);
-    await expect(page.getByTestId('lyrics-panel')).toHaveCount(0);
+    await expect(page.getByTestId('lyrics-empty')).toBeVisible();
+    await expect(page.getByTestId('lyrics-scroll')).toHaveCount(0);
     await expect(page.getByTestId('delivery-status')).toHaveCount(0);
 
     // Transport stays fully usable without lyrics.

@@ -67,8 +67,8 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
               <PlayIcon size={16} />
             </button>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-paper">{track.title}</p>
-              <p className="truncate text-xs text-paper-dim">
+              <p className="truncate text-[0.9375rem] font-semibold text-paper">{track.title}</p>
+              <p className="truncate text-[0.8125rem] text-paper-dim">
                 {track.artistId != null ? (
                   <Link
                     to="/artists/$artistId"

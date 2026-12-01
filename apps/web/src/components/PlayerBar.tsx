@@ -97,8 +97,8 @@ export function PlayerBar({
             <Artwork opaqueId={entry.track.albumId ?? entry.track.id} alt="" size={96} className="h-full w-full" />
           </div>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-paper">{entry.track.title}</p>
-            <p className="truncate text-xs text-paper-dim">
+            <p className="truncate text-[0.9375rem] font-semibold text-paper">{entry.track.title}</p>
+            <p className="truncate text-[0.8125rem] text-paper-dim">
               {entry.track.artist}
             </p>
           </div>
@@ -125,6 +125,8 @@ export function PlayerBar({
           ) : (
             <Link
               to="/queue"
+              hash="now-playing-lyrics"
+              hashScrollIntoView={false}
               className="icon-btn"
               data-testid="lyrics-in-now-playing"
               aria-label={t('lyrics.openInNowPlaying')}
@@ -161,6 +163,7 @@ export function PlayerBar({
               <span className="block truncate text-xs text-paper-dim">{entry.track.artist}</span>
             </span>
           </Link>
+          <TrackLikeButton track={entry.track} size={17} />
           <PlayPauseButton testid="play-pause-compact" />
           <button
             type="button"
