@@ -387,16 +387,9 @@ echo "==> verifying restored engine state"
 # binary) and the database copied to a writable path first: it carries the
 # WAL journal mode, and SQLite cannot open a WAL database on a read-only
 # mount because it must create the -shm/-wal sidecars even to read.
-# Digests hash the ordered concatenation host-side, exactly as
-# prod-backup.sh records them: the sqlite3 build inside the engine image
-# ships no md5 SQL function.
-host_md5() {
-    if command -v md5 >/dev/null 2>&1; then
-        printf '%s' "$1" | md5 -q
-    else
-        printf '%s' "$1" | md5sum | cut -d' ' -f1
-    fi
-}
+# Digests hash the ordered concatenation host-side through host_md5 and the
+# digest queries of the integrity contract, exactly as prod-backup.sh
+# records them.
 engine_query() {
     docker run --rm --network none --entrypoint sh -v "$DATA_ROOT/navidrome-data:/data:ro" deluan/navidrome:0.65.0 \
         -c "cp /data/navidrome.db /tmp/check.db && sqlite3 /tmp/check.db \"$1\"" 2>/dev/null || true
@@ -425,10 +418,8 @@ check_engine_digest() {
 check_engine_value "playlists count" navidrome playlists "select count(*) from playlist"
 check_engine_value "playlist entries" navidrome playlist_entries "select count(*) from playlist_tracks"
 check_engine_value "likes count" navidrome starred "select count(*) from annotation where starred = 1"
-check_engine_digest "playlists digest" playlists \
-    "select coalesce(group_concat(id, ','), '') from (select id from playlist order by id)"
-check_engine_digest "likes digest" starred \
-    "select coalesce(group_concat(user_id || ':' || item_id, ','), '') from (select user_id, item_id from annotation where starred = 1 order by user_id, item_id)"
+check_engine_digest "playlists digest" playlists "$BACKUP_PLAYLISTS_DIGEST_SQL"
+check_engine_digest "likes digest" starred "$BACKUP_STARRED_DIGEST_SQL"
 
 if [ "$DRIFT" -eq 1 ]; then
     echo "restore verification FAILED" >&2

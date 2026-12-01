@@ -167,15 +167,7 @@ done
 # Navidrome 0.65 stores likes in annotation.starred and playlist entries in
 # playlist_tracks; an unreadable figure records null and the restore skips
 # it rather than comparing garbage. Digests hash the ordered concatenation
-# HOST-side: the sqlite3 build inside the engine image ships no md5 SQL
-# function.
-host_md5() {
-    if command -v md5 >/dev/null 2>&1; then
-        printf '%s' "$1" | md5 -q
-    else
-        printf '%s' "$1" | md5sum | cut -d' ' -f1
-    fi
-}
+# host-side through host_md5 from the integrity contract.
 engine_count() {
     local query="$1"
     local value
@@ -196,10 +188,10 @@ engine_digest() {
     if [[ "$digest" =~ ^[0-9a-f]{32}$ ]]; then echo "\"$digest\""; else echo null; fi
 }
 PLAYLISTS=$(engine_count "select count(*) from playlist")
-PLAYLISTS_DIGEST=$(engine_digest "select coalesce(group_concat(id, ','), '') from (select id from playlist order by id)")
+PLAYLISTS_DIGEST=$(engine_digest "$BACKUP_PLAYLISTS_DIGEST_SQL")
 ENTRIES=$(engine_count "select count(*) from playlist_tracks")
 STARRED=$(engine_count "select count(*) from annotation where starred = 1")
-STARRED_DIGEST=$(engine_digest "select coalesce(group_concat(user_id || ':' || item_id, ','), '') from (select user_id, item_id from annotation where starred = 1 order by user_id, item_id)")
+STARRED_DIGEST=$(engine_digest "$BACKUP_STARRED_DIGEST_SQL")
 
 cat > "$STAGE_DIR/counts.json" <<EOF
 {
@@ -242,12 +234,12 @@ echo "==> integrity manifest"
 # `sha256sum *` cannot be used: when shasum is unavailable (typical Linux
 # guest) its failed redirect has already created an empty SHA256SUMS, the
 # fallback glob then includes the manifest itself, and the recorded
-# self-hash can never verify.
-MANIFEST_FILES=(postgres.dump navidrome.db counts.json secrets.tar.gz environment.env)
+# self-hash can never verify. The artifact list itself is the shared
+# integrity contract.
 if command -v shasum >/dev/null 2>&1; then
-    ( cd "$STAGE_DIR" && shasum -a 256 "${MANIFEST_FILES[@]}" > SHA256SUMS.tmp )
+    ( cd "$STAGE_DIR" && shasum -a 256 "${BACKUP_ARTIFACTS[@]}" > SHA256SUMS.tmp )
 else
-    ( cd "$STAGE_DIR" && sha256sum "${MANIFEST_FILES[@]}" > SHA256SUMS.tmp )
+    ( cd "$STAGE_DIR" && sha256sum "${BACKUP_ARTIFACTS[@]}" > SHA256SUMS.tmp )
 fi
 mv -f "$STAGE_DIR/SHA256SUMS.tmp" "$STAGE_DIR/SHA256SUMS"
 chmod 600 "$STAGE_DIR"/*
