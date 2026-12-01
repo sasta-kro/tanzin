@@ -7,7 +7,9 @@
 #                              [--allow-empty-music]
 #
 # Exits nonzero when any required piece is missing. On a non-Fedora host the
-# SELinux check reports as SKIPPED (it cannot be simulated elsewhere).
+# SELinux check reports as SKIPPED (it cannot be simulated elsewhere) and
+# ownership checks only run for root, mirroring how prod-bootstrap.sh
+# provisions a real guest.
 set -euo pipefail
 
 DATA_ROOT=""
@@ -42,44 +44,89 @@ ok() {
     echo "ok:   $1"
 }
 
-required_dir() {
-    local path="$1" purpose="$2" fix="$3"
-    if [ ! -d "$path" ]; then
-        fail "$path is missing ($purpose)" "$fix"
-    elif [ ! -w "$path" ] && [ "$(id -u)" -ne 0 ]; then
-        # Root can write regardless of mode bits; others need write access.
-        if [ ! -w "$path" ]; then
-            fail "$path is not writable" "run as root or fix ownership: $fix"
-        else
-            ok "$path ($purpose)"
-        fi
-    else
-        ok "$path ($purpose)"
-    fi
+skip() {
+    echo "SKIP: $1"
 }
 
+# file_mode prints a file or directory mode as an octal string on both BSD
+# and GNU stat. Caller must handle absence.
+file_mode() {
+    stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"
+}
+
+file_owner() {
+    stat -f '%u' "$1" 2>/dev/null || stat -c '%u' "$1"
+}
+
+required_dir() {
+    local path="$1" purpose="$2" fix="$3" owner_uid="${4:-}"
+    if [ ! -d "$path" ]; then
+        fail "$path is missing ($purpose)" "$fix"
+        return
+    fi
+    if [ ! -w "$path" ] && [ "$(id -u)" -ne 0 ]; then
+        fail "$path is not writable" "run as root or fix ownership: $fix"
+        return
+    fi
+    if [ -n "$owner_uid" ]; then
+        if [ "$(id -u)" -eq 0 ]; then
+            local owner
+            owner=$(file_owner "$path")
+            if [ "$owner" != "$owner_uid" ]; then
+                fail "$path is owned by uid $owner, service runs as $owner_uid" "chown -R $owner_uid:$owner_uid $path"
+                return
+            fi
+        else
+            skip "$path ownership check (not root; verify on the guest)"
+        fi
+    fi
+    ok "$path ($purpose)"
+}
+
+# required_secret checks presence, content, permission BITS and ownership.
+# Compose file-source secrets are bind mounts, so the mode and uid the
+# container sees are the file's real ones: group or world permissions on a
+# secret are an exposure no matter the numeric mode, hence the bitwise test
+# instead of a numeric comparison (0440 or 0004 would both pass a ">600"
+# check while exposing the secret).
 required_secret() {
-    local path="$1" purpose="$2"
+    local path="$1" purpose="$2" owner_uid="$3"
     if [ ! -f "$path" ]; then
         fail "secret file $path is missing ($purpose)" "run scripts/prod-bootstrap.sh --data-root $DATA_ROOT --secrets-dir $SECRETS_DIR"
-    elif [ ! -s "$path" ]; then
+        return
+    fi
+    if [ ! -s "$path" ]; then
         fail "secret file $path is empty" "re-run prod-bootstrap.sh or fill it with the real value"
-    else
-        local mode
-        mode=$(stat -f '%Lp' "$path" 2>/dev/null || stat -c '%a' "$path")
-        if [ "$mode" -gt 600 ]; then
-            fail "secret file $path has mode $mode" "chmod 600 $path"
-        else
-            ok "$path ($purpose, mode $mode)"
+        return
+    fi
+    local mode
+    mode=$(file_mode "$path")
+    if [ $((8#$mode & 8#077)) -ne 0 ]; then
+        fail "secret file $path has mode $mode (group/world bits set)" "chmod 400 $path"
+        return
+    fi
+    if [ $((8#$mode & 8#400)) -eq 0 ]; then
+        fail "secret file $path has mode $mode (owner cannot read)" "chmod 400 $path"
+        return
+    fi
+    if [ "$(id -u)" -eq 0 ]; then
+        local owner
+        owner=$(file_owner "$path")
+        if [ "$owner" != "$owner_uid" ]; then
+            fail "secret file $path is owned by uid $owner, its reader runs as $owner_uid" "chown $owner_uid:$owner_uid $path (rerun prod-bootstrap.sh)"
+            return
         fi
+        ok "$path ($purpose, mode $mode, owner $owner_uid)"
+    else
+        ok "$path ($purpose, mode $mode; ownership verified on the guest as root)"
     fi
 }
 
 echo "==> checking persistent layout under $DATA_ROOT"
-required_dir "$DATA_ROOT/postgres" "Tanzin PostgreSQL data" "mkdir -p $DATA_ROOT/postgres && chown 70:70 $DATA_ROOT/postgres (the image chowns it at first start)"
-required_dir "$DATA_ROOT/navidrome-data" "music engine state" "mkdir -p $DATA_ROOT/navidrome-data && chown 65534:65534 $DATA_ROOT/navidrome-data"
-required_dir "$DATA_ROOT/observability/prometheus" "metrics storage" "mkdir -p $DATA_ROOT/observability/prometheus"
-required_dir "$DATA_ROOT/observability/grafana" "dashboard storage" "mkdir -p $DATA_ROOT/observability/grafana"
+required_dir "$DATA_ROOT/postgres" "Tanzin PostgreSQL data" "mkdir -p $DATA_ROOT/postgres (the image chowns it to uid 70 at first start)"
+required_dir "$DATA_ROOT/navidrome-data" "music engine state" "mkdir -p $DATA_ROOT/navidrome-data && chown -R 65534:65534 $DATA_ROOT/navidrome-data" 65534
+required_dir "$DATA_ROOT/observability/prometheus" "metrics storage" "mkdir -p $DATA_ROOT/observability/prometheus && chown -R 65534:65534 $DATA_ROOT/observability/prometheus" 65534
+required_dir "$DATA_ROOT/observability/grafana" "dashboard storage" "mkdir -p $DATA_ROOT/observability/grafana && chown -R 472:472 $DATA_ROOT/observability/grafana" 472
 required_dir "$DATA_ROOT/backups" "rotating database backups" "mkdir -p $DATA_ROOT/backups"
 
 if [ -n "$MUSIC_DIR" ]; then
@@ -101,19 +148,31 @@ if [ -n "$MUSIC_DIR" ]; then
 fi
 
 echo "==> checking secrets under $SECRETS_DIR"
-required_secret "$SECRETS_DIR/postgres_password" "PostgreSQL role password"
-required_secret "$SECRETS_DIR/tanzin_database_url" "API database URL"
-required_secret "$SECRETS_DIR/navidrome.env" "engine settings incl. encryption key"
-required_secret "$SECRETS_DIR/grafana_admin_password" "Grafana administrator password"
-required_secret "$SECRETS_DIR/tunnel_token" "Cloudflare connector token"
+# The directory itself may be traversed by the nonroot services but never
+# written or listed by anyone but root: 751, no group/world write bits.
+if [ -d "$SECRETS_DIR" ]; then
+    SECRETS_MODE=$(file_mode "$SECRETS_DIR")
+    if [ $((8#$SECRETS_MODE & 8#022)) -ne 0 ]; then
+        fail "secrets dir $SECRETS_DIR has mode $SECRETS_MODE (group/world writable)" "chmod 751 $SECRETS_DIR"
+    else
+        ok "$SECRETS_DIR (mode $SECRETS_MODE)"
+    fi
+else
+    fail "secrets dir $SECRETS_DIR is missing" "run scripts/prod-bootstrap.sh --data-root $DATA_ROOT --secrets-dir $SECRETS_DIR"
+fi
+required_secret "$SECRETS_DIR/postgres_password" "PostgreSQL role password" 70
+required_secret "$SECRETS_DIR/tanzin_database_url" "API database URL" 65532
+required_secret "$SECRETS_DIR/navidrome.env" "engine settings incl. encryption key" "$(id -u)"
+required_secret "$SECRETS_DIR/grafana_admin_password" "Grafana administrator password" 472
+required_secret "$SECRETS_DIR/tunnel_token" "Cloudflare connector token" 65532
 
-if [ -f "$SECRETS_DIR/tanzin_database_url" ]; then
+if [ -f "$SECRETS_DIR/tanzin_database_url" ] && [ -f "$SECRETS_DIR/postgres_password" ]; then
     # Cross-check the URL against the postgres password without printing either.
     URL_LINE=$(head -n 1 "$SECRETS_DIR/tanzin_database_url" | tr -d '[:space:]')
     PW_LINE=$(head -n 1 "$SECRETS_DIR/postgres_password" | tr -d '[:space:]')
     case "$URL_LINE" in
         "postgres://tanzin:${PW_LINE}@postgres:5432/"*) ok "database URL matches the PostgreSQL password" ;;
-        *) fail "tanzin_database_url does not embed the postgres_password value" "regenerate with prod-bootstrap.sh or fix the URL by hand" ;;
+        *) fail "tanzin_database_url does not embed the postgres_password value" "remove tanzin_database_url and rerun prod-bootstrap.sh, which rebuilds it from the password in force" ;;
     esac
 fi
 
@@ -133,6 +192,10 @@ if command -v lsattr >/dev/null 2>&1 && command -v matchpathcon >/dev/null 2>&1;
     }
     check_context "$DATA_ROOT/postgres" "container_file_t"
     check_context "$DATA_ROOT/navidrome-data" "container_file_t"
+    # File-source Compose secrets are bind mounts without automatic
+    # relabeling: on Fedora they must sit inside the prelabeled persistent
+    # layout, which the /srv/tanzin fcontext rule covers.
+    check_context "$SECRETS_DIR" "container_file_t"
     if [ -n "$MUSIC_DIR" ] && [ -d "$MUSIC_DIR" ]; then
         # The music mount must be prelabeled: compose deliberately does not
         # relabel it, so an unlabeled mount would fail at start.
@@ -140,7 +203,7 @@ if command -v lsattr >/dev/null 2>&1 && command -v matchpathcon >/dev/null 2>&1;
     fi
 else
     echo "SKIP: SELinux tooling unavailable (expected outside Fedora)."
-    echo "      On the guest verify with: stat -c '%C' $DATA_ROOT $MUSIC_DIR"
+    echo "      On the guest verify with: stat -c '%C' $DATA_ROOT $SECRETS_DIR $MUSIC_DIR"
 fi
 
 echo
