@@ -4,16 +4,17 @@
   const root = document.documentElement;
   const themeColor = document.querySelector('meta[name="theme-color"]');
   const subscribers = new Set();
+  const defaults = { palette: 'sakura', mode: 'dark' };
 
   function readPreferences() {
     try {
       const saved = JSON.parse(window.localStorage.getItem(storageKey));
       return {
-        palette: saved?.palette === 'lavender' ? 'lavender' : 'sakura',
-        mode: saved?.mode === 'light' || saved?.mode === 'dark' ? saved.mode : 'system',
+        palette: saved?.palette === 'lavender' ? 'lavender' : defaults.palette,
+        mode: saved?.mode === 'light' || saved?.mode === 'system' ? saved.mode : defaults.mode,
       };
     } catch {
-      return { palette: 'sakura', mode: 'system' };
+      return defaults;
     }
   }
 

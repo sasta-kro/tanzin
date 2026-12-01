@@ -249,14 +249,6 @@ a.header-icon {
   box-shadow: 0 10px 22px #190d2340;
 }
 
-[data-mode='dark'] .featured-album {
-  grid-template-columns: minmax(0, 61%);
-}
-
-[data-mode='dark'] .featured-cover {
-  display: none;
-}
-
 .section-link {
   color: var(--link);
   font-weight: 500;
