@@ -18,6 +18,7 @@ import (
 	"tanzin/api/internal/httpx"
 	"tanzin/api/internal/media"
 	"tanzin/api/internal/navidrome"
+	"tanzin/api/internal/observe"
 	"tanzin/api/internal/problem"
 	"tanzin/api/internal/ratelimit"
 )
@@ -87,7 +88,13 @@ type Handler struct {
 	// playlistEdits serializes playlist mutations per playlist so the
 	// revision check and the mutation it guards cannot interleave.
 	playlistEdits *playlistEditLocks
-	logger        *slog.Logger
+	// metrics receives service, stream and browser telemetry signals. A nil
+	// value disables recording, which unit tests rely on.
+	metrics *observe.Metrics
+	// telemetryLimiter bounds browser playback telemetry reports per client
+	// address so a misbehaving tab cannot inflate metrics.
+	telemetryLimiter *ratelimit.Limiter
+	logger           *slog.Logger
 }
 
 // CredentialChecker is the login-time credential verification boundary. It is
@@ -101,23 +108,30 @@ type ReadinessChecker interface {
 	Ping(ctx context.Context) error
 }
 
-func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, checker CredentialChecker, nav *navidrome.Client, db ReadinessChecker, historyStore HistoryStore, logger *slog.Logger) *Handler {
+func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, checker CredentialChecker, nav *navidrome.Client, db ReadinessChecker, historyStore HistoryStore, metrics *observe.Metrics, logger *slog.Logger) *Handler {
+	conversions := media.NewConversionLimiter(cfg.MaxConcurrentConversions)
+	metrics.RegisterConversionGauges(
+		func() float64 { return float64(conversions.Active()) },
+		func() float64 { return float64(conversions.Limit()) },
+	)
 	return &Handler{
-		cfg:           cfg,
-		store:         store,
-		admin:         admin,
-		nav:           nav,
-		checker:       checker,
-		db:            db,
-		limiter:       ratelimit.New(cfg.LoginRateLimitPerMinute, time.Minute),
-		redeemLimiter: ratelimit.New(cfg.RedeemRateLimitPerMinute, time.Minute),
-		inviteLimiter: ratelimit.New(cfg.InvitationRateLimitPerMinute, time.Minute),
-		media:         newMediaProxy(nav, cfg, logger),
-		artwork:       newArtworkProxy(nav, cfg, logger),
-		conversions:   media.NewConversionLimiter(cfg.MaxConcurrentConversions),
-		history:       historyStore,
-		playlistEdits: newPlaylistEditLocks(),
-		logger:        logger,
+		cfg:              cfg,
+		store:            store,
+		admin:            admin,
+		nav:              nav,
+		checker:          checker,
+		db:               db,
+		limiter:          ratelimit.New(cfg.LoginRateLimitPerMinute, time.Minute),
+		redeemLimiter:    ratelimit.New(cfg.RedeemRateLimitPerMinute, time.Minute),
+		inviteLimiter:    ratelimit.New(cfg.InvitationRateLimitPerMinute, time.Minute),
+		telemetryLimiter: ratelimit.New(cfg.TelemetryRateLimitPerMinute, time.Minute),
+		media:            newMediaProxy(nav, cfg, logger),
+		artwork:          newArtworkProxy(nav, cfg, logger),
+		conversions:      conversions,
+		history:          historyStore,
+		playlistEdits:    newPlaylistEditLocks(),
+		metrics:          metrics,
+		logger:           logger,
 	}
 }
 
@@ -129,16 +143,20 @@ func (h *Handler) pingNavidrome(ctx context.Context) error {
 	return h.nav.PingHealth(ctx)
 }
 
-// NewRouter assembles the public service. Health endpoints are private: the
-// published Nginx entry point routes only /api/v1.
+// NewRouter assembles the public service. Health and metrics endpoints are
+// private: the published Nginx entry point routes only /api/v1 and the web
+// app, so they are reachable solely from the internal networks.
 //
 // The shared middleware runs inside the chi router so the request log can
 // resolve the matched route template, which keeps concrete URL identifiers
 // out of the logs.
-func NewRouter(h *Handler, mw *httpx.Middleware) http.Handler {
+func NewRouter(h *Handler, mw *httpx.Middleware, metricsHandler http.Handler) http.Handler {
 	root := http.NewServeMux()
 	root.HandleFunc("/healthz", handleHealthz)
 	root.HandleFunc("/readyz", handleReadyz(h))
+	if metricsHandler != nil {
+		root.Handle("/metrics", noStore(metricsHandler))
+	}
 
 	router := chi.NewRouter()
 	router.Use(mw.Wrap)
@@ -151,6 +169,14 @@ func NewRouter(h *Handler, mw *httpx.Middleware) http.Handler {
 
 	root.Handle("/", router)
 	return root
+}
+
+// noStore keeps monitoring responses out of every cache on the path.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // handleValidationError reports binding failures without echoing request values.

@@ -168,7 +168,7 @@ func TestMediaInfoReportsDirectAndConverted(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &direct); err != nil {
 		t.Fatal(err)
 	}
-	if direct.Delivery != genapi.Direct || direct.RangeSupport != genapi.Full {
+	if direct.Delivery != genapi.MediaDeliveryDeliveryDirect || direct.RangeSupport != genapi.Full {
 		t.Fatalf("expected direct full-range delivery, got %+v", direct)
 	}
 	if direct.SourceFormat != "mp3" || direct.SourceBitRateKbps == nil || *direct.SourceBitRateKbps != 128 {
@@ -188,7 +188,7 @@ func TestMediaInfoReportsDirectAndConverted(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &converted); err != nil {
 		t.Fatal(err)
 	}
-	if converted.Delivery != genapi.Converted || converted.RangeSupport != genapi.Cached {
+	if converted.Delivery != genapi.MediaDeliveryDeliveryConverted || converted.RangeSupport != genapi.Cached {
 		t.Fatalf("expected converted cached-range delivery, got %+v", converted)
 	}
 	if converted.OutputFormat == nil || *converted.OutputFormat != "mp3" {

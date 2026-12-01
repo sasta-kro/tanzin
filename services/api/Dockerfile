@@ -1,11 +1,15 @@
 FROM golang:1.27.4-alpine AS build
 WORKDIR /src
 
+ARG TANZIN_SERVICE_VERSION=dev
+
 COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/tanzin-api ./cmd/api
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
+    -ldflags="-s -w -X main.serviceVersion=${TANZIN_SERVICE_VERSION}" \
+    -o /out/tanzin-api ./cmd/api
 
 FROM alpine:3.24
 RUN addgroup -g 65532 -S tanzin && adduser -u 65532 -G tanzin -S -H -D tanzin

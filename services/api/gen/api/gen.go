@@ -79,16 +79,16 @@ func (e InvitationStatus) Valid() bool {
 
 // Defines values for MediaDeliveryDelivery.
 const (
-	Converted MediaDeliveryDelivery = "converted"
-	Direct    MediaDeliveryDelivery = "direct"
+	MediaDeliveryDeliveryConverted MediaDeliveryDelivery = "converted"
+	MediaDeliveryDeliveryDirect    MediaDeliveryDelivery = "direct"
 )
 
 // Valid indicates whether the value is a known member of the MediaDeliveryDelivery enum.
 func (e MediaDeliveryDelivery) Valid() bool {
 	switch e {
-	case Converted:
+	case MediaDeliveryDeliveryConverted:
 		return true
-	case Direct:
+	case MediaDeliveryDeliveryDirect:
 		return true
 	default:
 		return false
@@ -125,6 +125,78 @@ func (e MediaDeliveryReason) Valid() bool {
 	case QualityCeiling:
 		return true
 	case SourceFormat:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlaybackTelemetryReportConnectionKind.
+const (
+	N2g     PlaybackTelemetryReportConnectionKind = "2g"
+	N3g     PlaybackTelemetryReportConnectionKind = "3g"
+	N4g     PlaybackTelemetryReportConnectionKind = "4g"
+	Slow2g  PlaybackTelemetryReportConnectionKind = "slow-2g"
+	Unknown PlaybackTelemetryReportConnectionKind = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the PlaybackTelemetryReportConnectionKind enum.
+func (e PlaybackTelemetryReportConnectionKind) Valid() bool {
+	switch e {
+	case N2g:
+		return true
+	case N3g:
+		return true
+	case N4g:
+		return true
+	case Slow2g:
+		return true
+	case Unknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlaybackTelemetryReportDelivery.
+const (
+	PlaybackTelemetryReportDeliveryConverted PlaybackTelemetryReportDelivery = "converted"
+	PlaybackTelemetryReportDeliveryDirect    PlaybackTelemetryReportDelivery = "direct"
+)
+
+// Valid indicates whether the value is a known member of the PlaybackTelemetryReportDelivery enum.
+func (e PlaybackTelemetryReportDelivery) Valid() bool {
+	switch e {
+	case PlaybackTelemetryReportDeliveryConverted:
+		return true
+	case PlaybackTelemetryReportDeliveryDirect:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlaybackTelemetryReportErrorsCategory.
+const (
+	Aborted     PlaybackTelemetryReportErrorsCategory = "aborted"
+	Decode      PlaybackTelemetryReportErrorsCategory = "decode"
+	Network     PlaybackTelemetryReportErrorsCategory = "network"
+	Source      PlaybackTelemetryReportErrorsCategory = "source"
+	Unsupported PlaybackTelemetryReportErrorsCategory = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the PlaybackTelemetryReportErrorsCategory enum.
+func (e PlaybackTelemetryReportErrorsCategory) Valid() bool {
+	switch e {
+	case Aborted:
+		return true
+	case Decode:
+		return true
+	case Network:
+		return true
+	case Source:
+		return true
+	case Unsupported:
 		return true
 	default:
 		return false
@@ -455,6 +527,48 @@ type PlaybackEventRequest struct {
 	// TrackId Opaque Tanzin resource identifier.
 	TrackId OpaqueId `json:"trackId"`
 }
+
+// PlaybackTelemetryReport One aggregate batch of coarse browser playback signals. Values carry
+// no identifiers: quality, delivery kind, connection class and error
+// category are closed enums, counts and durations are bounded integers.
+// The server clamps or drops out-of-range values instead of failing, so
+// telemetry can never break playback or inflate metric cardinality.
+type PlaybackTelemetryReport struct {
+	// ConnectionKind Coarse effective connection class reported by the browser, when available.
+	ConnectionKind *PlaybackTelemetryReportConnectionKind `json:"connectionKind,omitempty"`
+
+	// Delivery Delivery kind of the most recent stream the batch covers.
+	Delivery *PlaybackTelemetryReportDelivery `json:"delivery,omitempty"`
+
+	// Errors Playback error counts by bounded category since the previous report.
+	Errors *[]struct {
+		Category PlaybackTelemetryReportErrorsCategory `json:"category"`
+		Count    int                                   `json:"count"`
+	} `json:"errors,omitempty"`
+
+	// Quality Playback quality mode selected per device. Original keeps the source
+	// format and quality. Standard targets approximately 128 kbps and
+	// Data saver approximately 64 kbps.
+	Quality QualityMode `json:"quality"`
+
+	// StallMs Total buffering time observed since the previous report, in milliseconds.
+	StallMs *int `json:"stallMs,omitempty"`
+
+	// Stalls Buffering stalls observed since the previous report.
+	Stalls *int `json:"stalls,omitempty"`
+
+	// StartupMs Play action to audible playback of the most recent start, in milliseconds.
+	StartupMs *int `json:"startupMs,omitempty"`
+}
+
+// PlaybackTelemetryReportConnectionKind Coarse effective connection class reported by the browser, when available.
+type PlaybackTelemetryReportConnectionKind string
+
+// PlaybackTelemetryReportDelivery Delivery kind of the most recent stream the batch covers.
+type PlaybackTelemetryReportDelivery string
+
+// PlaybackTelemetryReportErrorsCategory defines model for PlaybackTelemetryReport.Errors.Category.
+type PlaybackTelemetryReportErrorsCategory string
 
 // PlaylistCreateRequest defines model for PlaylistCreateRequest.
 type PlaylistCreateRequest struct {
@@ -787,6 +901,9 @@ type RenamePlaylistJSONRequestBody = PlaylistRenameRequest
 // SetPlaylistTracksJSONRequestBody defines body for SetPlaylistTracks for application/json ContentType.
 type SetPlaylistTracksJSONRequestBody = PlaylistTracksRequest
 
+// ReportPlaybackTelemetryJSONRequestBody defines body for ReportPlaybackTelemetry for application/json ContentType.
+type ReportPlaybackTelemetryJSONRequestBody = PlaybackTelemetryReport
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// ListAccounts All Tanzin accounts
@@ -894,6 +1011,9 @@ type ServerInterface interface {
 	// Search Bounded search over the shared catalog
 	// (GET /api/v1/search)
 	Search(w http.ResponseWriter, r *http.Request, params SearchParams)
+	// ReportPlaybackTelemetry Report coarse aggregate playback telemetry
+	// (POST /api/v1/telemetry/playback)
+	ReportPlaybackTelemetry(w http.ResponseWriter, r *http.Request)
 	// GetTrack One track
 	// (GET /api/v1/tracks/{id})
 	GetTrack(w http.ResponseWriter, r *http.Request, id OpaqueTrackId)
@@ -1115,6 +1235,12 @@ func (_ Unimplemented) SetPlaylistTracks(w http.ResponseWriter, r *http.Request,
 // Search Bounded search over the shared catalog
 // (GET /api/v1/search)
 func (_ Unimplemented) Search(w http.ResponseWriter, r *http.Request, params SearchParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReportPlaybackTelemetry Report coarse aggregate playback telemetry
+// (POST /api/v1/telemetry/playback)
+func (_ Unimplemented) ReportPlaybackTelemetry(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2046,6 +2172,20 @@ func (siw *ServerInterfaceWrapper) Search(w http.ResponseWriter, r *http.Request
 	handler.ServeHTTP(w, r)
 }
 
+// ReportPlaybackTelemetry operation middleware
+func (siw *ServerInterfaceWrapper) ReportPlaybackTelemetry(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReportPlaybackTelemetry(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetTrack operation middleware
 func (siw *ServerInterfaceWrapper) GetTrack(w http.ResponseWriter, r *http.Request) {
 
@@ -2296,6 +2436,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/playback/events", wrapper.RecordPlaybackEvent)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/telemetry/playback", wrapper.ReportPlaybackTelemetry)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/playlists", wrapper.ListPlaylists)

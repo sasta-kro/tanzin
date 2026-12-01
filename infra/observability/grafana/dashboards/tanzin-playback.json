@@ -1,0 +1,77 @@
+{
+  "title": "Tanzin Playback",
+  "uid": "tanzin-playback",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "1m",
+  "time": { "from": "now-6h", "to": "now" },
+  "tags": ["tanzin"],
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Telemetry reports accepted",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(rate(tanzin_telemetry_reports_total{outcome=\"accepted\"}[15m])) * 60", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Telemetry reports rejected",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "sum(rate(tanzin_telemetry_reports_total{outcome=\"rejected\"}[15m])) * 60", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Click to audible playback",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le, quality) (rate(tanzin_playback_startup_seconds_bucket[30m])))", "legendFormat": "p50 {{quality}}", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le, quality) (rate(tanzin_playback_startup_seconds_bucket[30m])))", "legendFormat": "p95 {{quality}}", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Startup by delivery kind (p95)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le, delivery) (rate(tanzin_playback_startup_seconds_bucket[30m])))", "legendFormat": "{{delivery}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Buffering stalls per minute",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "targets": [{ "expr": "sum by (quality) (rate(tanzin_playback_stalls_total[15m])) * 60", "legendFormat": "{{quality}}", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Stall duration (p95)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, quality) (rate(tanzin_playback_stall_seconds_bucket[30m])))", "legendFormat": "{{quality}}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Playback errors by category",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "targets": [{ "expr": "sum by (category) (rate(tanzin_playback_errors_total[15m])) * 60", "legendFormat": "{{category}}", "refId": "A" }]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Quality mode of reported sessions",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "targets": [{ "expr": "sum by (quality) (rate(tanzin_playback_stalls_total[15m])) or sum by (quality) (rate(tanzin_playback_errors_total[15m]))", "legendFormat": "{{quality}}", "refId": "A", "hide": true }],
+      "description": "Coarse quality distribution derived from any reported playback signal."
+    }
+  ]
+}

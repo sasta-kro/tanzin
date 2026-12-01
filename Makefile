@@ -10,7 +10,7 @@ SCRATCH       := /private/tmp/tanzin-inc03-d90296e
 PNPM          := env npm_config_store_dir=$(SCRATCH)/pnpm-store pnpm
 PLAYWRIGHT    := env PLAYWRIGHT_BROWSERS_PATH=$(SCRATCH)/ms-playwright npm_config_store_dir=$(SCRATCH)/pnpm-store pnpm
 
-.PHONY: fixtures up bootstrap down logs test test-integration test-ratelimit test-web e2e smoke gen gen-web probe verify
+.PHONY: fixtures up bootstrap down logs test test-integration test-ratelimit test-web e2e smoke gen gen-web probe verify prod-config prod-preflight prod-backup prod-restore prod-deploy
 
 ## Regenerate the test fixture library (required before the first `up`).
 fixtures:
@@ -75,3 +75,24 @@ probe:
 ## probes run after the browser suite (whose invitation flow needs the
 ## windows intact) and the deliberate rate-limit smoke runs last.
 verify: test test-web test-integration e2e test-ratelimit smoke
+
+## Resolve the production Compose file (requires an env file modeled on
+## .env.production.example). Usage: make prod-config ENV=file.env
+prod-config:
+	docker compose --env-file $(ENV) -f compose.prod.yml config
+
+## Run the production pre-start mount and secret checks.
+prod-preflight:
+	bash scripts/prod-preflight.sh --data-root $${TANZIN_DATA_ROOT:?} --secrets-dir $${TANZIN_SECRETS_DIR:?} $${TANZIN_MUSIC_DIR:+--music-dir $${TANZIN_MUSIC_DIR}}
+
+## Backup the running production databases and recovery material.
+prod-backup:
+	bash scripts/prod-backup.sh --env-file $(ENV)
+
+## Restore a backup into a disposable target and verify the counts.
+prod-restore:
+	bash scripts/prod-restore.sh --backup-dir $(BACKUP) --data-root $(TARGET) --secrets-dir $(TARGET)-secrets
+
+## Controlled deploy or rollback of the production stack.
+prod-deploy:
+	bash scripts/prod-deploy.sh --env-file $(ENV) $(CMD)

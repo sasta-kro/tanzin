@@ -232,6 +232,8 @@ func (h *Handler) GetArtwork(w http.ResponseWriter, r *http.Request, id genapi.O
 		problem.Write(w, r, http.StatusBadGateway, "Music engine request failed.")
 		return
 	}
+	h.metrics.StreamStart("artwork")
+	defer h.metrics.StreamEnd("artwork")
 	h.artwork.proxy.ServeHTTP(w, r.WithContext(contextWithUpstreamRequest(r.Context(), upstreamReq)))
 }
 

@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateAccountData, CreateAccountErrors, CreateAccountResponses, CreatePlaylistData, CreatePlaylistErrors, CreatePlaylistResponses, DeletePlaylistData, DeletePlaylistErrors, DeletePlaylistResponses, DisableAccountData, DisableAccountErrors, DisableAccountResponses, EnableAccountData, EnableAccountErrors, EnableAccountResponses, GetAccountData, GetAccountErrors, GetAccountResponses, GetAlbumData, GetAlbumErrors, GetAlbumResponses, GetArtistData, GetArtistErrors, GetArtistResponses, GetArtworkData, GetArtworkErrors, GetArtworkResponses, GetMeData, GetMeErrors, GetMeResponses, GetPlaylistData, GetPlaylistErrors, GetPlaylistResponses, GetTrackData, GetTrackErrors, GetTrackLyricsData, GetTrackLyricsErrors, GetTrackLyricsResponses, GetTrackMediaData, GetTrackMediaErrors, GetTrackMediaInfoData, GetTrackMediaInfoErrors, GetTrackMediaInfoResponses, GetTrackMediaResponses, GetTrackResponses, IssueInvitationData, IssueInvitationErrors, IssueInvitationResponses, LikeTrackData, LikeTrackErrors, LikeTrackResponses, ListAccountsData, ListAccountsErrors, ListAccountSessionsData, ListAccountSessionsErrors, ListAccountSessionsResponses, ListAccountsResponses, ListAlbumsData, ListAlbumsErrors, ListAlbumsResponses, ListArtistsData, ListArtistsErrors, ListArtistsResponses, ListInvitationsData, ListInvitationsErrors, ListInvitationsResponses, ListLikedTracksData, ListLikedTracksErrors, ListLikedTracksResponses, ListMyHistoryData, ListMyHistoryErrors, ListMyHistoryResponses, ListMySessionsData, ListMySessionsErrors, ListMySessionsResponses, ListPlaylistsData, ListPlaylistsErrors, ListPlaylistsResponses, LoginData, LoginErrors, LoginResponses, LogoutData, LogoutErrors, LogoutResponses, RecordPlaybackEventData, RecordPlaybackEventErrors, RecordPlaybackEventResponses, RedeemInvitationData, RedeemInvitationErrors, RedeemInvitationResponses, RenamePlaylistData, RenamePlaylistErrors, RenamePlaylistResponses, RevokeAccountSessionData, RevokeAccountSessionErrors, RevokeAccountSessionResponses, RevokeInvitationData, RevokeInvitationErrors, RevokeInvitationResponses, RevokeMySessionData, RevokeMySessionErrors, RevokeMySessionResponses, RotateAccountCredentialData, RotateAccountCredentialErrors, RotateAccountCredentialResponses, SearchData, SearchErrors, SearchResponses, SetPlaylistTracksData, SetPlaylistTracksErrors, SetPlaylistTracksResponses, UnlikeTrackData, UnlikeTrackErrors, UnlikeTrackResponses } from './types.gen';
+import type { CreateAccountData, CreateAccountErrors, CreateAccountResponses, CreatePlaylistData, CreatePlaylistErrors, CreatePlaylistResponses, DeletePlaylistData, DeletePlaylistErrors, DeletePlaylistResponses, DisableAccountData, DisableAccountErrors, DisableAccountResponses, EnableAccountData, EnableAccountErrors, EnableAccountResponses, GetAccountData, GetAccountErrors, GetAccountResponses, GetAlbumData, GetAlbumErrors, GetAlbumResponses, GetArtistData, GetArtistErrors, GetArtistResponses, GetArtworkData, GetArtworkErrors, GetArtworkResponses, GetMeData, GetMeErrors, GetMeResponses, GetPlaylistData, GetPlaylistErrors, GetPlaylistResponses, GetTrackData, GetTrackErrors, GetTrackLyricsData, GetTrackLyricsErrors, GetTrackLyricsResponses, GetTrackMediaData, GetTrackMediaErrors, GetTrackMediaInfoData, GetTrackMediaInfoErrors, GetTrackMediaInfoResponses, GetTrackMediaResponses, GetTrackResponses, IssueInvitationData, IssueInvitationErrors, IssueInvitationResponses, LikeTrackData, LikeTrackErrors, LikeTrackResponses, ListAccountsData, ListAccountsErrors, ListAccountSessionsData, ListAccountSessionsErrors, ListAccountSessionsResponses, ListAccountsResponses, ListAlbumsData, ListAlbumsErrors, ListAlbumsResponses, ListArtistsData, ListArtistsErrors, ListArtistsResponses, ListInvitationsData, ListInvitationsErrors, ListInvitationsResponses, ListLikedTracksData, ListLikedTracksErrors, ListLikedTracksResponses, ListMyHistoryData, ListMyHistoryErrors, ListMyHistoryResponses, ListMySessionsData, ListMySessionsErrors, ListMySessionsResponses, ListPlaylistsData, ListPlaylistsErrors, ListPlaylistsResponses, LoginData, LoginErrors, LoginResponses, LogoutData, LogoutErrors, LogoutResponses, RecordPlaybackEventData, RecordPlaybackEventErrors, RecordPlaybackEventResponses, RedeemInvitationData, RedeemInvitationErrors, RedeemInvitationResponses, RenamePlaylistData, RenamePlaylistErrors, RenamePlaylistResponses, ReportPlaybackTelemetryData, ReportPlaybackTelemetryErrors, ReportPlaybackTelemetryResponses, RevokeAccountSessionData, RevokeAccountSessionErrors, RevokeAccountSessionResponses, RevokeInvitationData, RevokeInvitationErrors, RevokeInvitationResponses, RevokeMySessionData, RevokeMySessionErrors, RevokeMySessionResponses, RotateAccountCredentialData, RotateAccountCredentialErrors, RotateAccountCredentialResponses, SearchData, SearchErrors, SearchResponses, SetPlaylistTracksData, SetPlaylistTracksErrors, SetPlaylistTracksResponses, UnlikeTrackData, UnlikeTrackErrors, UnlikeTrackResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -130,6 +130,32 @@ export const listMyHistory = <ThrowOnError extends boolean = false>(options?: Op
  */
 export const recordPlaybackEvent = <ThrowOnError extends boolean = false>(options: Options<RecordPlaybackEventData, ThrowOnError>): RequestResult<RecordPlaybackEventResponses, RecordPlaybackEventErrors, ThrowOnError> => (options.client ?? client).post<RecordPlaybackEventResponses, RecordPlaybackEventErrors, ThrowOnError>({
     url: '/api/v1/playback/events',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Report coarse aggregate playback telemetry
+ *
+ * Requires an authenticated session whose Origin matches the configured
+ * origins. Accepts one aggregate batch of coarse browser playback
+ * signals collected by the web client: startup latency, buffering
+ * stalls, playback error counts, the active quality mode, the delivery
+ * kind of the most recent stream and a coarse connection class. Reports
+ * are aggregated into service metrics with bounded label sets and are
+ * never persisted or attributed to an account. Track names, playlist
+ * contents, search text, URL queries, session identifiers and listener
+ * identities must never appear in a report; the schema rejects unknown
+ * fields. Rejected reports answer 204 as well, so a schema mismatch
+ * after an upgrade never surfaces in the player. Rate limited per
+ * client address.
+ *
+ */
+export const reportPlaybackTelemetry = <ThrowOnError extends boolean = false>(options: Options<ReportPlaybackTelemetryData, ThrowOnError>): RequestResult<ReportPlaybackTelemetryResponses, ReportPlaybackTelemetryErrors, ThrowOnError> => (options.client ?? client).post<ReportPlaybackTelemetryResponses, ReportPlaybackTelemetryErrors, ThrowOnError>({
+    url: '/api/v1/telemetry/playback',
     ...options,
     headers: {
         'Content-Type': 'application/json',

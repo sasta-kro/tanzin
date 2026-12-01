@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Tanzin API
-  version: 1.0.0-inc05
+  version: 1.0.0-inc06
   description: |
-    Tanzin private music service API, increment 05 scope.
+    Tanzin private music service API, increment 06 scope.
 
     Authentication uses an opaque session cookie issued by POST /api/v1/auth/login.
     Error responses use RFC 9457 Problem Details (application/problem+json).
@@ -89,6 +89,7 @@ tags:
   - name: playlists
   - name: likes
   - name: history
+  - name: telemetry
 paths:
   /api/v1/auth/login:
     post:
@@ -355,6 +356,39 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '502':
           $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/telemetry/playback:
+    post:
+      operationId: reportPlaybackTelemetry
+      tags: [telemetry]
+      summary: Report coarse aggregate playback telemetry
+      description: |
+        Requires an authenticated session whose Origin matches the configured
+        origins. Accepts one aggregate batch of coarse browser playback
+        signals collected by the web client: startup latency, buffering
+        stalls, playback error counts, the active quality mode, the delivery
+        kind of the most recent stream and a coarse connection class. Reports
+        are aggregated into service metrics with bounded label sets and are
+        never persisted or attributed to an account. Track names, playlist
+        contents, search text, URL queries, session identifiers and listener
+        identities must never appear in a report; the schema rejects unknown
+        fields. Rejected reports answer 204 as well, so a schema mismatch
+        after an upgrade never surfaces in the player. Rate limited per
+        client address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaybackTelemetryReport'
+      responses:
+        '204':
+          description: Report processed or deliberately discarded
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /api/v1/playlists:
     get:
       operationId: listPlaylists
@@ -1868,6 +1902,58 @@ components:
           description: Liked tracks, newest liked first.
           items:
             $ref: '#/components/schemas/Track'
+    PlaybackTelemetryReport:
+      type: object
+      required: [quality]
+      description: |
+        One aggregate batch of coarse browser playback signals. Values carry
+        no identifiers: quality, delivery kind, connection class and error
+        category are closed enums, counts and durations are bounded integers.
+        The server clamps or drops out-of-range values instead of failing, so
+        telemetry can never break playback or inflate metric cardinality.
+      properties:
+        quality:
+          $ref: '#/components/schemas/QualityMode'
+        delivery:
+          type: string
+          enum: [direct, converted]
+          description: Delivery kind of the most recent stream the batch covers.
+        connectionKind:
+          type: string
+          enum: [slow-2g, 2g, 3g, 4g, unknown]
+          description: Coarse effective connection class reported by the browser, when available.
+        startupMs:
+          type: integer
+          minimum: 0
+          maximum: 60000
+          description: Play action to audible playback of the most recent start, in milliseconds.
+        stalls:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Buffering stalls observed since the previous report.
+        stallMs:
+          type: integer
+          minimum: 0
+          maximum: 600000
+          description: Total buffering time observed since the previous report, in milliseconds.
+        errors:
+          type: array
+          maxItems: 8
+          description: Playback error counts by bounded category since the previous report.
+          items:
+            type: object
+            required: [category, count]
+            additionalProperties: false
+            properties:
+              category:
+                type: string
+                enum: [network, decode, unsupported, source, aborted]
+              count:
+                type: integer
+                minimum: 1
+                maximum: 100
+      additionalProperties: false
     PlaybackEventRequest:
       type: object
       required: [accountId, occurrenceId, trackId, listenedMs]

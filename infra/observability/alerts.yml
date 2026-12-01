@@ -1,0 +1,121 @@
+# Tanzin alert rules. Evaluated by Prometheus every 30s (evaluation_interval
+# in prometheus.yml). Thresholds target a small single-guest deployment:
+# prolonged outage, sustained server errors, conversion saturation, dependency
+# reachability and disk pressure on the persistent storage mount.
+groups:
+  - name: tanzin-availability
+    rules:
+      - alert: TanzinApiDown
+        expr: up{job="tanzin-api"} == 0 or absent(up{job="tanzin-api"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Tanzin API is unreachable by Prometheus
+          description: >-
+            The API has not answered a scrape for two minutes. Check
+            `docker compose -f compose.prod.yml ps api` and the api logs.
+
+      - alert: TanzinDependencyDown
+        expr: tanzin_dependency_up == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Playback dependency unreachable ({{ $labels.dependency }})"
+          description: >-
+            The API's background probe cannot reach {{ $labels.dependency }}
+            for three minutes. Playback that needs it will fail.
+
+      - alert: TanzinApiSustainedErrors
+        expr: |
+          sum by (route) (rate(tanzin_http_requests_total{status="5xx",job="tanzin-api"}[10m]))
+            / clamp_min(sum by (route) (rate(tanzin_http_requests_total{job="tanzin-api"}[10m])), 0.000001) > 0.05
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sustained server errors on {{ $labels.route }}"
+          description: >-
+            More than 5% of requests on this route answered 5xx for 15
+            minutes. Inspect the API logs for the route's error categories.
+
+      - alert: TanzinLoginFailuresSustained
+        expr: sum(rate(tanzin_logins_total{outcome="rejected"}[15m])) > 0.2 and sum(rate(tanzin_logins_total{outcome="ok"}[15m])) < 0.05
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sustained login rejections without a successful sign-in
+          description: >-
+            Credential guessing or a broken credential backend. Compare
+            outcomes in tanzin_logins_total and check Navidrome health.
+
+  - name: tanzin-playback
+    rules:
+      - alert: TanzinConversionSaturation
+        expr: tanzin_conversions_active >= tanzin_conversions_limit and tanzin_conversions_limit > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Conversion capacity saturated for ten minutes
+          description: >-
+            Every conversion slot has been busy for ten minutes; listeners on
+            converted streams will see 429s. Consider raising
+            TANZIN_MAX_CONCURRENT_CONVERSIONS after measuring CPU headroom.
+
+      - alert: TanzinPlaybackErrorsSustained
+        expr: sum(rate(tanzin_playback_errors_total[15m])) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Sustained browser playback errors
+          description: >-
+            Browsers keep reporting playback failures. Inspect the error
+            category breakdown in tanzin_playback_errors_total.
+
+  - name: tanzin-host
+    rules:
+      # node-exporter runs with --path.rootfs=/host, so guest filesystems
+      # appear under /host. The regex covers the guest root and any separate
+      # persistent mounts (music disk, future volumes) that carry real data.
+      - alert: TanzinDiskSpaceWarning
+        expr: |
+          (node_filesystem_avail_bytes{mountpoint=~"/host(/.*)?",fstype!~"tmpfs|overlay|squashfs|nsfs|mqueue"}
+            / node_filesystem_size_bytes{mountpoint=~"/host(/.*)?",fstype!~"tmpfs|overlay|squashfs|nsfs|mqueue"}) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Guest filesystem below 15% free ({{ $labels.mountpoint }})"
+          description: >-
+            Free space on {{ $labels.mountpoint }} keeps shrinking. Check
+            backup rotation, Docker build cache and transcode caches before
+            it becomes critical.
+
+      - alert: TanzinDiskSpaceCritical
+        expr: |
+          (node_filesystem_avail_bytes{mountpoint=~"/host(/.*)?",fstype!~"tmpfs|overlay|squashfs|nsfs|mqueue"}
+            / node_filesystem_size_bytes{mountpoint=~"/host(/.*)?",fstype!~"tmpfs|overlay|squashfs|nsfs|mqueue"}) < 0.07
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Guest filesystem below 7% free ({{ $labels.mountpoint }})"
+          description: >-
+            Imminent disk exhaustion on {{ $labels.mountpoint }}: PostgreSQL
+            and the engine will start failing. Prune caches and old backups
+            immediately.
+
+      - alert: TanzinHostMemoryPressure
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.08
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Guest memory below 8% available
+          description: >-
+            The 4 GB guest is running out of memory. Review container limits
+            and transcode concurrency before the OOM killer acts.

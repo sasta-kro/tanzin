@@ -3,9 +3,9 @@ package navidrome
 import (
 	"context"
 	"encoding/json"
-	"sync/atomic"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 

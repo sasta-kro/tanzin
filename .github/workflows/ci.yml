@@ -1,0 +1,193 @@
+# Tanzin continuous integration (spec section 12.2).
+#
+# Jobs:
+#   api-checks     formatting, vet, unit tests, govulncheck, contract
+#                  regeneration consistency
+#   web-checks     generated TypeScript client consistency, unit tests,
+#                  production build, dependency audit
+#   prod-manifests production Compose resolution with dummy secrets and the
+#                  Prometheus/Alertmanager rule checks (linux/amd64)
+#   images         linux/amd64 production image builds for the API and the
+#                  Nginx web image
+#   integration    full local stack on linux/amd64: bootstrap fixtures,
+#                  Go integration tests, Playwright browser suite
+#
+# Publishing to GHCR and any deployment require separate owner
+# authorization and are intentionally absent here.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.27.4"
+  NODE_VERSION: "24.14.1"
+  PNPM_VERSION: "11.15.1"
+  GOVULNCHECK_VERSION: "v1.1.0"
+
+jobs:
+  api-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: services/api/go.sum
+      - name: Check formatting
+        working-directory: services/api
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        working-directory: services/api
+        run: go vet ./...
+      - name: Unit tests
+        working-directory: services/api
+        run: go test ./... -count=1 -race
+      - name: Vulnerability scan
+        working-directory: services/api
+        run: go run golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} ./...
+      - name: Contract regeneration consistency
+        # `make gen` is the single generation path, pinned inside the
+        # Makefile, and resolves the contract through the repository root so
+        # it works from any checkout layout.
+        run: |
+          make gen
+          if ! git diff --exit-code -- contracts services/api/gen services/api/db; then
+            echo "::error::generated files are stale; run 'make gen' and commit the result" >&2
+            exit 1
+          fi
+
+  web-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Enable corepack (pinned pnpm)
+        run: corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generated client consistency
+        run: |
+          pnpm gen:client
+          if ! git diff --exit-code -- apps/web/src/api/client; then
+            echo "::error::TypeScript client is stale; run 'make gen-web' and commit the result" >&2
+            exit 1
+          fi
+      - name: Unit tests
+        run: pnpm test:web
+      - name: Production build (typecheck included)
+        run: pnpm --filter @tanzin/web build
+      - name: Dependency audit
+        run: pnpm --filter @tanzin/web audit --prod --audit-level high
+
+  prod-manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Resolve production Compose with dummy secrets
+        run: |
+          mkdir -p /tmp/tanzin-ci-secrets /tmp/tanzin-ci-data
+          for f in postgres_password tanzin_database_url grafana_admin_password tunnel_token; do
+            printf 'ci-dummy-%s\n' "$f" > "/tmp/tanzin-ci-secrets/$f"
+          done
+          cat > /tmp/tanzin-ci-secrets/navidrome.env <<'EOF'
+          ND_PASSWORDENCRYPTIONKEY=ci-dummy-key
+          EOF
+          set -a
+          TANZIN_DATA_ROOT=/tmp/tanzin-ci-data
+          TANZIN_SECRETS_DIR=/tmp/tanzin-ci-secrets
+          TANZIN_MUSIC_DIR=/tmp/tanzin-ci-data/music
+          TANZIN_PUBLIC_ORIGIN=https://tanzin.example
+          set +a
+          mkdir -p "$TANZIN_MUSIC_DIR"
+          docker compose -f compose.prod.yml config >/tmp/tanzin-ci-compose.yaml
+          grep -q 'tanzin-prod-api' /tmp/tanzin-ci-compose.yaml
+          echo "resolved services:"
+          docker compose -f compose.prod.yml config --services
+      - name: Compose fails closed without secrets
+        run: |
+          if docker compose -f compose.prod.yml config >/dev/null 2>&1; then
+            echo "::error::production compose resolved without required secrets" >&2
+            exit 1
+          fi
+          echo "confirmed: missing required variables fail the resolution"
+      - name: Prometheus config and alert rule checks
+        run: |
+          # Mount at the in-container paths the config references so rule
+          # files resolve exactly as they do in production.
+          docker run --rm \
+            -v "$PWD/infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$PWD/infra/observability/alerts.yml:/etc/prometheus/alerts.yml:ro" \
+            --entrypoint /bin/promtool prom/prometheus:v3.5.4 \
+            check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/infra/observability/alerts.yml:/alerts.yml:ro" \
+            --entrypoint /bin/promtool prom/prometheus:v3.5.4 \
+            check rules --lint=all /alerts.yml
+      - name: Grafana dashboards are valid JSON
+        run: |
+          # Provisioning skips an unparseable dashboard silently, so the
+          # files are validated before they ever reach a Grafana instance.
+          for f in infra/observability/grafana/dashboards/*.json; do
+            python3 -m json.tool "$f" >/dev/null || { echo "::error::$f is not valid JSON" >&2; exit 1; }
+          done
+
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build API image for linux/amd64
+        run: |
+          docker build --platform linux/amd64 \
+            --build-arg TANZIN_SERVICE_VERSION="${GITHUB_SHA::12}" \
+            -t tanzin-prod-api:ci services/api
+      - name: Build web/Nginx image for linux/amd64
+        run: docker build --platform linux/amd64 -t tanzin-prod-nginx:ci .
+      - name: Built API fails closed without configuration
+        run: |
+          out=$(docker run --rm tanzin-prod-api:ci 2>&1 || true)
+          echo "$out" | grep -q 'startup failed'
+
+  integration:
+    runs-on: ubuntu-latest
+    needs: [api-checks, web-checks]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: tests/integration/go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Enable corepack (pinned pnpm)
+        run: corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
+      - name: Install expect (navidrome user provisioning)
+        run: sudo apt-get update && sudo apt-get install -y expect
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build and start the local stack
+        run: make up
+      - name: Integration tests
+        run: make test-integration
+      - name: Playwright browser suite
+        run: |
+          pnpm --filter @tanzin/e2e exec playwright install --with-deps chromium
+          pnpm --filter @tanzin/e2e test
+      - name: Rate-limit probes
+        run: make test-ratelimit
+      - name: Smoke checks
+        run: make smoke
+      - name: Tear down
+        if: always()
+        run: make down

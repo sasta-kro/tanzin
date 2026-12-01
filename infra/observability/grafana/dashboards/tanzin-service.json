@@ -1,0 +1,96 @@
+{
+  "title": "Tanzin Service",
+  "uid": "tanzin-service",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "1m",
+  "time": { "from": "now-6h", "to": "now" },
+  "tags": ["tanzin"],
+  "templating": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API up",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "targets": [{ "expr": "up{job=\"tanzin-api\"}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] } }, "overrides": [] }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Dependencies up",
+      "gridPos": { "h": 4, "w": 6, "x": 4, "y": 0 },
+      "targets": [{ "expr": "tanzin_dependency_up", "legendFormat": "{{dependency}}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] } }, "overrides": [] }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Active streams",
+      "gridPos": { "h": 4, "w": 4, "x": 10, "y": 0 },
+      "targets": [{ "expr": "sum by (kind) (tanzin_streams_active)", "legendFormat": "{{kind}}", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Conversions active / limit",
+      "gridPos": { "h": 4, "w": 6, "x": 14, "y": 0 },
+      "targets": [
+        { "expr": "tanzin_conversions_active", "legendFormat": "active", "refId": "A" },
+        { "expr": "tanzin_conversions_limit", "legendFormat": "limit", "refId": "B" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Request rate by route",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [{ "expr": "sum by (route) (rate(tanzin_http_requests_total[5m]))", "legendFormat": "{{route}}", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Latency p50 / p95 / p99 (all routes)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(tanzin_http_request_duration_seconds_bucket[10m])))", "legendFormat": "p50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(tanzin_http_request_duration_seconds_bucket[10m])))", "legendFormat": "p95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(tanzin_http_request_duration_seconds_bucket[10m])))", "legendFormat": "p99", "refId": "C" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Server error rate (5xx)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "targets": [{ "expr": "sum by (route) (rate(tanzin_http_requests_total{status=\"5xx\"}[10m]))", "legendFormat": "{{route}}", "refId": "A" }]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Login outcomes",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "targets": [{ "expr": "sum by (outcome) (rate(tanzin_logins_total[15m]))", "legendFormat": "{{outcome}}", "refId": "A" }]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "PostgreSQL pool",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "targets": [
+        { "expr": "tanzin_db_pool_connections", "legendFormat": "open", "refId": "A" },
+        { "expr": "tanzin_db_pool_idle_connections", "legendFormat": "idle", "refId": "B" },
+        { "expr": "tanzin_db_pool_acquiring_connections", "legendFormat": "acquiring", "refId": "C" },
+        { "expr": "tanzin_db_pool_max_connections", "legendFormat": "max", "refId": "D" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Conversion rejections (busy 429)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "targets": [{ "expr": "rate(tanzin_conversions_rejected_total[10m])", "legendFormat": "rejected", "refId": "A" }]
+    }
+  ]
+}

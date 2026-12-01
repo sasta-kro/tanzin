@@ -24,7 +24,12 @@ import (
 	"tanzin/api/internal/history"
 	"tanzin/api/internal/httpx"
 	"tanzin/api/internal/navidrome"
+	"tanzin/api/internal/observe"
 )
+
+// serviceVersion is overridden at build time with -ldflags -X on release
+// builds so metrics and traces identify the running release.
+var serviceVersion = "dev"
 
 func main() {
 	if err := run(); err != nil {
@@ -38,11 +43,32 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// The build-injected version wins over the environment when present.
+	if serviceVersion != "dev" {
+		cfg.ServiceVersion = serviceVersion
+	}
 	logger := newLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	traceShutdown, err := observe.InitTracing(ctx, observe.TracingOptions{
+		Endpoint:       cfg.OTLPEndpoint,
+		Insecure:       cfg.OTLPInsecure,
+		SampleRatio:    cfg.TracesSampleRatio,
+		ServiceVersion: cfg.ServiceVersion,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := traceShutdown(shutdownCtx); err != nil {
+			logger.Warn("trace shutdown incomplete", slog.Any("error", err))
+		}
+	}()
 
 	pool, err := newDatabasePool(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -54,19 +80,37 @@ func run() error {
 		return err
 	}
 
-	nav, err := navidrome.NewClient(cfg.NavidromeBaseURL, cfg.NavidromeUserHeader, cfg.NavidromeClientName)
+	metrics := observe.NewMetrics()
+	metrics.SetBuildInfo(cfg.ServiceVersion)
+	metrics.RegisterDBPool(func() observe.PoolStats {
+		stat := pool.Stat()
+		return observe.PoolStats{
+			Total:     int(stat.TotalConns()),
+			Idle:      int(stat.IdleConns()),
+			Acquiring: int(stat.AcquiredConns()),
+			Max:       int(stat.MaxConns()),
+		}
+	})
+
+	nav, err := navidrome.NewClient(cfg.NavidromeBaseURL, cfg.NavidromeUserHeader, cfg.NavidromeClientName, observe.TraceTransport)
 	if err != nil {
 		return err
 	}
 
+	health := api.NewDependencyHealth(logger)
+	go health.Monitor(ctx, pool.Ping, nav.PingHealth, metrics)
+
 	store := auth.NewStore(pool, cfg.SessionTTL)
 	accountStore := accounts.NewStore(pool, store, auth.NewToken)
 	historyStore := history.NewStore(pool)
-	handler := api.NewHandler(cfg, store, accountStore, nav, nav, pool, historyStore, logger)
-	mw := &httpx.Middleware{Logger: logger, TrustedProxyCIDRs: cfg.TrustedProxyCIDRs}
+	handler := api.NewHandler(cfg, store, accountStore, nav, nav, pool, historyStore, metrics, logger)
+	mw := &httpx.Middleware{Logger: logger, Metrics: metrics, TrustedProxyCIDRs: cfg.TrustedProxyCIDRs}
 	server := &http.Server{
-		Addr:              cfg.ListenAddr,
-		Handler:           api.NewRouter(handler, mw),
+		Addr: cfg.ListenAddr,
+		// The tracing middleware extracts W3C trace context for every request,
+		// including media streams and health probes, and owns the server span
+		// so only bounded route templates reach any exporter.
+		Handler:           observe.TracingMiddleware(api.NewRouter(handler, mw, metrics.Handler())),
 		ReadHeaderTimeout: 10 * time.Second,
 		// No overall read or write timeout: media streams live for as long as
 		// the client keeps them open.
@@ -84,7 +128,8 @@ func run() error {
 
 	logger.Info("tanzin api listening",
 		slog.String("addr", cfg.ListenAddr),
-		slog.String("navidrome", cfg.NavidromeBaseURL))
+		slog.String("navidrome", cfg.NavidromeBaseURL),
+		slog.Bool("traces_enabled", cfg.OTLPEndpoint != ""))
 	serveErr := server.ListenAndServe()
 	if !errors.Is(serveErr, http.ErrServerClosed) {
 		// Startup failures (e.g. a bound port) must return immediately
