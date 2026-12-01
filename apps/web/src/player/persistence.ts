@@ -28,6 +28,14 @@ export function playerStorageKey(accountId: string): string {
   return PLAYER_STORAGE_PREFIX + accountId;
 }
 
+// The entry a snapshot means as current: the declared one when it resolves,
+// otherwise the first entry, so a stale mixed view still lands on a real
+// row. Peer descriptions that must not adopt a fallback entry resolve the
+// declared entry themselves.
+export function snapshotCurrentEntry(snapshot: PlayerSnapshot): QueueEntry | undefined {
+  return snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
+}
+
 function storage(): Storage | null {
   try {
     return globalThis.localStorage ?? null;

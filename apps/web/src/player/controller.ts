@@ -31,6 +31,7 @@ import {
   clearSnapshot,
   loadSnapshot,
   saveSnapshot,
+  snapshotCurrentEntry,
   type PlayerSnapshot,
 } from './persistence';
 import {
@@ -886,7 +887,7 @@ class PlayerController {
       this.beginLinkSession(accountId);
       return;
     }
-    const entry = snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
+    const entry = snapshotCurrentEntry(snapshot);
     playerStore.setState({
       queue: {
         entries: snapshot.entries,
@@ -1141,7 +1142,7 @@ class PlayerController {
   }
 
   private mirrorSharedSnapshot(snapshot: PlayerSnapshot, positionMs: number): void {
-    const entry = snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
+    const entry = snapshotCurrentEntry(snapshot);
     playerStore.setState({
       queue: {
         entries: snapshot.entries,
@@ -1171,7 +1172,7 @@ class PlayerController {
   // loads at the published position, and an explicit seek order moves the
   // element. Informational positions never yank the live element back.
   private adaptAudioToShared(snapshot: PlayerSnapshot, positionMs: number, reason: SharedStateReason): void {
-    const entry = snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
+    const entry = snapshotCurrentEntry(snapshot);
     if (entry == null) return;
     if (this.loadedUid !== entry.uid) {
       this.load(entry, { autoplay: true, resumeMs: positionMs });
