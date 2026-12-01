@@ -127,7 +127,7 @@ export function clearPlayEvents(usernames: string[]): void {
 
 // Rate-limited calls retry until the per-minute window clears; other runs on
 // the shared loopback address (integration probes) may have just filled it.
-async function withLimiterRetry<T>(operation: () => Promise<{ status: number }>, describe: string): Promise<T> {
+async function withLimiterRetry(operation: () => Promise<{ status(): number }>, describe: string): Promise<void> {
   const deadline = Date.now() + 70_000;
   let last = 0;
   for (;;) {
@@ -223,7 +223,15 @@ export async function signInThroughUi(page: Page, account: { username: string; p
   await page.goto('/login');
   await page.getByTestId('login-username').fill(account.username);
   await page.getByTestId('login-password').fill(account.password);
-  await page.getByTestId('login-submit').click();
+  await withLimiterRetry(async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse((candidate) =>
+        candidate.request().method() === 'POST' &&
+        new URL(candidate.url()).pathname === '/api/v1/auth/login'),
+      page.getByTestId('login-submit').click(),
+    ]);
+    return response;
+  }, `browser login as ${account.username}`);
   // The shell renders regardless of viewport; the nav surfaces differ.
   await page.getByTestId('main-scroll').waitFor();
 }

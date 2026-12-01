@@ -8,7 +8,8 @@ export default defineConfig({
   testDir: './spec',
   fullyParallel: false,
   workers: 1,
-  timeout: 60_000,
+  // Shared fixture traffic can consume one rate-limit window before a journey.
+  timeout: 90_000,
   expect: { timeout: 10_000 },
   retries: 0,
   reporter: [['list']],
