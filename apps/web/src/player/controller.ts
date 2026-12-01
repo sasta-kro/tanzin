@@ -184,13 +184,13 @@ class PlayerController {
       this.recordListeningProgress(Math.round(element.currentTime * 1000));
     }, { signal });
     element.addEventListener('durationchange', () => {
-      playerStore.setState({ durationMs: Math.round(element.duration * 1000) || 0 });
+      if (Number.isFinite(element.duration)) playerStore.setState({ durationMs: Math.round(element.duration * 1000) });
     }, { signal });
     element.addEventListener('loadedmetadata', () => {
       // Restored sessions resume at the saved position once the element can
       // actually reach it.
       this.applyPendingSeek(element);
-      playerStore.setState({ durationMs: Math.round(element.duration * 1000) || 0 });
+      if (Number.isFinite(element.duration)) playerStore.setState({ durationMs: Math.round(element.duration * 1000) });
     }, { signal });
     element.addEventListener('progress', () => {
       // A resume position beyond a stream's current seekable range (a cold
@@ -625,7 +625,7 @@ class PlayerController {
       this.syncPreload();
       return;
     }
-    const wasPlaying = status === 'playing' || status === 'buffering';
+    const wasPlaying = status === 'playing' || status === 'buffering' || status === 'loading';
     this.load(entry, { autoplay: wasPlaying, resumeMs: positionMs, occurrence: 'continue' });
     if (!wasPlaying) {
       playerStore.setState({ status: 'paused' });
@@ -691,6 +691,7 @@ class PlayerController {
     const audio = this.audio;
     if (audio == null || !audio.getAttribute('src')) return;
     const durationMs = Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : Number.POSITIVE_INFINITY;
+    this.pendingSeekMs = null;
     const target = resolveSeekTarget(readSeekableRanges(audio), ms, durationMs);
     if (target == null) {
       // No reachable position approximates the request: publish the element's
@@ -710,8 +711,9 @@ class PlayerController {
     const pending = this.pendingSeekMs;
     if (pending == null) return;
     const durationMs = Number.isFinite(element.duration) ? Math.round(element.duration * 1000) : Number.POSITIVE_INFINITY;
-    const target = resolveSeekTarget(readSeekableRanges(element), pending, durationMs);
-    if (target == null) return;
+    const requested = Math.min(pending, durationMs);
+    const target = resolveSeekTarget(readSeekableRanges(element), requested, durationMs);
+    if (target !== requested) return;
     element.currentTime = target / 1000;
     this.pendingSeekMs = null;
     playerStore.setState({ positionMs: Math.round(target) });

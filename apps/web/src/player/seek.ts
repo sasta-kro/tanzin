@@ -33,16 +33,10 @@ export function resolveSeekTarget(
     }
   }
   // Outside every range: land on the boundary of the nearest one.
-  let nearest = usable[0];
-  for (const range of usable) {
-    if (Math.abs(target - range.endMs) < Math.abs(target - nearest.endMs)) {
-      nearest = range;
-    }
-    if (Math.abs(target - range.startMs) < Math.abs(target - nearest.startMs)) {
-      nearest = range;
-    }
+  let nearest = usable[0].startMs;
+  for (const { startMs, endMs } of usable) {
+    const edge = target < startMs ? startMs : endMs;
+    if (Math.abs(target - edge) < Math.abs(target - nearest)) nearest = edge;
   }
-  const distanceToEnd = Math.abs(target - nearest.endMs);
-  const distanceToStart = Math.abs(target - nearest.startMs);
-  return distanceToEnd <= distanceToStart ? nearest.endMs : nearest.startMs;
+  return nearest;
 }

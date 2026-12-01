@@ -31,6 +31,12 @@ describe('seek target resolution', () => {
     expect(resolveSeekTarget(aheadOnly, 20000, 180000)).toBe(60000);
   });
 
+  it('chooses the closest edge across a gap between playable ranges', () => {
+    const ranges = [{ startMs: 0, endMs: 30000 }, { startMs: 60000, endMs: 90000 }];
+    expect(resolveSeekTarget(ranges, 44000, 90000)).toBe(30000);
+    expect(resolveSeekTarget(ranges, 46000, 90000)).toBe(60000);
+  });
+
   it('answers null for an unseekable stream instead of claiming a jump', () => {
     expect(resolveSeekTarget([], 45000, 180000)).toBeNull();
     expect(resolveSeekTarget([{ startMs: 5000, endMs: 5000 }], 45000, 180000)).toBeNull();

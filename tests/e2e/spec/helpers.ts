@@ -294,11 +294,10 @@ export async function expectAudioPlaying(page: Page): Promise<void> {
     )
     .toBe(false);
   const before = (await audioFacts(page)).currentTime;
-  await page.waitForTimeout(1200);
-  const after = await audioFacts(page);
-  if (after.currentTime <= before) {
-    throw new Error(`audio time is not advancing (${before} -> ${after.currentTime})`);
-  }
+  await expect.poll(async () => {
+    const audio = await audioFacts(page);
+    return audio.paused ? 0 : audio.currentTime - before;
+  }, { timeout: 8000, intervals: [100, 250, 500] }).toBeGreaterThan(0);
 }
 
 // Holds the single conversion slot from inside the compose network, where
