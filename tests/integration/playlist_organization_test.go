@@ -5,6 +5,7 @@ package integration
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -38,16 +39,19 @@ type tagFilterBody struct {
 }
 
 type tagFilterResult struct {
-	Match      string               `json:"match"`
+	Match      string                `json:"match"`
 	Playlists  []organizationSummary `json:"playlists"`
-	Tracks     []trackRef           `json:"tracks"`
-	TrackCount int                  `json:"trackCount"`
-	Limit      int                  `json:"limit"`
-	Truncated  bool                 `json:"truncated"`
+	Tracks     []trackRef            `json:"tracks"`
+	TrackCount int                   `json:"trackCount"`
+	Limit      int                   `json:"limit"`
+	Truncated  bool                  `json:"truncated"`
 }
 
 func putOrganization(t *testing.T, cookie *http.Cookie, playlistID string, parent *string, tags []string) (*http.Response, []byte) {
 	t.Helper()
+	if tags == nil {
+		tags = []string{}
+	}
 	payload, _ := json.Marshal(playlistOrganizationBody{Parent: parent, Tags: tags})
 	return authedJSON(t, http.MethodPut, "/api/v1/playlists/"+playlistID+"/organization", cookie, payload)
 }
@@ -135,6 +139,9 @@ func TestPlaylistOrganizationNestingTagsAndMoves(t *testing.T) {
 	expectStatus(t, resp, http.StatusBadRequest, "self parenting", body)
 	resp, body = putOrganization(t, alice, parent.ID, trackPointer(grandchild.ID), nil)
 	expectStatus(t, resp, http.StatusBadRequest, "descendant parenting", body)
+	if !strings.Contains(string(body), "nesting cycle") {
+		t.Fatalf("descendant parent should be rejected as a cycle: %s", body)
+	}
 	resp, body = putOrganization(t, alice, parent.ID, trackPointer("pl-bogus"), nil)
 	expectStatus(t, resp, http.StatusBadRequest, "malformed parent", body)
 	resp, body = putOrganization(t, alice, parent.ID, trackPointer("pl-Qm9ndXNfbm90X3JlYWw"), nil)
@@ -285,21 +292,52 @@ func TestPlaylistTagFilterSelectionAndCombinedTracks(t *testing.T) {
 	setPlaylistTracks(t, alice, one.ID, []string{wool, copper}, one.Revision)
 	setPlaylistTracks(t, alice, two.ID, []string{copper, static}, two.Revision)
 	setPlaylistTracks(t, alice, three.ID, []string{wool}, three.Revision)
-	putOrganization(t, alice, one.ID, nil, []string{"Chill"})
-	putOrganization(t, alice, two.ID, nil, []string{"chill", "Focus"})
-	putOrganization(t, alice, three.ID, nil, []string{"Road"})
+	tagSuffix := one.ID[:min(20, len(one.ID))]
+	chill := "Chill " + tagSuffix
+	focus := "Focus " + tagSuffix
+	for _, fixture := range []struct {
+		id   string
+		tags []string
+	}{{one.ID, []string{chill}}, {two.ID, []string{strings.ToLower(chill), focus}}, {three.ID, []string{"Road " + tagSuffix}}} {
+		resp, body := putOrganization(t, alice, fixture.id, nil, fixture.tags)
+		expectStatus(t, resp, http.StatusOK, "tag fixture playlist", body)
+	}
+
+	// Recently changed order comes from the engine. Edits within the same
+	// timestamp can tie, so compare with the actual library listing.
+	resp, body := authedRequest(t, http.MethodGet, "/api/v1/playlists", alice, nil)
+	expectStatus(t, resp, http.StatusOK, "list before tag filter", body)
+	var list struct {
+		Playlists []organizationSummary `json:"playlists"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		t.Fatalf("decoding playlist list: %v", err)
+	}
+	var matchingIDs []string
+	for _, playlist := range list.Playlists {
+		if playlist.ID == one.ID || playlist.ID == two.ID {
+			matchingIDs = append(matchingIDs, playlist.ID)
+		}
+	}
+	if len(matchingIDs) != 2 {
+		t.Fatalf("both fixture playlists must appear in the library, got %v", matchingIDs)
+	}
 
 	// Any mode with a folded label matches the two carrying spellings of it.
-	resp, body := postTagFilter(t, alice, []string{"CHILL"}, "any")
+	resp, body = postTagFilter(t, alice, []string{strings.ToUpper(chill)}, "any")
 	expectStatus(t, resp, http.StatusOK, "tag filter any", body)
 	var result tagFilterResult
 	if err := json.Unmarshal(body, &result); err != nil {
 		t.Fatalf("decoding tag filter result: %v", err)
 	}
-	if len(result.Playlists) != 2 {
-		t.Fatalf("any mode must match both playlists carrying the label, got %+v", result.Playlists)
+	if len(result.Playlists) != 2 || result.Playlists[0].ID != matchingIDs[0] || result.Playlists[1].ID != matchingIDs[1] {
+		t.Fatalf("any mode must match both tagged playlists in library order %v, got %+v", matchingIDs, result.Playlists)
 	}
-	if result.TrackCount != 3 || !titlesEqual(trackTitles(playlistTracks(result)), []string{"Wool and Neon", "Copper Kettle", "Static Bouquet"}) {
+	expectedTracks := []string{"Wool and Neon", "Copper Kettle", "Static Bouquet"}
+	if matchingIDs[0] == two.ID {
+		expectedTracks = []string{"Copper Kettle", "Static Bouquet", "Wool and Neon"}
+	}
+	if result.TrackCount != 3 || !titlesEqual(trackTitles(playlistTracks(result)), expectedTracks) {
 		t.Fatalf("combined tracks must walk library order and deduplicate, got %v", trackTitles(playlistTracks(result)))
 	}
 	if result.Truncated || result.Limit != 1000 {
@@ -307,7 +345,7 @@ func TestPlaylistTagFilterSelectionAndCombinedTracks(t *testing.T) {
 	}
 
 	// All mode needs every selected label.
-	resp, body = postTagFilter(t, alice, []string{"chill", "FOCUS"}, "all")
+	resp, body = postTagFilter(t, alice, []string{strings.ToLower(chill), strings.ToUpper(focus)}, "all")
 	expectStatus(t, resp, http.StatusOK, "tag filter all", body)
 	if err := json.Unmarshal(body, &result); err != nil {
 		t.Fatalf("decoding tag filter result: %v", err)
@@ -323,7 +361,7 @@ func TestPlaylistTagFilterSelectionAndCombinedTracks(t *testing.T) {
 	// empty.
 	resp, body = postTagFilter(t, alice, []string{}, "any")
 	expectStatus(t, resp, http.StatusBadRequest, "empty selection", body)
-	resp, body = postTagFilter(t, alice, []string{"nothing"}, "any")
+	resp, body = postTagFilter(t, alice, []string{"nothing " + tagSuffix}, "any")
 	expectStatus(t, resp, http.StatusOK, "unmatched selection", body)
 	if err := json.Unmarshal(body, &result); err != nil {
 		t.Fatalf("decoding tag filter result: %v", err)
