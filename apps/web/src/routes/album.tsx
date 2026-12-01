@@ -7,6 +7,7 @@ import { playSelectionShuffled } from '../library/playback';
 import { trackFromApi } from '../player/queue';
 import { Artwork } from '../components/Artwork';
 import { TrackList } from '../components/TrackList';
+import { Tooltip } from '../components/Tooltip';
 import { ErrorState, SkeletonRows } from '../components/states';
 import { PlayIcon, PlusIcon, ShuffleIcon } from '../components/icons';
 
@@ -90,19 +91,20 @@ export function AlbumPage({ albumId }: { albumId: string }) {
               <ShuffleIcon size={16} />
               {t('common.shuffle')}
             </button>
-            <button
-              type="button"
-              className="icon-btn"
-              data-testid="album-add-to-queue"
-              disabled={detail.tracks.length === 0}
-              aria-label={t('album.addAllToQueue', { name: detail.name })}
-              title={t('album.addToQueue')}
-              onClick={() => {
-                metas.forEach((meta) => player.queueTrackLast(meta));
-              }}
-            >
-              <PlusIcon size={17} />
-            </button>
+            <Tooltip label={t('album.addToQueue')}>
+              <button
+                type="button"
+                className="icon-btn"
+                data-testid="album-add-to-queue"
+                disabled={detail.tracks.length === 0}
+                aria-label={t('album.addAllToQueue', { name: detail.name })}
+                onClick={() => {
+                  metas.forEach((meta) => player.queueTrackLast(meta));
+                }}
+              >
+                <PlusIcon size={17} />
+              </button>
+            </Tooltip>
           </div>
         </div>
       </header>

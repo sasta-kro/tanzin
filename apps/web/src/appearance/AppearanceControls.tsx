@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MoonIcon, SunIcon } from '../shell/icons';
+import { Tooltip } from '../components/Tooltip';
 
 type Palette = 'sakura' | 'lavender';
 type Mode = 'system' | 'light' | 'dark';
@@ -87,23 +88,24 @@ export function AppearanceSettings() {
 }
 
 // The mode toggle keeps its translated accessible name in both the expanded
-// sidebar and the collapsed icon rail.
-export function AppearanceToggle() {
+// sidebar and the collapsed icon rail, where the shared tooltip carries the
+// hidden label.
+export function AppearanceToggle({ collapsed = false }: { collapsed?: boolean }) {
   const { t } = useTranslation();
   const { resolvedMode } = useAppearance();
   const nextMode = resolvedMode === 'dark' ? 'light' : 'dark';
   const label = nextMode === 'light' ? t('appearance.lightMode') : t('appearance.darkMode');
 
-  return (
+  const button = (
     <button
       type="button"
       className="shell-tool"
       aria-label={label}
-      title={label}
       onClick={() => window.tanzinAppearance.setPreference({ mode: nextMode })}
     >
       {nextMode === 'light' ? <SunIcon size={18} /> : <MoonIcon size={18} />}
       <span className="sidebar-label">{label}</span>
     </button>
   );
+  return collapsed ? <Tooltip label={label}>{button}</Tooltip> : button;
 }

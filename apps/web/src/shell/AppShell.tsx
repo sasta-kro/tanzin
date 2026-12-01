@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react';
 import { Link, Outlet, useCanGoBack, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -19,6 +19,7 @@ import {
   ShieldIcon,
 } from '../components/icons';
 import { PlayerBar } from '../components/PlayerBar';
+import { Tooltip } from '../components/Tooltip';
 import { TabPlaybackDialog } from '../components/TabPlaybackDialog';
 import { LyricsPane } from '../components/LyricsPane';
 import { PaneDivider } from '../components/PaneDivider';
@@ -73,7 +74,9 @@ function useNavItems() {
 }
 
 // A navigation link that keeps its translated accessible name, current-page
-// state and visible focus in both the expanded pane and the icon rail.
+// state and visible focus in both the expanded pane and the icon rail. The
+// rail hides the visible label, so it carries the shared tooltip; the
+// expanded pane already shows the label and stays free of bubbles.
 function NavLink({
   to,
   params,
@@ -82,6 +85,7 @@ function NavLink({
   testid,
   pathname,
   count,
+  collapsed = false,
 }: {
   to: string;
   params?: { playlistId: string };
@@ -90,11 +94,12 @@ function NavLink({
   testid?: string;
   pathname: string;
   count?: number;
+  collapsed?: boolean;
 }) {
   const currentPath = params == null ? to : to.replace('$playlistId', params.playlistId);
   const showCount = count != null && count > 0;
   const countId = showCount && testid != null ? `${testid}-count` : undefined;
-  return (
+  const link = (
     <Link
       to={to}
       params={params}
@@ -103,13 +108,19 @@ function NavLink({
       aria-current={pathname === currentPath ? 'page' : undefined}
       aria-label={label}
       aria-describedby={countId}
-      title={label}
     >
       {icon}
       <span className="sidebar-label">{label}</span>
       {showCount ? <span className="sidebar-count" id={countId}>{count}</span> : null}
     </Link>
   );
+  return collapsed ? <Tooltip label={label}>{link}</Tooltip> : link;
+}
+
+// Wraps a control in the shared tooltip only where its visible label is
+// absent; label-bearing variants stay free of bubbles.
+function TooltipWhen({ when, label, children }: { when: boolean; label: string; children: ReactElement }) {
+  return when ? <Tooltip label={label}>{children}</Tooltip> : children;
 }
 
 function Sidebar({
@@ -131,6 +142,19 @@ function Sidebar({
   const playlists = useQuery(playlistListQuery());
   const primaryNav = useNavItems();
   const collapseLabel = collapsed ? t('nav.expand') : t('nav.collapse');
+  const collapseButton = (
+    <button
+      type="button"
+      className="shell-tool"
+      data-testid="nav-collapse"
+      aria-label={collapseLabel}
+      aria-expanded={!collapsed}
+      onClick={onToggleCollapse}
+    >
+      {collapsed ? <ChevronsRightIcon size={18} /> : <ChevronsLeftIcon size={18} />}
+      <span className="sidebar-label">{collapseLabel}</span>
+    </button>
+  );
 
   return (
     <aside
@@ -146,7 +170,7 @@ function Sidebar({
       </Link>
       <nav className="flex flex-col gap-1" aria-label={t('nav.catalogRegion')}>
         {primaryNav.map(({ to, label, icon, testid }) => (
-          <NavLink key={to} to={to} label={label} icon={icon} testid={testid} pathname={pathname} />
+          <NavLink key={to} to={to} label={label} icon={icon} testid={testid} pathname={pathname} collapsed={collapsed} />
         ))}
         <NavLink
           to="/queue"
@@ -155,6 +179,7 @@ function Sidebar({
           testid="nav-queue"
           pathname={pathname}
           count={queueCount}
+          collapsed={collapsed}
         />
       </nav>
       <nav
@@ -167,6 +192,7 @@ function Sidebar({
           icon={<HeartIcon size={20} />}
           testid="nav-liked"
           pathname={pathname}
+          collapsed={collapsed}
         />
         <NavLink
           to="/history"
@@ -174,6 +200,7 @@ function Sidebar({
           icon={<HistoryIcon size={20} />}
           testid="nav-history"
           pathname={pathname}
+          collapsed={collapsed}
         />
         {user.role === 'admin' ? (
           <NavLink
@@ -182,6 +209,7 @@ function Sidebar({
             icon={<ShieldIcon size={20} />}
             testid="nav-admin"
             pathname={pathname}
+            collapsed={collapsed}
           />
         ) : null}
         {playlists.data?.slice(0, 6).map((playlist) => (
@@ -192,23 +220,13 @@ function Sidebar({
             label={playlist.name}
             icon={<LibraryIcon size={20} />}
             pathname={pathname}
+            collapsed={collapsed}
           />
         ))}
       </nav>
       <div className="sidebar-footer">
-        <button
-          type="button"
-          className="shell-tool"
-          data-testid="nav-collapse"
-          aria-label={collapseLabel}
-          title={collapseLabel}
-          aria-expanded={!collapsed}
-          onClick={onToggleCollapse}
-        >
-          {collapsed ? <ChevronsRightIcon size={18} /> : <ChevronsLeftIcon size={18} />}
-          <span className="sidebar-label">{collapseLabel}</span>
-        </button>
-        <AppearanceToggle />
+        {collapsed ? <Tooltip label={collapseLabel}>{collapseButton}</Tooltip> : collapseButton}
+        <AppearanceToggle collapsed={collapsed} />
         <div className="sidebar-account">
           <p className="sidebar-account-name truncate text-sm font-semibold text-paper" data-testid="sidebar-user-name">
             {user.displayName}
@@ -234,18 +252,19 @@ function SignOutButton({ className, testid, compact = false }: { className?: str
           {signOutMutation.error.message}
         </p>
       ) : null}
-      <button
-        type="button"
-        className={compact ? 'icon-btn' : className ?? 'btn btn-ghost'}
-        data-testid={testid}
-        aria-label={label}
-        title={label}
-        disabled={signOutMutation.isPending}
-        onClick={() => signOutMutation.mutate()}
-      >
-        <LogoutIcon size={14} />
-        {compact ? null : <span className="sidebar-label">{label}</span>}
-      </button>
+      <TooltipWhen when={compact} label={label}>
+        <button
+          type="button"
+          className={compact ? 'icon-btn' : className ?? 'btn btn-ghost'}
+          data-testid={testid}
+          aria-label={label}
+          disabled={signOutMutation.isPending}
+          onClick={() => signOutMutation.mutate()}
+        >
+          <LogoutIcon size={14} />
+          {compact ? null : <span className="sidebar-label">{label}</span>}
+        </button>
+      </TooltipWhen>
     </span>
   );
 }
@@ -305,10 +324,12 @@ function ListeningHeader({ pathname }: { pathname: string }) {
       </button>
       {pathname !== '/search' ? <CatalogSearch /> : null}
       <div className="ml-auto flex items-center gap-1">
-        <Link to="/settings" className="header-icon" aria-label={t('shell.settings')} title={t('shell.settings')}
-          aria-current={pathname === '/settings' ? 'page' : undefined} data-testid="nav-settings">
-          <SettingsIcon />
-        </Link>
+        <Tooltip label={t('shell.settings')}>
+          <Link to="/settings" className="header-icon" aria-label={t('shell.settings')}
+            aria-current={pathname === '/settings' ? 'page' : undefined} data-testid="nav-settings">
+            <SettingsIcon />
+          </Link>
+        </Tooltip>
         <span className="md:hidden"><SignOutButton compact testid="logout-mobile" /></span>
       </div>
     </header>

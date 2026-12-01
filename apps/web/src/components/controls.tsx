@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { spokenTime, formatMs } from '../lib/format';
+import { Tooltip } from './Tooltip';
 import {
   NextIcon,
   PauseIcon,
@@ -15,6 +16,9 @@ import {
   VolumeMutedIcon,
 } from './icons';
 
+// The button keeps the full hit area for keyboard and touch; the visible
+// filled circle is the inner disc, which the desktop dock draws slightly
+// smaller than the target.
 export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?: 'md' | 'lg' }) {
   const { t } = useTranslation();
   const status = playerStore((state) => state.status);
@@ -38,7 +42,9 @@ export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?
       onClick={() => player.togglePlayPause()}
       className={`${box} play-pause`}
     >
-      {showsPause ? <PauseIcon size={glyph} /> : <PlayIcon size={glyph} />}
+      <span className="play-pause-disc">
+        {showsPause ? <PauseIcon size={glyph} /> : <PlayIcon size={glyph} />}
+      </span>
     </button>
   );
 }
@@ -142,18 +148,21 @@ export function VolumeControl() {
   const volume = playerStore((state) => state.volume);
   const muted = playerStore((state) => state.muted);
   const effective = muted ? 0 : volume;
+  const muteLabel = muted ? t('controls.unmute') : t('controls.mute');
   return (
     <div className="flex items-center gap-2">
-      <button
-        type="button"
-        className="icon-btn"
-        data-testid="mute"
-        aria-pressed={muted}
-        aria-label={muted ? t('controls.unmute') : t('controls.mute')}
-        onClick={() => player.toggleMute()}
-      >
-        {muted || volume === 0 ? <VolumeMutedIcon /> : <VolumeIcon />}
-      </button>
+      <Tooltip label={muteLabel}>
+        <button
+          type="button"
+          className="icon-btn"
+          data-testid="mute"
+          aria-pressed={muted}
+          aria-label={muteLabel}
+          onClick={() => player.toggleMute()}
+        >
+          {muted || volume === 0 ? <VolumeMutedIcon size={20} /> : <VolumeIcon size={20} />}
+        </button>
+      </Tooltip>
       <input
         type="range"
         className="rail volume-rail w-24"

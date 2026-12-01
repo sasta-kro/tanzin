@@ -317,17 +317,35 @@ a.header-icon {
   justify-content: center;
   border-radius: 50%;
   color: var(--on-primary);
+  transition: background-color 120ms ease;
+}
+
+/* The filled circle is the inner disc, so the button keeps the full hit
+ * area for keyboard and touch while the dock draws a slightly smaller
+ * visible circle with clearer separation from the seek rail. */
+.play-pause-disc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
   background: var(--primary);
   transition: background-color 120ms ease;
 }
 
-.play-pause:hover {
+.play-pause:hover .play-pause-disc {
   background: var(--primary-hover);
 }
 
 .play-pause:disabled {
   cursor: not-allowed;
   opacity: 0.4;
+}
+
+.dock-center .play-pause-disc {
+  width: 2.5rem;
+  height: 2.5rem;
 }
 
 .player-dock .volume-rail {
@@ -348,6 +366,7 @@ a.header-icon {
 }
 
 .compact-dock .compact-next,
+.compact-dock .compact-queue,
 .compact-dock .track-like {
   width: 2.75rem;
   height: 2.75rem;
@@ -504,6 +523,22 @@ a.header-icon {
  * rest. */
 .lyrics-pane {
   border-left: 1px solid var(--border);
+}
+
+/* Condensed song bar: pins to the top of the listening surface once the
+ * hero has scrolled away, keeping the title, like and play controls
+ * reachable on a long song page. Translucent over scrolling content. */
+.track-condensed-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--page) 88%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 6px 18px var(--shadow);
 }
 
 .lyrics-pane-body {
