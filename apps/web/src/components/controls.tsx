@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { spokenTime, formatMs } from '../lib/format';
@@ -15,6 +16,7 @@ import {
 } from './icons';
 
 export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?: 'md' | 'lg' }) {
+  const { t } = useTranslation();
   const status = playerStore((state) => statusOf(state));
   const hasQueue = playerStore((state) => state.queue.entries.length > 0);
   const playing = status === 'playing' || status === 'loading' || status === 'buffering';
@@ -24,7 +26,7 @@ export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?
     <button
       type="button"
       data-testid={testid}
-      aria-label={playing ? 'Pause' : 'Play'}
+      aria-label={playing ? t('controls.pause') : t('controls.play')}
       disabled={!hasQueue}
       onClick={() => player.togglePlayPause()}
       className={`${box} play-pause`}
@@ -41,6 +43,7 @@ function statusOf(state: { status: string }): string {
 // Seek rail with local scrub preview; commits on release so dragging does
 // not hammer the audio element.
 export function SeekBar({ testid = 'seek', large = false }: { testid?: string; large?: boolean }) {
+  const { t } = useTranslation();
   const positionMs = playerStore((state) => state.positionMs);
   const durationMs = playerStore((state) => state.durationMs);
   const [scrubMs, setScrubMs] = useState<number | null>(null);
@@ -62,8 +65,8 @@ export function SeekBar({ testid = 'seek', large = false }: { testid?: string; l
         max={Math.max(durationMs, 1)}
         step={1000}
         value={Math.round(value)}
-        aria-label="Seek"
-        aria-valuetext={`${spokenTime(value)} of ${spokenTime(durationMs)}`}
+        aria-label={t('controls.seek')}
+        aria-valuetext={t('controls.seekValue', { current: spokenTime(value), total: spokenTime(durationMs) })}
         style={{ ['--fill' as string]: fill }}
         onChange={(event) => setScrubMs(Number(event.target.value))}
         onPointerUp={() => {
@@ -90,9 +93,12 @@ export function SeekBar({ testid = 'seek', large = false }: { testid?: string; l
 }
 
 export function TransportControls({ size = 'md' }: { size?: 'md' | 'lg' }) {
+  const { t } = useTranslation();
   const shuffle = playerStore((state) => state.queue.shuffle);
   const repeat = playerStore((state) => state.queue.repeat);
   const iconSize = size === 'lg' ? 22 : 18;
+  const repeatLabel =
+    repeat === 'off' ? t('controls.repeatOff') : repeat === 'one' ? t('controls.repeatOne') : t('controls.repeatAll');
   return (
     <div className="flex items-center gap-1 sm:gap-2">
       <button
@@ -100,16 +106,16 @@ export function TransportControls({ size = 'md' }: { size?: 'md' | 'lg' }) {
         className="icon-btn"
         data-testid="shuffle"
         aria-pressed={shuffle}
-        aria-label={shuffle ? 'Shuffle on' : 'Shuffle off'}
+        aria-label={shuffle ? t('controls.shuffleOn') : t('controls.shuffleOff')}
         onClick={() => player.toggleShuffle()}
       >
         <ShuffleIcon size={iconSize} />
       </button>
-      <button type="button" className="icon-btn" data-testid="previous" aria-label="Previous track" onClick={() => player.previous()}>
+      <button type="button" className="icon-btn" data-testid="previous" aria-label={t('controls.previousTrack')} onClick={() => player.previous()}>
         <PreviousIcon size={iconSize + 2} />
       </button>
       <PlayPauseButton testid={size === 'lg' ? 'play-pause-lg' : 'play-pause'} size={size} />
-      <button type="button" className="icon-btn" data-testid="next" aria-label="Next track" onClick={() => player.next()}>
+      <button type="button" className="icon-btn" data-testid="next" aria-label={t('controls.nextTrack')} onClick={() => player.next()}>
         <NextIcon size={iconSize + 2} />
       </button>
       <button
@@ -117,7 +123,7 @@ export function TransportControls({ size = 'md' }: { size?: 'md' | 'lg' }) {
         className="icon-btn"
         data-testid="repeat"
         aria-pressed={repeat !== 'off'}
-        aria-label={`Repeat ${repeat === 'off' ? 'off' : repeat}`}
+        aria-label={repeatLabel}
         onClick={() => player.cycleRepeat()}
       >
         {repeat === 'one' ? <RepeatOneIcon size={iconSize} /> : <RepeatIcon size={iconSize} />}
@@ -129,6 +135,7 @@ export function TransportControls({ size = 'md' }: { size?: 'md' | 'lg' }) {
 // Volume rides on the audio element; browsers that ignore element volume
 // simply keep their device-level control.
 export function VolumeControl() {
+  const { t } = useTranslation();
   const volume = playerStore((state) => state.volume);
   const muted = playerStore((state) => state.muted);
   const effective = muted ? 0 : volume;
@@ -139,7 +146,7 @@ export function VolumeControl() {
         className="icon-btn"
         data-testid="mute"
         aria-pressed={muted}
-        aria-label={muted ? 'Unmute' : 'Mute'}
+        aria-label={muted ? t('controls.unmute') : t('controls.mute')}
         onClick={() => player.toggleMute()}
       >
         {muted || volume === 0 ? <VolumeMutedIcon /> : <VolumeIcon />}
@@ -152,8 +159,8 @@ export function VolumeControl() {
         max={1}
         step={0.05}
         value={effective}
-        aria-label="Volume"
-        aria-valuetext={`${Math.round(effective * 100)} percent`}
+        aria-label={t('controls.volume')}
+        aria-valuetext={t('controls.volumeValue', { count: Math.round(effective * 100) })}
         style={{ ['--fill' as string]: `${effective * 100}%` }}
         onChange={(event) => player.setVolume(Number(event.target.value))}
       />

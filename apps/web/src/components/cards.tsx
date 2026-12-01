@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import type { Album, Artist, PlaylistSummary } from '../api/client/types.gen';
 import { useAlbumPlayback } from '../player/useAlbumPlayback';
 import { Artwork } from './Artwork';
@@ -7,20 +8,21 @@ import { PlayIcon } from './icons';
 // Album card: the cover navigates, the artist reference is its own sibling
 // link, and the play action loads the album detail before starting playback.
 export function AlbumCard({ album }: { album: Album }) {
+  const { t } = useTranslation();
   const { status: playState, play } = useAlbumPlayback(album.id);
 
   const label =
     playState === 'loading'
-      ? `Loading ${album.name}`
+      ? t('cards.loadingAlbum', { name: album.name })
       : playState === 'error'
-        ? `Retry playing ${album.name}`
-        : `Play ${album.name}`;
+        ? t('cards.retryAlbum', { name: album.name })
+        : t('cards.playAlbum', { name: album.name });
 
   return (
     <div className="cover-card relative" data-testid="album-card" data-album-id={album.id}>
       <div className="album-card-media">
         <Link className="block rounded-[10px]" to="/albums/$albumId" params={{ albumId: album.id }}
-          aria-label={`Open the album ${album.name}`}>
+          aria-label={t('cards.openAlbum', { name: album.name })}>
           <div className="cover aspect-square">
             <Artwork opaqueId={album.id} alt="" size={300} className="h-full w-full" />
           </div>
@@ -52,7 +54,7 @@ export function AlbumCard({ album }: { album: Album }) {
       </p>
       {playState === 'error' ? (
         <p className="mt-1 text-xs text-clay-400" role="status">
-          The album could not be loaded. Try again.
+          {t('cards.loadError')}
         </p>
       ) : null}
     </div>
@@ -60,6 +62,7 @@ export function AlbumCard({ album }: { album: Album }) {
 }
 
 export function ArtistCard({ artist, albumArtworkId }: { artist: Artist; albumArtworkId?: string }) {
+  const { t } = useTranslation();
   return (
     <Link
       to="/artists/$artistId"
@@ -69,10 +72,10 @@ export function ArtistCard({ artist, albumArtworkId }: { artist: Artist; albumAr
       data-artist-id={artist.id}
     >
       <div className="cover mx-auto aspect-square w-full overflow-hidden rounded-full">
-        <Artwork opaqueId={albumArtworkId ?? artist.id} alt={`Portrait of ${artist.name}`} size={300} className="h-full w-full" />
+        <Artwork opaqueId={albumArtworkId ?? artist.id} alt={t('artist.portraitOf', { name: artist.name })} size={300} className="h-full w-full" />
       </div>
       <p className="mt-3 truncate text-sm font-semibold text-paper">{artist.name}</p>
-      <p className="text-xs text-paper-faint">Artist</p>
+      <p className="text-xs text-paper-faint">{t('cards.artist')}</p>
     </Link>
   );
 }
@@ -80,6 +83,7 @@ export function ArtistCard({ artist, albumArtworkId }: { artist: Artist; albumAr
 // A private playlist tile. The artwork of the first entry lends the tile a
 // cover when one exists; playlists without entries carry the note glyph.
 export function PlaylistCard({ playlist, artworkId }: { playlist: PlaylistSummary; artworkId?: string }) {
+  const { t } = useTranslation();
   return (
     <Link
       to="/playlists/$playlistId"
@@ -89,11 +93,11 @@ export function PlaylistCard({ playlist, artworkId }: { playlist: PlaylistSummar
       data-playlist-id={playlist.id}
     >
       <div className="cover aspect-square">
-        <Artwork opaqueId={artworkId} alt={`Playlist ${playlist.name}`} size={300} className="h-full w-full" />
+        <Artwork opaqueId={artworkId} alt={t('playlist.artworkAlt', { name: playlist.name })} size={300} className="h-full w-full" />
       </div>
       <p className="mt-3 truncate text-sm font-semibold text-paper">{playlist.name}</p>
       <p className="text-xs text-paper-faint">
-        {playlist.trackCount} {playlist.trackCount === 1 ? 'track' : 'tracks'}
+        {t('playlist.tracks', { count: playlist.trackCount })}
       </p>
     </Link>
   );

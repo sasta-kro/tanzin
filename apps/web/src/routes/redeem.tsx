@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { redeemAccountInvitation } from '../session/session';
 import { BrandGlyph } from '../components/icons';
+import { LanguageSelect } from '../i18n/LanguagePicker';
 
 // Invitation redemption. The token is typed or pasted, lives only in this
 // component's memory, is never mirrored into the URL, storage or referrer,
 // and is wiped from the form once used.
 export function RedeemPage() {
+  const { t } = useTranslation();
   const [token, setToken] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -21,12 +24,12 @@ export function RedeemPage() {
           <div className="mb-4 flex justify-center">
             <BrandGlyph size={40} />
           </div>
-          <h1 className="display text-xl text-paper">Access activated</h1>
+          <h1 className="display text-xl text-paper">{t('redeem.successTitle')}</h1>
           <p className="mt-2 text-sm text-paper-dim" data-testid="redeem-success">
-            The account {activated} is approved. Sign in to start listening.
+            {t('redeem.successBody', { name: activated })}
           </p>
           <Link to="/login" className="btn btn-brass mt-6 w-full justify-center" data-testid="to-login">
-            Sign in
+            {t('redeem.toSignIn')}
           </Link>
         </div>
       </div>
@@ -41,11 +44,8 @@ export function RedeemPage() {
           <p className="wordmark text-3xl text-paper">Tanzin</p>
         </div>
         <div className="panel p-6">
-          <h1 className="display mb-1 text-xl text-paper">Redeem an invitation</h1>
-          <p className="mb-5 text-sm text-paper-dim">
-            Enter the one-time invitation token with the account name and password prepared for the new listener. The
-            token is used once and stays out of links, logs and browser storage.
-          </p>
+          <h1 className="display mb-1 text-xl text-paper">{t('redeem.heading')}</h1>
+          <p className="mb-5 text-sm text-paper-dim">{t('redeem.intro')}</p>
           <form
             className="space-y-4"
             onSubmit={(event) => {
@@ -60,14 +60,14 @@ export function RedeemPage() {
                   setActivated(username.trim());
                   setUsername('');
                 } else {
-                  setError(outcome.message ?? 'Redemption failed.');
+                  setError(outcome.message ?? t('redeem.failed'));
                 }
               });
             }}
           >
             <div>
               <label className="field-label" htmlFor="redeem-token">
-                Invitation token
+                {t('redeem.token')}
               </label>
               <input
                 id="redeem-token"
@@ -83,7 +83,7 @@ export function RedeemPage() {
             </div>
             <div>
               <label className="field-label" htmlFor="redeem-username">
-                Account name
+                {t('redeem.accountName')}
               </label>
               <input
                 id="redeem-username"
@@ -99,7 +99,7 @@ export function RedeemPage() {
             </div>
             <div>
               <label className="field-label" htmlFor="redeem-password">
-                Password
+                {t('redeem.password')}
               </label>
               <input
                 id="redeem-password"
@@ -118,14 +118,17 @@ export function RedeemPage() {
               </p>
             ) : null}
             <button type="submit" className="btn btn-brass w-full justify-center" disabled={busy} data-testid="redeem-submit">
-              {busy ? 'Redeeming' : 'Activate access'}
+              {busy ? t('redeem.submitting') : t('redeem.submit')}
             </button>
           </form>
+          <div className="mt-5">
+            <LanguageSelect labelKey="redeem.languageLabel" />
+          </div>
         </div>
         <p className="mt-4 text-center text-sm text-paper-dim">
-          Already approved?{' '}
+          {t('redeem.alreadyLead')}{' '}
           <Link to="/login" className="font-semibold text-brass-300 hover:underline" data-testid="to-login">
-            Sign in
+            {t('redeem.toSignIn')}
           </Link>
         </p>
       </div>

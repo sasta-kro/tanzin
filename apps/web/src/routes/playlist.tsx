@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { playlistDetailQuery, searchQuery } from '../api/queries';
 import { player } from '../player/controller';
 import { trackFromApi } from '../player/queue';
@@ -25,11 +26,13 @@ import {
 // through the server so the engine stays the single source of truth.
 
 function PlaylistHeroArtwork({ tracks, name }: { tracks: Array<{ albumId?: string | null }>; name: string }) {
+  const { t } = useTranslation();
   const artworkId = tracks.find((track) => track.albumId != null)?.albumId ?? undefined;
-  return <Artwork opaqueId={artworkId} alt={`Playlist ${name}`} size={600} className="h-full w-full" />;
+  return <Artwork opaqueId={artworkId} alt={t('playlist.artworkAlt', { name })} size={600} className="h-full w-full" />;
 }
 
 function AddTracksPanel({ onAdd, disabled }: { onAdd: (trackId: string) => void; disabled: boolean }) {
+  const { t } = useTranslation();
   const [text, setText] = useState('');
   const query = text.trim();
   const results = useQuery({ ...searchQuery(query), enabled: query.length > 0 });
@@ -44,8 +47,8 @@ function AddTracksPanel({ onAdd, disabled }: { onAdd: (trackId: string) => void;
           className="field-input pl-10"
           data-testid="playlist-add-search"
           type="search"
-          placeholder="Find tracks to add"
-          aria-label="Find tracks to add"
+          placeholder={t('playlist.findTracks')}
+          aria-label={t('playlist.findTracks')}
           value={text}
           onChange={(event) => setText(event.target.value)}
         />
@@ -55,7 +58,7 @@ function AddTracksPanel({ onAdd, disabled }: { onAdd: (trackId: string) => void;
       ) : query.length > 0 && results.isError ? (
         <p className="mt-3 text-xs text-clay-400">{results.error.message}</p>
       ) : query.length > 0 && (results.data?.tracks?.length ?? 0) === 0 ? (
-        <p className="mt-3 text-xs text-paper-faint">No matching tracks.</p>
+        <p className="mt-3 text-xs text-paper-faint">{t('playlist.noMatchingTracks')}</p>
       ) : (results.data?.tracks?.length ?? 0) > 0 ? (
         <div className="mt-3 divide-y divide-white/5">
           {(results.data?.tracks ?? []).map((track) => (
@@ -63,19 +66,19 @@ function AddTracksPanel({ onAdd, disabled }: { onAdd: (trackId: string) => void;
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-paper">{track.title}</p>
                 <p className="truncate text-xs text-paper-dim">
-                  {track.artist} from {track.album}
+                  {t('playlist.fromAlbum', { artist: track.artist, album: track.album })}
                 </p>
               </div>
               <button
                 type="button"
                 className="btn btn-ghost px-3 py-1 text-xs"
                 data-testid={`playlist-add-track-${track.id}`}
-                aria-label={`Add ${track.title} to the playlist`}
+                aria-label={t('playlist.addToPlaylist', { title: track.title })}
                 disabled={disabled}
                 onClick={() => onAdd(track.id)}
               >
                 <PlusIcon size={13} />
-                Add
+                {t('common.add')}
               </button>
             </div>
           ))}
@@ -92,6 +95,7 @@ function EditOutcomeBanner({
   outcome: { ok: false; conflict: boolean; message: string } | null;
   onReload: () => void;
 }) {
+  const { t } = useTranslation();
   if (outcome == null) return null;
   return (
     <div
@@ -102,7 +106,7 @@ function EditOutcomeBanner({
       <p className="text-sm text-paper-dim">{outcome.message}</p>
       {outcome.conflict ? (
         <button type="button" className="btn btn-ghost px-3 py-1 text-xs" onClick={onReload}>
-          Reload current order
+          {t('playlist.reloadOrder')}
         </button>
       ) : null}
     </div>
@@ -110,6 +114,7 @@ function EditOutcomeBanner({
 }
 
 export function PlaylistPage({ playlistId }: { playlistId: string }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const detail = useQuery(playlistDetailQuery(playlistId));
@@ -137,7 +142,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
       .catch(() => {
         // A network failure rejects the mutation instead of returning an
         // outcome; the surface must still offer a recoverable retry.
-        setLastFailure({ ok: false, conflict: false, message: 'The playlist could not be changed. Check the connection and try again.' });
+        setLastFailure({ ok: false, conflict: false, message: t('errors.playlistChangeFailed') });
       });
   };
 
@@ -186,7 +191,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
         }
       })
       .catch(() => {
-        setLastFailure({ ok: false, conflict: false, message: 'The playlist could not be renamed. Check the connection and try again.' });
+        setLastFailure({ ok: false, conflict: false, message: t('errors.playlistRenameFailed') });
       });
   };
 
@@ -200,7 +205,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
       })
       .catch(() => {
         setDeleting(false);
-        setLastFailure({ ok: false, conflict: false, message: 'The playlist could not be deleted. Try again.' });
+        setLastFailure({ ok: false, conflict: false, message: t('errors.playlistDeleteFailed') });
       });
   };
 
@@ -221,7 +226,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
   if (detail.isError || detail.data == null) {
     return (
       <ErrorState
-        message={detail.error?.message ?? 'This playlist is unavailable.'}
+        message={detail.error?.message ?? t('playlist.unavailable')}
         onRetry={() => void detail.refetch()}
       />
     );
@@ -244,7 +249,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
               <input
                 className="field-input flex-1"
                 data-testid="playlist-rename-input"
-                aria-label="Playlist name"
+                aria-label={t('playlist.name')}
                 autoFocus
                 maxLength={100}
                 value={nameDraft}
@@ -255,7 +260,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
                 }}
               />
               <button type="button" className="btn btn-brass px-3 text-xs" disabled={busy} onClick={submitRename}>
-                Save
+                {t('common.save')}
               </button>
               <button
                 type="button"
@@ -263,7 +268,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
                 disabled={busy}
                 onClick={() => setEditingName(false)}
               >
-                Cancel
+                {t('common.cancel')}
               </button>
             </div>
           ) : (
@@ -272,7 +277,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
             </h1>
           )}
           <p className="mt-2 text-sm text-paper-dim" data-testid="playlist-count">
-            {playlist.trackCount} {playlist.trackCount === 1 ? 'track' : 'tracks'}
+            {t('playlist.tracks', { count: playlist.trackCount })}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3 sm:justify-start">
             <button
@@ -283,28 +288,28 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
               onClick={() => player.playTrackList(metas, 0)}
             >
               <PlayIcon size={16} />
-              Play
+              {t('common.play')}
             </button>
             <button
               type="button"
               className="btn btn-ghost"
               data-testid="shuffle-playlist"
               disabled={playlist.tracks.length === 0}
-              aria-label={`Play ${playlist.name} shuffled`}
+              aria-label={t('playlist.playShuffled', { name: playlist.name })}
               onClick={() => {
                 player.playTrackList(metas, 0);
                 player.toggleShuffle();
               }}
             >
               <ShuffleIcon size={16} />
-              Shuffle
+              {t('common.shuffle')}
             </button>
             <button
               type="button"
               className="icon-btn"
               data-testid="playlist-rename"
-              aria-label={`Rename ${playlist.name}`}
-              title="Rename"
+              aria-label={t('playlist.renameAria', { name: playlist.name })}
+              title={t('playlist.rename')}
               disabled={busy}
               onClick={() => {
                 setNameDraft(playlist.name);
@@ -317,8 +322,8 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
               type="button"
               className="icon-btn text-clay-400"
               data-testid="playlist-delete"
-              aria-label={`Delete ${playlist.name}`}
-              title="Delete"
+              aria-label={t('playlist.deleteAria', { name: playlist.name })}
+              title={t('playlist.deleteAria', { name: playlist.name })}
               disabled={busy}
               onClick={submitDelete}
             >
@@ -338,13 +343,13 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
 
       {deleting ? (
         <div className="panel px-4 py-3 text-sm text-paper-dim" role="status">
-          Deleting the playlist.
+          {t('playlist.deleting')}
         </div>
       ) : null}
 
       <section aria-labelledby="playlist-tracks-heading">
         <SectionHeader
-          title="Tracks"
+          title={t('playlist.tracks')}
           id="playlist-tracks-heading"
           action={
             <button
@@ -354,15 +359,15 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
               disabled={busy}
               onClick={() => setShowAdd((value) => !value)}
             >
-              {showAdd ? 'Close' : 'Add tracks'}
+              {showAdd ? t('common.close') : t('playlist.addTracks')}
             </button>
           }
         />
         {showAdd ? <div className="mb-4"><AddTracksPanel onAdd={addTrack} disabled={busy} /></div> : null}
         {playlist.tracks.length === 0 ? (
           <EmptyState
-            title="This playlist is empty"
-            hint="Use Add tracks to search the catalog and build the order. The same track can appear twice."
+            title={t('playlist.empty')}
+            hint={t('playlist.emptyHint')}
           />
         ) : (
           <TrackList
@@ -375,7 +380,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
                   type="button"
                   className="icon-btn"
                   data-testid="playlist-move-up"
-                  aria-label={`Move ${track.title} up`}
+                  aria-label={t('playlist.moveUp', { title: track.title })}
                   disabled={busy}
                   onClick={() => moveEntryTo(index, 'up')}
                 >
@@ -385,7 +390,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
                   type="button"
                   className="icon-btn"
                   data-testid="playlist-move-down"
-                  aria-label={`Move ${track.title} down`}
+                  aria-label={t('playlist.moveDown', { title: track.title })}
                   disabled={busy}
                   onClick={() => moveEntryTo(index, 'down')}
                 >
@@ -395,7 +400,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
                   type="button"
                   className="icon-btn text-clay-400"
                   data-testid="playlist-remove"
-                  aria-label={`Remove ${track.title} from the playlist`}
+                  aria-label={t('playlist.remove', { title: track.title })}
                   disabled={busy}
                   onClick={() => removeEntryAt(index)}
                 >
@@ -409,7 +414,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
 
       <p className="text-xs text-paper-faint">
         <Link to="/library" className="hover:text-brass-300 hover:underline">
-          Back to the library
+          {t('playlist.backToLibrary')}
         </Link>
       </p>
     </div>

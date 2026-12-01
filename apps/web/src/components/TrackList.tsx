@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { trackFromApi, type TrackMeta } from '../player/queue';
@@ -27,6 +28,7 @@ interface TrackListProps {
 // A like control owns its own pressed state from the shared liked cache so
 // the same track shows the same state on every surface.
 function LikeButton({ track }: { track: Track }) {
+  const { t } = useTranslation();
   const likedIds = useLikedTrackIds();
   const { toggle } = useLikeToggle();
   const liked = likedIds.has(track.id);
@@ -34,7 +36,7 @@ function LikeButton({ track }: { track: Track }) {
     <button
       type="button"
       className={`icon-btn ${liked ? 'text-brass-300' : ''}`}
-      aria-label={liked ? `Remove ${track.title} from liked tracks` : `Like ${track.title}`}
+      aria-label={liked ? t('tracks.unlike', { title: track.title }) : t('tracks.like', { title: track.title })}
       aria-pressed={liked}
       data-testid="track-like"
       data-liked={liked ? 'true' : 'false'}
@@ -46,6 +48,7 @@ function LikeButton({ track }: { track: Track }) {
 }
 
 export function TrackList({ tracks, context, showAlbumColumn = false, showIndex = true, rowActions }: TrackListProps) {
+  const { t } = useTranslation();
   const currentUid = playerStore((state) => state.queue.currentUid);
   const entries = playerStore((state) => state.queue.entries);
   const current = entries.find((entry) => entry.uid === currentUid);
@@ -54,7 +57,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
   const metas = tracks.map(toMeta);
 
   return (
-    <div role="list" aria-label={context?.label ?? 'Tracks'} className="divide-y divide-white/5">
+    <div role="list" aria-label={context?.label ?? t('tracks.region')} className="divide-y divide-white/5">
       {tracks.map((track, index) => {
         const meta = metas[index];
         const isCurrent = currentTrackIdLoaded === track.id;
@@ -74,7 +77,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
             <button
               type="button"
               className="icon-btn opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100"
-              aria-label={`Play ${track.title}`}
+              aria-label={t('tracks.playTrack', { title: track.title })}
               onClick={() => {
                 if (context != null) {
                   player.playTrackList(metas, index);
@@ -117,8 +120,8 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
               <button
                 type="button"
                 className="icon-btn"
-                aria-label={`Play ${track.title} next`}
-                title="Play next"
+                aria-label={t('tracks.playNext', { title: track.title })}
+                title={t('tracks.playNextTitle')}
                 onClick={() => player.queueTrackNext(meta)}
               >
                 <PlayNextIcon size={16} />
@@ -126,8 +129,8 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
               <button
                 type="button"
                 className="icon-btn"
-                aria-label={`Add ${track.title} to queue`}
-                title="Add to queue"
+                aria-label={t('tracks.addToQueue', { title: track.title })}
+                title={t('tracks.addToQueueTitle')}
                 onClick={() => player.queueTrackLast(meta)}
               >
                 <PlusIcon size={16} />

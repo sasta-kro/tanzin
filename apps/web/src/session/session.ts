@@ -7,6 +7,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { useMutation } from '@tanstack/react-query';
 import { isCredentialCheckResponse, login, logout, onUnauthorized, redeemInvitation, type UnauthorizedInfo } from '../api';
 import { apiErrorMessage, meQuery } from '../api/queries';
+import i18n from '../i18n';
 import { player } from '../player/controller';
 import { clearAllSnapshots } from '../player/persistence';
 
@@ -40,17 +41,17 @@ export interface Outcome {
 export async function signIn(username: string, password: string): Promise<Outcome> {
   const { data, error, response } = await login({ body: { username, password } });
   if (response?.status === 401) {
-    return { ok: false, message: 'The username or password is not valid, or the account is not approved.' };
+    return { ok: false, message: i18n.t('errors.invalidCredentials') };
   }
   if (response?.status === 429) {
-    return { ok: false, message: 'Too many sign-in attempts. Wait a moment and try again.' };
+    return { ok: false, message: i18n.t('errors.signInRateLimited') };
   }
   if (error != null) {
     return { ok: false, message: apiErrorMessage(error) };
   }
   const user = data?.user;
   if (user == null) {
-    return { ok: false, message: 'Sign-in did not return an account.' };
+    return { ok: false, message: i18n.t('errors.signInNoAccount') };
   }
   const client = requireClient();
   client.setQueryData(meQuery().queryKey, user);
@@ -80,11 +81,11 @@ export async function signOut(): Promise<void> {
     outcome = await logout();
   } catch {
     // A network failure leaves the server session untouched.
-    throw new Error('Sign-out failed. The session stays signed in; try again.');
+    throw new Error(i18n.t('errors.signOutFailed'));
   }
   const status = outcome.response?.status;
   if (status !== 204 && status !== 401) {
-    throw new Error('Sign-out failed. The session stays signed in; try again.');
+    throw new Error(i18n.t('errors.signOutFailed'));
   }
   const user = client.getQueryData(meQuery().queryKey);
   player.resetForAccountChange(user?.id ?? null);
@@ -125,19 +126,19 @@ export function useSignOut() {
 export async function redeemAccountInvitation(token: string, username: string, password: string): Promise<Outcome> {
   const { error, response } = await redeemInvitation({ body: { token, username, password } });
   if (response?.status === 400) {
-    return { ok: false, message: 'Fill in the invitation token, the invited username and the password.' };
+    return { ok: false, message: i18n.t('errors.redeemIncomplete') };
   }
   if (response?.status === 401) {
-    return { ok: false, message: 'The password does not match the invited account. The invitation stays unused.' };
+    return { ok: false, message: i18n.t('errors.redeemPasswordMismatch') };
   }
   if (response?.status === 404) {
-    return { ok: false, message: 'This invitation token is not recognized.' };
+    return { ok: false, message: i18n.t('errors.redeemUnknownToken') };
   }
   if (response?.status === 409) {
-    return { ok: false, message: 'This invitation can no longer be redeemed. It may have expired, been revoked or already been used.' };
+    return { ok: false, message: i18n.t('errors.redeemUnusable') };
   }
   if (response?.status === 429) {
-    return { ok: false, message: 'Too many redemption attempts. Wait a moment and try again.' };
+    return { ok: false, message: i18n.t('errors.redeemRateLimited') };
   }
   if (error != null) {
     return { ok: false, message: apiErrorMessage(error) };

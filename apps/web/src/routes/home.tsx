@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { albumListQuery, historyPagesQuery } from '../api/queries';
 import { AlbumCard } from '../components/cards';
 import { FeaturedAlbum } from '../components/FeaturedAlbum';
@@ -8,6 +9,7 @@ import { EmptyState, ErrorState, SectionHeader, SkeletonGrid, SkeletonRows } fro
 import { TrackList } from '../components/TrackList';
 
 function JumpBackIn() {
+  const { t } = useTranslation();
   const history = useInfiniteQuery(historyPagesQuery());
   if (history.isPending) {
     return <SkeletonRows count={4} />;
@@ -19,8 +21,8 @@ function JumpBackIn() {
   if (events.length === 0) {
     return (
       <EmptyState
-        title="Nothing played yet"
-        hint="Played tracks appear here."
+        title={t('home.nothingPlayed')}
+        hint={t('home.nothingPlayedHint')}
       />
     );
   }
@@ -33,10 +35,11 @@ function JumpBackIn() {
     rows.push(event.track);
     if (rows.length >= 6) break;
   }
-  return <TrackList tracks={rows} context={{ label: 'Recently played' }} showAlbumColumn showIndex={false} />;
+  return <TrackList tracks={rows} context={{ label: t('home.recentlyPlayed') }} showAlbumColumn showIndex={false} />;
 }
 
 export function HomePage() {
+  const { t } = useTranslation();
   const albums = useQuery(albumListQuery('newest'));
   const recent = albums.data?.slice(0, 12) ?? [];
   const featured = recent[0];
@@ -49,18 +52,18 @@ export function HomePage() {
       {featured != null ? <FeaturedAlbum key={featured.id} album={featured} /> : (
         <div className="featured-album">
           <div className="featured-album-copy">
-            <h1 className="display featured-title">Home</h1>
+            <h1 className="display featured-title">{t('home.title')}</h1>
           </div>
         </div>
       )}
       <section aria-labelledby="home-recent-heading">
-        <SectionHeader title="Recently added" id="home-recent-heading" action={
-          <Link to="/library" className="section-link">Browse library <span aria-hidden="true">›</span></Link>
+        <SectionHeader title={t('home.recentlyAdded')} id="home-recent-heading" action={
+          <Link to="/library" className="section-link">{t('home.browseLibrary')} <span aria-hidden="true">›</span></Link>
         } />
         {albums.isPending ? <SkeletonGrid count={5} /> : albums.isError ? (
           <ErrorState message={albums.error.message} onRetry={() => void albums.refetch()} />
         ) : recent.length === 0 ? (
-          <EmptyState title="No albums yet" hint="Albums appear after the library scan." />
+          <EmptyState title={t('home.noAlbums')} hint={t('home.noAlbumsHint')} />
         ) : (
           <div className="album-shelf">
             {recent.map((album) => <AlbumCard key={album.id} album={album} />)}
@@ -68,14 +71,14 @@ export function HomePage() {
         )}
       </section>
       <section aria-labelledby="jump-heading">
-        <SectionHeader title="Recently played" id="jump-heading" action={
-          <Link to="/history" className="section-link">Full history</Link>
+        <SectionHeader title={t('home.recentlyPlayed')} id="jump-heading" action={
+          <Link to="/history" className="section-link">{t('home.fullHistory')}</Link>
         } />
         <JumpBackIn />
       </section>
       {picks.length > 0 ? (
         <section aria-labelledby="home-catalog-heading">
-          <SectionHeader title="From the catalog" id="home-catalog-heading" />
+          <SectionHeader title={t('home.fromTheCatalog')} id="home-catalog-heading" />
           <div className="album-shelf">{picks.map((album) => <AlbumCard key={album.id} album={album} />)}</div>
         </section>
       ) : null}

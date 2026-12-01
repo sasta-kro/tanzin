@@ -11,6 +11,8 @@ export interface PlayerUiState {
   durationMs: number;
   volume: number;
   muted: boolean;
+  // Player error message code (a translation key under player.*), stored
+  // instead of prose so the rendered message follows the active language.
   error: string | null;
   // The device quality mode. The controller reads it for every media request
   // and reloads the playing track when it changes.

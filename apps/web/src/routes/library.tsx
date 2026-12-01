@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import {
   albumPagesQuery,
   artistPagesQuery,
@@ -25,10 +26,11 @@ function LoadMoreButton({
   isPending: boolean;
   onClick: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="mt-4 flex justify-center">
       <button type="button" className="btn btn-ghost" data-testid={testid} disabled={isPending} onClick={onClick}>
-        {isPending ? 'Loading' : 'Load more'}
+        {isPending ? t('common.loading') : t('libraryPage.loadMore')}
       </button>
     </div>
   );
@@ -36,6 +38,7 @@ function LoadMoreButton({
 
 // Quick access tiles for the personal views that are not album grids.
 function QuickAccessCards({ historyLabel, likedCount }: { historyLabel: string; likedCount: number | null }) {
+  const { t } = useTranslation();
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="library-quick-access">
       <Link
@@ -47,9 +50,9 @@ function QuickAccessCards({ historyLabel, likedCount }: { historyLabel: string; 
           <HeartIcon size={18} />
         </span>
         <span className="min-w-0">
-          <span className="block truncate text-sm font-semibold text-paper">Liked tracks</span>
+          <span className="block truncate text-sm font-semibold text-paper">{t('libraryPage.likedTracks')}</span>
           <span className="block text-xs text-paper-faint" data-testid="quick-liked-count">
-            {likedCount == null ? 'Personal favorites' : `${likedCount} ${likedCount === 1 ? 'track' : 'tracks'}`}
+            {likedCount == null ? t('libraryPage.personalFavorites') : t('libraryPage.tracks', { count: likedCount })}
           </span>
         </span>
       </Link>
@@ -62,7 +65,7 @@ function QuickAccessCards({ historyLabel, likedCount }: { historyLabel: string; 
           <HistoryIcon size={18} />
         </span>
         <span className="min-w-0">
-          <span className="block truncate text-sm font-semibold text-paper">Listening history</span>
+          <span className="block truncate text-sm font-semibold text-paper">{t('libraryPage.listeningHistory')}</span>
           <span className="block text-xs text-paper-faint" data-testid="quick-history-count">
             {historyLabel}
           </span>
@@ -73,6 +76,7 @@ function QuickAccessCards({ historyLabel, likedCount }: { historyLabel: string; 
 }
 
 function NewPlaylistControl() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const create = useCreatePlaylist();
   const [name, setName] = useState('');
@@ -92,7 +96,7 @@ function NewPlaylistControl() {
         }
       },
       onError: () => {
-        setError('The playlist could not be created. Check the connection and try again.');
+        setError(t('errors.playlistCreateFailed'));
       },
     });
   };
@@ -103,8 +107,8 @@ function NewPlaylistControl() {
         <input
           className="field-input flex-1"
           data-testid="playlist-name-input"
-          placeholder="New playlist name"
-          aria-label="New playlist name"
+          placeholder={t('libraryPage.newPlaylistName')}
+          aria-label={t('libraryPage.newPlaylistName')}
           value={name}
           maxLength={100}
           onChange={(event) => setName(event.target.value)}
@@ -119,7 +123,7 @@ function NewPlaylistControl() {
           disabled={name.trim().length === 0 || create.isPending}
           onClick={submit}
         >
-          {create.isPending ? 'Creating' : 'Create'}
+          {create.isPending ? t('libraryPage.creating') : t('libraryPage.create')}
         </button>
       </div>
       {error != null ? (
@@ -132,6 +136,7 @@ function NewPlaylistControl() {
 }
 
 export function LibraryPage() {
+  const { t } = useTranslation();
   const albumPages = useInfiniteQuery(albumPagesQuery('alphabetical'));
   const artistPages = useInfiniteQuery(artistPagesQuery());
   const playlists = useQuery(playlistListQuery());
@@ -144,18 +149,19 @@ export function LibraryPage() {
   const playlistRows = playlists.data ?? [];
   const artistArtworkByAlbum = new Map(albums.map((album) => [album.artistId ?? album.id, album.id]));
   const historyCount = history.data?.pages.reduce((sum, page) => sum + page.length, 0);
-  const historyLabel = historyCount == null ? 'Qualifying listens' :
-    `${historyCount}${history.hasNextPage ? '+' : ''} ${historyCount === 1 ? 'play' : 'plays'}`;
+  const historyLabel = historyCount == null
+    ? t('libraryPage.qualifyingListens')
+    : t(history.hasNextPage ? 'libraryPage.playsWithMore' : 'libraryPage.plays', { count: historyCount });
 
   return (
     <div className="space-y-10">
       <header>
         <div className="flex items-start justify-between gap-4">
-          <h1 className="display text-3xl text-paper sm:text-4xl">Library</h1>
+          <h1 className="display text-3xl text-paper sm:text-4xl">{t('libraryPage.title')}</h1>
           {identity.data?.role === 'admin' ? (
             <Link to="/admin" className="btn btn-ghost shrink-0 gap-2 px-3 py-1.5 text-xs" data-testid="admin-console-link">
               <ShieldIcon size={14} />
-              Admin console
+              {t('libraryPage.adminConsole')}
             </Link>
           ) : null}
         </div>
@@ -164,7 +170,7 @@ export function LibraryPage() {
       <QuickAccessCards historyLabel={historyLabel} likedCount={liked.data ?? null} />
 
       <section aria-labelledby="playlists-heading">
-        <SectionHeader title="Playlists" id="playlists-heading" />
+        <SectionHeader title={t('libraryPage.playlists')} id="playlists-heading" />
         <NewPlaylistControl />
         {playlists.isPending ? (
           <SkeletonGrid count={3} />
@@ -172,8 +178,8 @@ export function LibraryPage() {
           <ErrorState message={playlists.error.message} onRetry={() => void playlists.refetch()} />
         ) : playlistRows.length === 0 ? (
           <EmptyState
-            title="No playlists yet"
-            hint="Create a playlist above and add tracks from any album or search result."
+            title={t('libraryPage.noPlaylists')}
+            hint={t('libraryPage.noPlaylistsHint')}
           />
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
@@ -185,13 +191,13 @@ export function LibraryPage() {
       </section>
 
       <section aria-labelledby="albums-heading">
-        <SectionHeader title="Albums" id="albums-heading" />
+        <SectionHeader title={t('libraryPage.albums')} id="albums-heading" />
         {albumPages.isPending ? (
           <SkeletonGrid count={5} />
         ) : albumPages.isError ? (
           <ErrorState message={albumPages.error.message} onRetry={() => void albumPages.refetch()} />
         ) : albums.length === 0 ? (
-          <EmptyState title="No albums yet" hint="The catalog fills in once the music library is scanned." />
+          <EmptyState title={t('libraryPage.noAlbums')} hint={t('libraryPage.noAlbumsHint')} />
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
@@ -211,13 +217,13 @@ export function LibraryPage() {
       </section>
 
       <section aria-labelledby="artists-heading">
-        <SectionHeader title="Artists" id="artists-heading" />
+        <SectionHeader title={t('libraryPage.artists')} id="artists-heading" />
         {artistPages.isPending ? (
           <SkeletonGrid count={5} />
         ) : artistPages.isError ? (
           <ErrorState message={artistPages.error.message} onRetry={() => void artistPages.refetch()} />
         ) : artists.length === 0 ? (
-          <EmptyState title="No artists yet" hint="Artists appear after the first library scan." />
+          <EmptyState title={t('libraryPage.noArtists')} hint={t('libraryPage.noArtistsHint')} />
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">

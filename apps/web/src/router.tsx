@@ -7,6 +7,9 @@ import {
 } from '@tanstack/react-router';
 import type { QueryClient } from '@tanstack/react-query';
 import { meQuery } from './api/queries';
+// Initializes the shared i18n instance before any route component renders.
+// main.tsx stays untouched; importing from the router covers every surface.
+import './i18n';
 import { queryClient } from './queryClient';
 import { AppShell } from './shell/AppShell';
 import { LoginPage } from './routes/login';

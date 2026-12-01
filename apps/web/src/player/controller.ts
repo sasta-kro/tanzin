@@ -202,10 +202,9 @@ class PlayerController {
     }, { signal });
     element.addEventListener('error', () => {
       if (!element.getAttribute('src')) return;
-      playerStore.setState({
-        status: 'error',
-        error: 'Playback failed. The track may be unavailable or the connection interrupted.',
-      });
+      // Stable code, not prose: the error surface translates it so a
+      // language change also updates a persisted error message.
+      playerStore.setState({ status: 'error', error: 'playbackFailedDetail' });
     }, { signal });
     element.addEventListener('volumechange', () => {
       playerStore.setState({ volume: element.volume, muted: element.muted });
@@ -521,7 +520,7 @@ class PlayerController {
     }
     const generation = this.loadGeneration;
     void audio.play().catch(() => {
-      this.settlePlayRejection(generation, 'Playback could not start. Try again.');
+      this.settlePlayRejection(generation, 'playbackStartFailed');
     });
   }
 

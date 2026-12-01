@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import type { PlaybackStatus } from '../player/store';
@@ -9,13 +10,13 @@ import { Artwork } from './Artwork';
 import { PlayPauseButton, SeekBar, TransportControls, VolumeControl } from './controls';
 import { NextIcon, QueueIcon } from './icons';
 
-const STATUS_TEXT: Record<PlaybackStatus, string> = {
-  idle: 'Nothing playing',
-  loading: 'Loading',
-  buffering: 'Buffering',
-  playing: 'Playing',
-  paused: 'Paused',
-  error: 'Playback failed',
+const STATUS_KEYS: Record<PlaybackStatus, string> = {
+  idle: 'player.nothingPlaying',
+  loading: 'player.loading',
+  buffering: 'player.buffering',
+  playing: 'player.playing',
+  paused: 'player.paused',
+  error: 'player.playbackFailed',
 };
 
 function useNowPlaying() {
@@ -29,6 +30,7 @@ function useNowPlaying() {
 // delivery query overrides its staleness here. A retry remounts this panel
 // and re-reads the conversion state.
 export function PlaybackError({ className = '' }: { className?: string }) {
+  const { t } = useTranslation();
   const error = playerStore((state) => state.error);
   const status = playerStore((state) => state.status);
   const { entry } = useNowPlaying();
@@ -46,16 +48,18 @@ export function PlaybackError({ className = '' }: { className?: string }) {
     delivery.data != null &&
     delivery.data.delivery === 'converted' &&
     delivery.data.conversionsActive >= delivery.data.conversionsLimit;
-  const message = busy ? 'Conversion is busy. Retry shortly.' : error;
+  // The store holds a stable message code, so the message follows the
+  // active language even while the error stays on screen.
+  const message = busy ? t('player.conversionBusy') : t(error, { defaultValue: error });
   return (
     <div
-      className={`panel flex items-center justify-between gap-3 border-clay-400/40 px-3 py-2 text-xs text-paper-dim ${className}`}
+      className={`panel flex flex-wrap items-center justify-between gap-3 border-clay-400/40 px-3 py-2 text-xs text-paper-dim ${className}`}
       role="status"
       data-testid="playback-error"
     >
       <span data-testid={busy ? 'playback-error-busy' : 'playback-error-message'}>{message}</span>
       <button type="button" className="btn btn-ghost px-3 py-1 text-xs" onClick={() => player.retry()}>
-        Retry
+        {t('common.retry')}
       </button>
     </div>
   );
@@ -71,6 +75,7 @@ function CompactProgress() {
 // Persistent player. One bar in the DOM on desktop, a compact strip on
 // mobile; the single audio element underneath is shared by both.
 export function PlayerBar() {
+  const { t } = useTranslation();
   const { entry, status } = useNowPlaying();
   if (entry == null) return null;
 
@@ -88,7 +93,7 @@ export function PlayerBar() {
               {entry.track.artist}
             </p>
           </div>
-          <span className="sr-only" data-testid="player-status">{STATUS_TEXT[status]}</span>
+          <span className="sr-only" data-testid="player-status">{t(STATUS_KEYS[status])}</span>
         </div>
         <div className="mx-auto flex w-full max-w-xl min-w-0 flex-col items-center">
           <TransportControls />
@@ -99,8 +104,8 @@ export function PlayerBar() {
             to="/queue"
             className="icon-btn"
             data-testid="open-queue"
-            aria-label="Open now playing and queue"
-            title="Queue"
+            aria-label={t('shell.openQueue')}
+            title={t('shell.openQueueTitle')}
           >
             <QueueIcon />
           </Link>
@@ -113,7 +118,7 @@ export function PlayerBar() {
           <Link
             to="/queue"
             className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1 pr-1"
-            aria-label={`Open now playing: ${entry.track.title} by ${entry.track.artist}`}
+            aria-label={t('shell.openNowPlaying', { title: entry.track.title, artist: entry.track.artist })}
           >
             <div className="cover h-11 w-11 shrink-0">
               <Artwork opaqueId={entry.track.albumId ?? entry.track.id} alt="" size={96} className="h-full w-full" />
@@ -127,7 +132,7 @@ export function PlayerBar() {
           <button
             type="button"
             data-testid="next-compact"
-            aria-label="Next track"
+            aria-label={t('shell.nextTrack')}
             onClick={() => player.next()}
             className="icon-btn compact-next shrink-0"
           >

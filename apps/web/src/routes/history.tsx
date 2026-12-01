@@ -1,17 +1,16 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { historyPagesQuery } from '../api/queries';
 import { EmptyState, ErrorState, SectionHeader, SkeletonRows } from '../components/states';
+import { formatDay, formatSecondsShort } from '../lib/format';
+import { useUiLocale } from '../i18n';
 
 // One listening occurrence is one event: repeated listens of the same track
 // appear as separate rows, newest first. History is scoped server-side to
 // the signed-in account.
-function formatDay(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
-
 export function HistoryPage() {
+  const { t } = useTranslation();
+  const locale = useUiLocale();
   const history = useInfiniteQuery(historyPagesQuery());
   const events = history.data?.pages.flat() ?? [];
 
@@ -19,11 +18,8 @@ export function HistoryPage() {
     <div className="space-y-8">
       <header>
 
-        <h1 className="display mt-1 text-3xl text-paper sm:text-4xl">Listening history</h1>
-        <p className="mt-2 max-w-xl text-sm text-paper-dim">
-          One entry per qualifying listen. A track listened to again later appears again, and every entry belongs to
-          this account alone.
-        </p>
+        <h1 className="display mt-1 text-3xl text-paper sm:text-4xl">{t('history.title')}</h1>
+        <p className="mt-2 max-w-xl text-sm text-paper-dim">{t('history.intro')}</p>
       </header>
 
       {history.isPending ? (
@@ -32,13 +28,13 @@ export function HistoryPage() {
         <ErrorState message={history.error.message} onRetry={() => void history.refetch()} />
       ) : events.length === 0 ? (
         <EmptyState
-          title="No listening history yet"
-          hint="A play is recorded once a track has actually played long enough. Seeks and skips do not count."
+          title={t('history.empty')}
+          hint={t('history.emptyHint')}
         />
       ) : (
-        <section aria-label="Play events">
+        <section aria-label={t('history.eventsRegion')}>
           <SectionHeader
-            title="Plays"
+            title={t('history.plays')}
             action={
               history.hasNextPage ? (
                 <button
@@ -48,12 +44,12 @@ export function HistoryPage() {
                   disabled={history.isFetchingNextPage}
                   onClick={() => void history.fetchNextPage()}
                 >
-                  {history.isFetchingNextPage ? 'Loading' : 'Load more'}
+                  {history.isFetchingNextPage ? t('common.loading') : t('history.loadMore')}
                 </button>
               ) : null
             }
           />
-          <div role="list" aria-label="Play events" className="divide-y divide-white/5" data-testid="history-list">
+          <div role="list" aria-label={t('history.eventsRegion')} className="divide-y divide-white/5" data-testid="history-list">
             {events.map((event, index) => (
               <div
                 role="listitem"
@@ -62,15 +58,17 @@ export function HistoryPage() {
                 className="row-hover flex items-center gap-3 rounded-lg px-2 py-2"
               >
                 <span className="timecode w-10 text-right" data-testid="history-day">
-                  {formatDay(event.occurredAt)}
+                  {formatDay(event.occurredAt, locale)}
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold text-paper">{event.track.title}</p>
                   <p className="truncate text-xs text-paper-dim">
-                    {event.track.artist} from {event.track.album}
+                    {t('playlist.fromAlbum', { artist: event.track.artist, album: event.track.album })}
                   </p>
                 </div>
-                <span className="timecode w-12 text-right">{Math.round(event.listenedMs / 1000)}s</span>
+                <span className="timecode w-12 text-right">
+                  {formatSecondsShort(Math.round(event.listenedMs / 1000), locale)}
+                </span>
               </div>
             ))}
           </div>

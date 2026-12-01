@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { albumDetailQuery } from '../api/queries';
 import { player } from '../player/controller';
 import { trackFromApi } from '../player/queue';
@@ -9,6 +10,7 @@ import { ErrorState, SkeletonRows } from '../components/states';
 import { PlayIcon, PlusIcon, ShuffleIcon } from '../components/icons';
 
 export function AlbumPage({ albumId }: { albumId: string }) {
+  const { t } = useTranslation();
   const album = useQuery(albumDetailQuery(albumId));
 
   if (album.isPending) {
@@ -29,7 +31,7 @@ export function AlbumPage({ albumId }: { albumId: string }) {
   if (album.isError || album.data == null) {
     return (
       <ErrorState
-        message={album.error?.message ?? 'This album is unavailable.'}
+        message={album.error?.message ?? t('album.unavailable')}
         onRetry={() => void album.refetch()}
       />
     );
@@ -44,7 +46,7 @@ export function AlbumPage({ albumId }: { albumId: string }) {
     <div className="space-y-8">
       <header className="flex flex-col items-center gap-6 sm:flex-row sm:items-end">
         <div className="cover h-52 w-52 shrink-0" data-testid="album-hero-artwork">
-          <Artwork opaqueId={detail.id} alt={`Cover of ${detail.name}`} size={600} className="h-full w-full" />
+          <Artwork opaqueId={detail.id} alt={t('album.coverOf', { name: detail.name })} size={600} className="h-full w-full" />
         </div>
         <div className="min-w-0 text-center sm:text-left">
           <h1 className="display mt-1 text-4xl text-paper sm:text-5xl" data-testid="album-title">
@@ -61,8 +63,8 @@ export function AlbumPage({ albumId }: { albumId: string }) {
             {detail.year != null ? <span> {detail.year}</span> : null}
             <span className="text-paper-faint">
               {' '}
-              {detail.tracks.length} {detail.tracks.length === 1 ? 'track' : 'tracks'}
-              {minutes > 0 ? `, ${minutes} min` : ''}
+              {t('album.tracks', { count: detail.tracks.length })}
+              {minutes > 0 ? `, ${t('album.minutes', { count: minutes })}` : ''}
             </span>
           </p>
           <div className="mt-5 flex items-center justify-center gap-3 sm:justify-start">
@@ -74,29 +76,29 @@ export function AlbumPage({ albumId }: { albumId: string }) {
               onClick={() => player.playTrackList(metas, 0)}
             >
               <PlayIcon size={16} />
-              Play album
+              {t('album.playAlbum')}
             </button>
             <button
               type="button"
               className="btn btn-ghost"
               data-testid="shuffle-album"
               disabled={detail.tracks.length === 0}
-              aria-label={`Play ${detail.name} shuffled`}
+              aria-label={t('album.playShuffled', { name: detail.name })}
               onClick={() => {
                 player.playTrackList(metas, 0);
                 player.toggleShuffle();
               }}
             >
               <ShuffleIcon size={16} />
-              Shuffle
+              {t('common.shuffle')}
             </button>
             <button
               type="button"
               className="icon-btn"
               data-testid="album-add-to-queue"
               disabled={detail.tracks.length === 0}
-              aria-label={`Add all tracks of ${detail.name} to queue`}
-              title="Add to queue"
+              aria-label={t('album.addAllToQueue', { name: detail.name })}
+              title={t('album.addToQueue')}
               onClick={() => {
                 metas.forEach((meta) => player.queueTrackLast(meta));
               }}
@@ -107,7 +109,7 @@ export function AlbumPage({ albumId }: { albumId: string }) {
         </div>
       </header>
 
-      <section aria-label={`Tracks of ${detail.name}`}>
+      <section aria-label={t('album.tracksOf', { name: detail.name })}>
         <TrackList tracks={detail.tracks} context={{ label: detail.name }} />
       </section>
     </div>

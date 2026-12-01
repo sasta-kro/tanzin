@@ -7,6 +7,7 @@ import {
   type PlaylistDetail,
 } from '../api';
 import { apiErrorMessage, meQuery, playlistDetailQuery, playlistListQuery } from '../api/queries';
+import i18n from '../i18n';
 
 // Playlist mutations share one discipline: every edit that changes state
 // carries the revision the client last observed, a conflict (409) surfaces
@@ -22,13 +23,13 @@ async function toOutcome(
 ): Promise<PlaylistEditOutcome> {
   const { data, error, response } = await call();
   if (response?.status === 409) {
-    return { ok: false, conflict: true, message: 'The playlist changed while editing. Reload it and reapply.' };
+    return { ok: false, conflict: true, message: i18n.t('errors.playlistConflict') };
   }
   if (error != null) {
     return { ok: false, conflict: false, message: apiErrorMessage(error) };
   }
   if (data == null) {
-    return { ok: false, conflict: false, message: 'The playlist operation did not return the playlist.' };
+    return { ok: false, conflict: false, message: i18n.t('errors.playlistNoReturn') };
   }
   return { ok: true, detail: data };
 }

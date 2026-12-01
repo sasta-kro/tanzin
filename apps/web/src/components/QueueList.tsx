@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { formatMs } from '../lib/format';
@@ -8,6 +9,7 @@ import { ChevronDownIcon, ChevronUpIcon, PlayIcon, RemoveIcon } from './icons';
 // The full editable queue in play order. Duplicate tracks appear once per
 // occurrence and every row is controlled by its own uid.
 export function QueueList() {
+  const { t } = useTranslation();
   const queue = playerStore((state) => state.queue);
   const ordered = queue.order
     .map((uid) => queue.entries.find((entry) => entry.uid === uid))
@@ -16,14 +18,14 @@ export function QueueList() {
   if (ordered.length === 0) {
     return (
       <EmptyState
-        title="The queue is empty"
-        hint="Play an album or use the play next and add to queue actions on any track."
+        title={t('queue.empty')}
+        hint={t('queue.queueEmptyHint')}
       />
     );
   }
 
   return (
-    <ol role="list" aria-label="Queue" className="divide-y divide-white/5" data-testid="queue-list">
+    <ol role="list" aria-label={t('queue.queueRegion')} className="divide-y divide-white/5" data-testid="queue-list">
       {ordered.map((entry, index) => {
         const isCurrent = queue.currentUid === entry.uid;
         return (
@@ -53,7 +55,7 @@ export function QueueList() {
                 type="button"
                 className="icon-btn"
                 data-testid="queue-play"
-                aria-label={`Play ${entry.track.title}${isCurrent ? ' again' : ''}`}
+                aria-label={isCurrent ? t('queueList.playAgain', { title: entry.track.title }) : t('queueList.play', { title: entry.track.title })}
                 onClick={() => player.jumpToEntry(entry.uid)}
               >
                 <PlayIcon size={15} />
@@ -62,7 +64,7 @@ export function QueueList() {
                 type="button"
                 className="icon-btn"
                 data-testid="queue-move-up"
-                aria-label={`Move ${entry.track.title} up in queue`}
+                aria-label={t('queueList.moveUp', { title: entry.track.title })}
                 disabled={index === 0}
                 onClick={() => player.moveQueueEntry(entry.uid, 'up')}
               >
@@ -72,7 +74,7 @@ export function QueueList() {
                 type="button"
                 className="icon-btn"
                 data-testid="queue-move-down"
-                aria-label={`Move ${entry.track.title} down in queue`}
+                aria-label={t('queueList.moveDown', { title: entry.track.title })}
                 disabled={index === ordered.length - 1}
                 onClick={() => player.moveQueueEntry(entry.uid, 'down')}
               >
@@ -82,7 +84,7 @@ export function QueueList() {
                 type="button"
                 className="icon-btn"
                 data-testid="queue-remove"
-                aria-label={`Remove ${entry.track.title} from queue`}
+                aria-label={t('queueList.remove', { title: entry.track.title })}
                 onClick={() => player.removeQueueEntry(entry.uid)}
               >
                 <RemoveIcon size={15} />

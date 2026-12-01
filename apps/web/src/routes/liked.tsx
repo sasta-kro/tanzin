@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { likedTracksQuery } from '../api/queries';
 import { player } from '../player/controller';
 import { trackFromApi } from '../player/queue';
@@ -9,6 +10,7 @@ import { HeartIcon, PlayIcon, ShuffleIcon } from '../components/icons';
 // Liked tracks of the signed-in account, newest liked first, straight from
 // the music engine under the mapped owner.
 export function LikedPage() {
+  const { t } = useTranslation();
   const liked = useQuery(likedTracksQuery());
   const tracks = liked.data ?? [];
   const metas = tracks.map(trackFromApi);
@@ -21,11 +23,9 @@ export function LikedPage() {
         </div>
         <div className="min-w-0">
 
-          <h1 className="display mt-1 text-4xl text-paper sm:text-5xl">Liked tracks</h1>
+          <h1 className="display mt-1 text-4xl text-paper sm:text-5xl">{t('liked.title')}</h1>
           <p className="mt-2 text-sm text-paper-dim">
-            {tracks.length === 0
-              ? 'Nothing liked yet'
-              : `${tracks.length} ${tracks.length === 1 ? 'track' : 'tracks'}`}
+            {tracks.length === 0 ? t('liked.nothingLiked') : t('liked.tracks', { count: tracks.length })}
           </p>
           {tracks.length > 0 ? (
             <div className="mt-5 flex items-center gap-3">
@@ -36,20 +36,20 @@ export function LikedPage() {
                 onClick={() => player.playTrackList(metas, 0)}
               >
                 <PlayIcon size={16} />
-                Play
+                {t('common.play')}
               </button>
               <button
                 type="button"
                 className="btn btn-ghost"
                 data-testid="shuffle-liked"
-                aria-label="Play liked tracks shuffled"
+                aria-label={t('liked.playShuffled')}
                 onClick={() => {
                   player.playTrackList(metas, 0);
                   player.toggleShuffle();
                 }}
               >
                 <ShuffleIcon size={16} />
-                Shuffle
+                {t('common.shuffle')}
               </button>
             </div>
           ) : null}
@@ -62,12 +62,12 @@ export function LikedPage() {
         <ErrorState message={liked.error.message} onRetry={() => void liked.refetch()} />
       ) : tracks.length === 0 ? (
         <EmptyState
-          title="No liked tracks yet"
-          hint="Use the heart on any track row to keep it here. Likes belong to this account only."
+          title={t('liked.empty')}
+          hint={t('liked.emptyHint')}
         />
       ) : (
-        <section aria-label="Liked tracks">
-          <TrackList tracks={tracks} context={{ label: 'Liked tracks' }} showAlbumColumn />
+        <section aria-label={t('liked.title')}>
+          <TrackList tracks={tracks} context={{ label: t('liked.title') }} showAlbumColumn />
         </section>
       )}
     </div>

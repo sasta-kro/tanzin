@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useCanGoBack, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { meQuery, playlistListQuery } from '../api/queries';
@@ -38,21 +39,26 @@ function useGlobalPlaybackKeys() {
   }, []);
 }
 
-const primaryNav = [
-  { to: '/', label: 'Home', icon: <HomeIcon />, testid: 'nav-home' },
-  { to: '/search', label: 'Search', icon: <SearchIcon size={20} />, testid: 'nav-search' },
-  { to: '/library', label: 'Library', icon: <LibraryIcon size={20} />, testid: 'nav-library' },
-] as const;
+function useNavItems() {
+  const { t } = useTranslation();
+  return [
+    { to: '/', label: t('nav.home'), icon: <HomeIcon />, testid: 'nav-home' },
+    { to: '/search', label: t('nav.search'), icon: <SearchIcon size={20} />, testid: 'nav-search' },
+    { to: '/library', label: t('nav.library'), icon: <LibraryIcon size={20} />, testid: 'nav-library' },
+  ] as const;
+}
 
 function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: number; pathname: string }) {
+  const { t } = useTranslation();
   const playlists = useQuery(playlistListQuery());
+  const primaryNav = useNavItems();
   return (
     <aside className="listening-sidebar theme-chrome hidden w-52 shrink-0 flex-col md:flex lg:w-56">
       <Link to="/" className="shell-brand">
         <BrandGlyph size={34} />
         <span className="wordmark">Tanzin</span>
       </Link>
-      <nav className="flex flex-col gap-1 px-3" aria-label="Catalog">
+      <nav className="flex flex-col gap-1 px-3" aria-label={t('nav.catalogRegion')}>
         {primaryNav.map(({ to, label, icon, testid }) => (
           <Link key={to} to={to} className="sidebar-link" data-testid={testid}
             aria-current={pathname === to ? 'page' : undefined}>
@@ -63,20 +69,20 @@ function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: numbe
         <Link to="/queue" className="sidebar-link" data-testid="nav-queue"
           aria-current={pathname === '/queue' ? 'page' : undefined}>
           <QueueIcon size={20} />
-          Queue
+          {t('nav.queue')}
           {queueCount > 0 ? <span className="sidebar-count">{queueCount}</span> : null}
         </Link>
       </nav>
-      <nav className="mt-4 min-h-0 overflow-y-auto border-t border-[var(--border)] px-3 pt-3" aria-label="Personal library">
+      <nav className="mt-4 min-h-0 overflow-y-auto border-t border-[var(--border)] px-3 pt-3" aria-label={t('nav.libraryRegion')}>
         <Link to="/liked" className="sidebar-link" data-testid="nav-liked" aria-current={pathname === '/liked' ? 'page' : undefined}>
-          <HeartIcon /> Liked tracks
+          <HeartIcon /> {t('nav.liked')}
         </Link>
         <Link to="/history" className="sidebar-link" data-testid="nav-history" aria-current={pathname === '/history' ? 'page' : undefined}>
-          <HistoryIcon /> History
+          <HistoryIcon /> {t('nav.history')}
         </Link>
         {user.role === 'admin' ? (
           <Link to="/admin" className="sidebar-link" data-testid="nav-admin" aria-current={pathname === '/admin' ? 'page' : undefined}>
-            <ShieldIcon /> Admin
+            <ShieldIcon /> {t('nav.admin')}
           </Link>
         ) : null}
         {playlists.data?.slice(0, 6).map((playlist) => (
@@ -100,8 +106,9 @@ function Sidebar({ user, queueCount, pathname }: { user: User; queueCount: numbe
 // sidebar and the mobile header. Failure keeps the session and invites a
 // retry.
 function SignOutButton({ className, testid, compact = false }: { className?: string; testid: string; compact?: boolean }) {
+  const { t } = useTranslation();
   const signOutMutation = useSignOut();
-  const label = signOutMutation.isPending ? 'Signing out' : 'Sign out';
+  const label = signOutMutation.isPending ? t('shell.signingOut') : t('shell.signOut');
   return (
     <span className={className != null && className.includes('w-full') ? 'block' : undefined}>
       {signOutMutation.isError ? (
@@ -125,8 +132,10 @@ function SignOutButton({ className, testid, compact = false }: { className?: str
 }
 
 function BottomNav({ pathname }: { pathname: string }) {
+  const primaryNav = useNavItems();
+  const { t } = useTranslation();
   return (
-    <nav className="bottom-nav flex items-stretch md:hidden" aria-label="Primary">
+    <nav className="bottom-nav flex items-stretch md:hidden" aria-label={t('nav.primaryRegion')}>
       {primaryNav.map(({ to, label, icon, testid }) => (
         <Link key={to} to={to} className="bottom-nav-link" data-testid={testid}
           aria-current={pathname === to ? 'page' : undefined}>
@@ -139,6 +148,7 @@ function BottomNav({ pathname }: { pathname: string }) {
 }
 
 function CatalogSearch() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   return (
@@ -149,8 +159,8 @@ function CatalogSearch() {
       <SearchIcon size={19} />
       <input
         type="search"
-        aria-label="Search tracks, artists, and albums"
-        placeholder="Search tracks, artists, and albums"
+        aria-label={t('shell.searchLabel')}
+        placeholder={t('shell.searchLabel')}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
@@ -159,6 +169,7 @@ function CatalogSearch() {
 }
 
 function ListeningHeader({ pathname }: { pathname: string }) {
+  const { t } = useTranslation();
   const router = useRouter();
   const canGoBack = useCanGoBack();
   return (
@@ -169,13 +180,13 @@ function ListeningHeader({ pathname }: { pathname: string }) {
       </Link>
       <button type="button"
         className={`header-icon ${canGoBack && pathname === '/queue' ? 'inline-flex' : 'hidden md:inline-flex'}`}
-        aria-label="Go back"
+        aria-label={t('shell.goBack')}
         disabled={!canGoBack} onClick={() => router.history.back()}>
         <BackIcon />
       </button>
       {pathname !== '/search' ? <CatalogSearch /> : null}
       <div className="ml-auto flex items-center gap-1">
-        <Link to="/settings" className="header-icon" aria-label="Settings" title="Settings"
+        <Link to="/settings" className="header-icon" aria-label={t('shell.settings')} title={t('shell.settings')}
           aria-current={pathname === '/settings' ? 'page' : undefined} data-testid="nav-settings">
           <SettingsIcon />
         </Link>

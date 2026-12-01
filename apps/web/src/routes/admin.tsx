@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import {
   createAccount,
   disableAccount,
@@ -17,6 +18,8 @@ import {
 import { apiErrorMessage } from '../api/queries';
 import { EmptyState, ErrorState, SectionHeader, SkeletonRows } from '../components/states';
 import { PencilIcon, PlusIcon, ShieldIcon } from '../components/icons';
+import { useUiLocale } from '../i18n';
+import { formatDateTime } from '../lib/format';
 
 // The admin console works through the accepted account and invitation APIs.
 // A listener who reaches this route sees the server's own authorization
@@ -74,23 +77,24 @@ function useAdminAction(onDone?: () => void) {
   return { run, failure };
 }
 
+// Status and role tokens stay as their API codes in English; every other
+// language renders the translated label. Unknown codes pass through as
+// upstream text.
 function StatusBadge({ status }: { status: string }) {
+  const { t } = useTranslation();
   const tone =
     status === 'active'
       ? 'text-brass-300'
       : status === 'pending'
         ? 'text-paper-dim'
         : 'text-clay-400';
-  return <span className={`text-xs font-semibold uppercase tracking-wide ${tone}`}>{status}</span>;
-}
-
-function formatDateTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  const label = t(`admin.status.${status}`, { defaultValue: status });
+  return <span className={`text-xs font-semibold uppercase tracking-wide ${tone}`}>{label}</span>;
 }
 
 function AccountSessions({ accountId }: { accountId: string }) {
+  const { t } = useTranslation();
+  const locale = useUiLocale();
   const [failure, setFailure] = useState<string | null>(null);
   const sessions = useQuery({
     queryKey: ['admin', 'sessions', accountId],
@@ -115,24 +119,24 @@ function AccountSessions({ accountId }: { accountId: string }) {
   return (
     <div className="border-t border-white/5 px-2 py-3" data-testid="account-sessions">
       {sessions.isPending ? (
-        <p className="text-xs text-paper-faint">Loading sessions</p>
+        <p className="text-xs text-paper-faint">{t('admin.loadingSessions')}</p>
       ) : sessions.isError ? (
         <p className="text-xs text-clay-400">{sessions.error.message}</p>
       ) : (sessions.data ?? []).length === 0 ? (
-        <p className="text-xs text-paper-faint">No active sessions.</p>
+        <p className="text-xs text-paper-faint">{t('admin.noSessions')}</p>
       ) : (
         <ul className="space-y-1">
           {(sessions.data ?? []).map((session) => (
-            <li key={session.id} className="flex items-center gap-3 text-xs text-paper-dim">
-              <span className="timecode">{formatDateTime(session.createdAt)}</span>
-              <span className="text-paper-faint">expires {formatDateTime(session.expiresAt)}</span>
+            <li key={session.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-paper-dim">
+              <span className="timecode">{formatDateTime(session.createdAt, locale)}</span>
+              <span className="text-paper-faint">{t('admin.expires', { datetime: formatDateTime(session.expiresAt, locale) })}</span>
               <button
                 type="button"
                 className="btn btn-ghost px-2 py-0.5 text-[0.65rem]"
                 disabled={revoke.isPending}
                 onClick={() => revoke.mutate(session.id)}
               >
-                Revoke
+                {t('admin.revoke')}
               </button>
             </li>
           ))}
@@ -148,6 +152,8 @@ function AccountSessions({ accountId }: { accountId: string }) {
 }
 
 function AccountRow({ account }: { account: Account }) {
+  const { t } = useTranslation();
+  const locale = useUiLocale();
   const { run, failure } = useAdminAction();
   const [expanded, setExpanded] = useState(false);
 
@@ -170,21 +176,21 @@ function AccountRow({ account }: { account: Account }) {
           <p className="truncate text-sm font-semibold text-paper">
             {account.displayName} <span className="text-paper-faint">{account.username}</span>
           </p>
-          <p className="text-xs text-paper-faint">created {formatDateTime(account.createdAt)}</p>
+          <p className="text-xs text-paper-faint">{t('admin.created', { datetime: formatDateTime(account.createdAt, locale) })}</p>
         </div>
-        <span className="text-xs text-paper-dim">{account.role}</span>
+        <span className="text-xs text-paper-dim">{t(`admin.role.${account.role}`, { defaultValue: account.role })}</span>
         <StatusBadge status={account.status} />
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {account.status !== 'disabled' ? (
             <button
               type="button"
               className="btn btn-ghost px-2 py-0.5 text-xs"
               data-testid="account-disable"
               onClick={() =>
-                act('disable', `Disable ${account.username}? Sessions are revoked and sign-in is blocked.`)
+                act('disable', t('admin.disableConfirm', { username: account.username }))
               }
             >
-              Disable
+              {t('admin.disable')}
             </button>
           ) : (
             <button
@@ -193,23 +199,23 @@ function AccountRow({ account }: { account: Account }) {
               data-testid="account-enable"
               onClick={() => act('enable', null)}
             >
-              Enable
+              {t('admin.enable')}
             </button>
           )}
           <button
             type="button"
             className="btn btn-ghost px-2 py-0.5 text-xs"
             data-testid="account-rotate"
-            title="Record an upstream credential change"
+            title={t('admin.credentialTitle')}
             onClick={() =>
               act(
                 'credential-rotation',
-                `Record a credential rotation for ${account.username}? Sessions are revoked.`,
+                t('admin.credentialConfirm', { username: account.username }),
               )
             }
           >
             <PencilIcon size={13} />
-            Credential
+            {t('admin.credential')}
           </button>
           <button
             type="button"
@@ -218,7 +224,7 @@ function AccountRow({ account }: { account: Account }) {
             aria-expanded={expanded}
             onClick={() => setExpanded((value) => !value)}
           >
-            Sessions
+            {t('admin.sessions')}
           </button>
         </div>
       </div>
@@ -233,6 +239,7 @@ function AccountRow({ account }: { account: Account }) {
 }
 
 function CreateAccountForm() {
+  const { t } = useTranslation();
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
@@ -266,16 +273,16 @@ function CreateAccountForm() {
       <input
         className="field-input w-44"
         data-testid="admin-create-username"
-        placeholder="Engine username"
-        aria-label="Engine username"
+        placeholder={t('admin.engineUsername')}
+        aria-label={t('admin.engineUsername')}
         value={username}
         onChange={(event) => setUsername(event.target.value)}
       />
       <input
         className="field-input w-56"
         data-testid="admin-create-display"
-        placeholder="Display name"
-        aria-label="Display name"
+        placeholder={t('admin.displayName')}
+        aria-label={t('admin.displayName')}
         value={displayName}
         onChange={(event) => setDisplayName(event.target.value)}
       />
@@ -286,7 +293,7 @@ function CreateAccountForm() {
         disabled={create.isPending || username.trim().length === 0 || displayName.trim().length === 0}
       >
         <PlusIcon size={14} />
-        {create.isPending ? 'Creating' : 'Create account'}
+        {create.isPending ? t('admin.creating') : t('admin.createAccount')}
       </button>
       {failure != null ? (
         <p className="w-full text-xs text-clay-400" role="status" data-testid="admin-create-error">
@@ -298,6 +305,7 @@ function CreateAccountForm() {
 }
 
 function IssueInvitationForm({ accounts }: { accounts: Account[] }) {
+  const { t } = useTranslation();
   const pending = accounts.filter((account) => account.status === 'pending');
   const [accountId, setAccountId] = useState('');
   const [issued, setIssued] = useState<{ username: string; token: string } | null>(null);
@@ -330,11 +338,11 @@ function IssueInvitationForm({ accounts }: { accounts: Account[] }) {
         <select
           className="field-input w-64"
           data-testid="invitation-account-select"
-          aria-label="Pending account to invite"
+          aria-label={t('admin.pendingLabel')}
           value={accountId}
           onChange={(event) => setAccountId(event.target.value)}
         >
-          <option value="">Select a pending account</option>
+          <option value="">{t('admin.selectPending')}</option>
           {pending.map((account) => (
             <option key={account.id} value={account.id}>
               {account.displayName} ({account.username})
@@ -348,12 +356,12 @@ function IssueInvitationForm({ accounts }: { accounts: Account[] }) {
           disabled={selected == null || issue.isPending}
           onClick={() => issue.mutate()}
         >
-          {issue.isPending ? 'Issuing' : 'Issue invitation'}
+          {issue.isPending ? t('admin.issuing') : t('admin.issue')}
         </button>
       </div>
       {pending.length === 0 ? (
         <p className="mt-2 text-xs text-paper-faint">
-          Invitations target pending accounts. Create one first through the account form.
+          {t('admin.invitationsHint')}
         </p>
       ) : null}
       {failure != null ? (
@@ -364,10 +372,10 @@ function IssueInvitationForm({ accounts }: { accounts: Account[] }) {
       {issued != null ? (
         <div className="panel mt-3 flex flex-col gap-2 px-4 py-3" data-testid="invitation-token-panel">
           <p className="text-sm font-semibold text-paper">
-            Invitation for {issued.username}, expires in one week
+            {t('admin.invitationFor', { username: issued.username })}
           </p>
           <p className="text-xs text-paper-faint">
-            The token appears once now and cannot be retrieved again. Deliver it through a private channel.
+            {t('admin.tokenHint')}
           </p>
           <code
             className="block break-all rounded-md bg-ink-800 px-3 py-2 text-xs text-brass-300"
@@ -382,7 +390,7 @@ function IssueInvitationForm({ accounts }: { accounts: Account[] }) {
               data-testid="invitation-copy"
               onClick={() => void navigator.clipboard?.writeText(issued.token).catch(() => {})}
             >
-              Copy
+              {t('common.copy')}
             </button>
             <button
               type="button"
@@ -390,7 +398,7 @@ function IssueInvitationForm({ accounts }: { accounts: Account[] }) {
               data-testid="invitation-dismiss"
               onClick={() => setIssued(null)}
             >
-              Done
+              {t('common.done')}
             </button>
           </div>
         </div>
@@ -400,6 +408,8 @@ function IssueInvitationForm({ accounts }: { accounts: Account[] }) {
 }
 
 function InvitationRow({ invitation }: { invitation: { id: string; username: string; status: string; createdAt: string; expiresAt: string } }) {
+  const { t } = useTranslation();
+  const locale = useUiLocale();
   const [failure, setFailure] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const revoke = useMutation({
@@ -419,7 +429,10 @@ function InvitationRow({ invitation }: { invitation: { id: string; username: str
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-paper">{invitation.username}</p>
         <p className="text-xs text-paper-faint">
-          created {formatDateTime(invitation.createdAt)}, expires {formatDateTime(invitation.expiresAt)}
+          {t('admin.createdExpires', {
+            created: formatDateTime(invitation.createdAt, locale),
+            expires: formatDateTime(invitation.expiresAt, locale),
+          })}
         </p>
       </div>
       <StatusBadge status={invitation.status} />
@@ -431,7 +444,7 @@ function InvitationRow({ invitation }: { invitation: { id: string; username: str
           disabled={revoke.isPending}
           onClick={() => revoke.mutate()}
         >
-          Revoke
+          {t('admin.revoke')}
         </button>
       ) : null}
       {failure != null ? (
@@ -444,6 +457,7 @@ function InvitationRow({ invitation }: { invitation: { id: string; username: str
 }
 
 export function AdminPage() {
+  const { t } = useTranslation();
   const accounts = useQuery(accountsQuery());
   const invitations = useQuery(invitationsQuery());
   const [filter, setFilter] = useState('');
@@ -461,21 +475,20 @@ export function AdminPage() {
     <div className="space-y-10">
       <header>
 
-        <h1 className="display mt-1 text-3xl text-paper sm:text-4xl">Access console</h1>
+        <h1 className="display mt-1 text-3xl text-paper sm:text-4xl">{t('admin.title')}</h1>
         <p className="mt-2 max-w-xl text-sm text-paper-dim">
-          Account lifecycle, sessions and invitations. Password changes stay a manual operator task in the music
-          engine.
+          {t('admin.intro')}
         </p>
       </header>
 
       <section aria-labelledby="admin-accounts-heading">
-        <SectionHeader title="Accounts" id="admin-accounts-heading" />
+        <SectionHeader title={t('admin.accounts')} id="admin-accounts-heading" />
         <div className="mb-4">
           <input
             className="field-input max-w-xs"
             data-testid="admin-account-filter"
-            placeholder="Look up by name or username"
-            aria-label="Look up accounts by name or username"
+            placeholder={t('admin.filterPlaceholder')}
+            aria-label={t('admin.filterLabel')}
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />
@@ -486,7 +499,7 @@ export function AdminPage() {
         ) : accounts.isError ? (
           <ErrorState message={accounts.error.message} onRetry={() => void accounts.refetch()} />
         ) : accountRows.length === 0 ? (
-          <EmptyState title="No matching accounts" hint="Adjust the lookup or create a new pending account." />
+          <EmptyState title={t('admin.noAccounts')} hint={t('admin.noAccountsHint')} />
         ) : (
           <div className="panel divide-y divide-white/5" data-testid="admin-account-list">
             {accountRows.map((account) => (
@@ -497,14 +510,14 @@ export function AdminPage() {
       </section>
 
       <section aria-labelledby="admin-invitations-heading">
-        <SectionHeader title="Invitations" id="admin-invitations-heading" />
+        <SectionHeader title={t('admin.invitations')} id="admin-invitations-heading" />
         {accounts.isError ? null : <IssueInvitationForm accounts={accounts.data ?? []} />}
         {invitations.isPending ? (
           <SkeletonRows count={3} />
         ) : invitations.isError ? (
           <ErrorState message={invitations.error.message} onRetry={() => void invitations.refetch()} />
         ) : (invitations.data ?? []).length === 0 ? (
-          <EmptyState title="No invitations yet" hint="Issue one for a pending account above." />
+          <EmptyState title={t('admin.noInvitations')} hint={t('admin.noInvitationsHint')} />
         ) : (
           <div className="panel divide-y divide-white/5" data-testid="admin-invitation-list">
             {(invitations.data ?? []).map((invitation) => (
@@ -516,7 +529,7 @@ export function AdminPage() {
 
       <p className="flex items-center gap-2 text-xs text-paper-faint">
         <ShieldIcon size={13} />
-        Admin actions are limited to the admin role and validated by the API on every request.
+        {t('admin.footer')}
       </p>
     </div>
   );

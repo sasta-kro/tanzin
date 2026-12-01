@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { playerStore } from '../player/store';
 import { trackLyricsQuery } from '../api/queries';
 import { activeLyricLineIndex, isSyncedLyrics, type LyricLineView } from '../player/lyrics';
@@ -26,6 +27,7 @@ function centerOn(container: HTMLElement, line: HTMLElement): void {
 // manual scrolling pauses the follow briefly and offers the way back. A
 // track without lyrics renders nothing, so the full player stays usable.
 export function LyricsPanel({ className = '' }: { className?: string }) {
+  const { t } = useTranslation();
   const queue = playerStore((state) => state.queue);
   const entry = queue.entries.find((candidate) => candidate.uid === queue.currentUid);
   const positionMs = playerStore((state) => state.positionMs);
@@ -91,9 +93,9 @@ export function LyricsPanel({ className = '' }: { className?: string }) {
   };
 
   return (
-    <section className={`panel p-4 sm:p-5 ${className}`} aria-label="Lyrics" data-testid="lyrics-panel">
+    <section className={`panel p-4 sm:p-5 ${className}`} aria-label={t('lyrics.title')} data-testid="lyrics-panel">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-paper-dim">Lyrics</h3>
+        <h3 className="text-sm font-semibold text-paper-dim">{t('lyrics.title')}</h3>
         {away && synced ? (
           <button
             type="button"
@@ -101,7 +103,7 @@ export function LyricsPanel({ className = '' }: { className?: string }) {
             data-testid="lyrics-return"
             onClick={returnToCurrentLine}
           >
-            Return to current line
+            {t('lyrics.returnToCurrent')}
           </button>
         ) : null}
       </div>

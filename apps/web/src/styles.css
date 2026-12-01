@@ -64,6 +64,46 @@
   --radius-card: 14px;
 }
 
+/* Script-aware typography. The owner faces cover Latin and Arabic scripts
+ * only, so Thai, Burmese and Cyrillic fall through to local system faces
+ * named per script; everything stays same-origin and CSP-safe because no
+ * external font is requested. Thai and Burmese stacked marks also need
+ * taller line boxes than the Latin defaults so diacritics never clip. */
+html:lang(th) {
+  --font-display: "Sukar", "Neo Sans Pro", "SF Thai", "Thonburi", "Leelawadee UI", "Noto Sans Thai", system-ui, sans-serif;
+  --font-body: "Neo Sans Pro", "SF Thai", "Thonburi", "Leelawadee UI", "Noto Sans Thai", system-ui, sans-serif;
+}
+html:lang(my) {
+  --font-display: "Sukar", "Neo Sans Pro", "Myanmar MN", "Myanmar Sangam MN", "Noto Sans Myanmar", "Padauk", system-ui, sans-serif;
+  --font-body: "Neo Sans Pro", "Myanmar MN", "Myanmar Sangam MN", "Noto Sans Myanmar", "Padauk", system-ui, sans-serif;
+}
+html:lang(ru) {
+  --font-display: "Sukar", "Neo Sans Pro", "Segoe UI", "PT Sans", system-ui, sans-serif;
+  --font-body: "Neo Sans Pro", "Segoe UI", "PT Sans", system-ui, sans-serif;
+}
+
+html:lang(th) body {
+  line-height: 1.7;
+}
+html:lang(my) body {
+  line-height: 1.9;
+}
+html:lang(th) .display,
+html:lang(my) .display {
+  line-height: 1.4;
+}
+html:lang(my) .featured-kicker,
+html:lang(my) .sidebar-link,
+html:lang(my) .bottom-nav-link {
+  line-height: 1.7;
+}
+
+/* Translated labels run longer than English; wrapped control text stays
+ * visible instead of clipping or pushing controls out of reach. */
+.btn {
+  white-space: normal;
+}
+
 html,
 body,
 #root {

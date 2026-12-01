@@ -1,20 +1,26 @@
 import { useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { signIn } from '../session/session';
 import { BrandGlyph } from '../components/icons';
+import { LanguageSelect } from '../i18n/LanguagePicker';
 
-const REASONS: Record<string, string> = {
-  required: 'Sign in to reach the catalog.',
-  expired: 'The session ended. Sign in again to continue.',
-  signedout: 'Signed out. Sign in again to continue.',
+const REASON_KEYS: Record<string, string> = {
+  required: 'login.reasonRequired',
+  expired: 'login.reasonExpired',
+  signedout: 'login.reasonSignedout',
 };
 
 export function LoginPage({ reason }: { reason?: string }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const reasonKey = reason != null ? REASON_KEYS[reason] : undefined;
+  const reasonText = reasonKey != null ? t(reasonKey) : t('login.intro');
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
@@ -24,10 +30,8 @@ export function LoginPage({ reason }: { reason?: string }) {
           <p className="wordmark text-3xl text-paper">Tanzin</p>
         </div>
         <div className="panel p-6">
-          <h1 className="display mb-1 text-xl text-paper">Sign in</h1>
-          <p className="mb-5 text-sm text-paper-dim">
-            {reason != null && REASONS[reason] != null ? REASONS[reason] : 'Use the account name and password issued with the invitation.'}
-          </p>
+          <h1 className="display mb-1 text-xl text-paper">{t('login.heading')}</h1>
+          <p className="mb-5 text-sm text-paper-dim">{reasonText}</p>
           <form
             className="space-y-4"
             onSubmit={(event) => {
@@ -39,14 +43,14 @@ export function LoginPage({ reason }: { reason?: string }) {
                 if (outcome.ok) {
                   void navigate({ to: '/' });
                 } else {
-                  setError(outcome.message ?? 'Sign-in failed.');
+                  setError(outcome.message ?? t('errors.requestFailed'));
                 }
               });
             }}
           >
             <div>
               <label className="field-label" htmlFor="login-username">
-                Account name
+                {t('login.accountName')}
               </label>
               <input
                 id="login-username"
@@ -62,7 +66,7 @@ export function LoginPage({ reason }: { reason?: string }) {
             </div>
             <div>
               <label className="field-label" htmlFor="login-password">
-                Password
+                {t('login.password')}
               </label>
               <input
                 id="login-password"
@@ -81,14 +85,17 @@ export function LoginPage({ reason }: { reason?: string }) {
               </p>
             ) : null}
             <button type="submit" className="btn btn-brass w-full justify-center" disabled={busy} data-testid="login-submit">
-              {busy ? 'Signing in' : 'Sign in'}
+              {busy ? t('login.submitting') : t('login.submit')}
             </button>
           </form>
+          <div className="mt-5">
+            <LanguageSelect labelKey="login.languageLabel" />
+          </div>
         </div>
         <p className="mt-4 text-center text-sm text-paper-dim">
-          Invited to Tanzin?{' '}
+          {t('login.invitedLead')}{' '}
           <Link to="/redeem" className="font-semibold text-brass-300 hover:underline" data-testid="to-redeem">
-            Redeem an invitation
+            {t('login.redeemLink')}
           </Link>
         </p>
       </div>

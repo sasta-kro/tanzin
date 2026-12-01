@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ErrorIcon } from './icons';
 
 export function SectionHeader({ title, action, id }: { title: string; action?: ReactNode; id?: string }) {
@@ -22,6 +23,7 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
 }
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className="panel flex flex-col items-center gap-3 px-6 py-8 text-center" role="status">
       <span className="text-clay-400">
@@ -29,7 +31,7 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry: () 
       </span>
       <p className="max-w-md text-sm text-paper-dim">{message}</p>
       <button type="button" className="btn btn-ghost" onClick={onRetry}>
-        Try again
+        {t('common.tryAgain')}
       </button>
     </div>
   );

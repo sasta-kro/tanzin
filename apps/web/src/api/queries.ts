@@ -16,9 +16,12 @@ import {
   type Problem,
 } from './index';
 import type { QualityMode } from '../player/quality';
+import i18n from '../i18n';
 
 // Reads a human-facing message from a Problem response without leaking any
-// internal detail beyond what the contract already exposes.
+// internal detail beyond what the contract already exposes. Server-provided
+// detail passes through as upstream text; only the app-owned fallback is
+// translated.
 export function apiErrorMessage(error: unknown): string {
   if (error != null && typeof error === 'object' && 'detail' in error) {
     const problem = error as Problem;
@@ -26,7 +29,7 @@ export function apiErrorMessage(error: unknown): string {
       return problem.detail;
     }
   }
-  return 'The request failed. Check the connection and try again.';
+  return i18n.t('errors.requestFailed');
 }
 
 export const meQuery = () =>

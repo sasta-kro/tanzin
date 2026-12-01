@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { Artwork } from '../components/Artwork';
@@ -11,24 +12,25 @@ import { LyricsPanel } from '../components/LyricsPanel';
 
 // Now playing: the full playback surface with the editable queue beneath it.
 export function NowPlayingPage() {
+  const { t } = useTranslation();
   const queue = playerStore((state) => state.queue);
   const entry = queue.entries.find((candidate) => candidate.uid === queue.currentUid);
 
   return (
     <div className="space-y-6 sm:space-y-8">
-      <h1 className="display text-3xl text-paper sm:text-4xl">Now playing</h1>
+      <h1 className="display text-3xl text-paper sm:text-4xl">{t('queue.title')}</h1>
 
       {entry == null ? (
         <EmptyState
-          title="The queue is empty"
-          hint="Start an album from the library or queue a track to see it here."
+          title={t('queue.empty')}
+          hint={t('queue.emptyHint')}
         />
       ) : (
         <section className="flex flex-col items-center gap-5 md:flex-row md:gap-9" data-testid="now-playing-hero">
           <div className="cover w-full max-w-60 shrink-0 sm:max-w-72">
             <Artwork
               opaqueId={entry.track.albumId ?? entry.track.id}
-              alt={`Artwork for ${entry.track.title}`}
+              alt={t('queue.artworkFor', { title: entry.track.title })}
               size={600}
               className="aspect-square h-full w-full"
             />
@@ -48,7 +50,7 @@ export function NowPlayingPage() {
             </p>
             {entry.track.albumId != null ? (
               <Link to="/albums/$albumId" params={{ albumId: entry.track.albumId }} className="text-sm text-paper-dim hover:underline">
-                {entry.track.album === entry.track.title ? 'View album' : entry.track.album ?? 'View album'}
+                {entry.track.album === entry.track.title ? t('queue.viewAlbum') : entry.track.album ?? t('queue.viewAlbum')}
               </Link>
             ) : null}
             <DeliveryStatus className="mt-2" />
@@ -71,7 +73,7 @@ export function NowPlayingPage() {
       {queue.entries.length > 0 ? (
         <section aria-labelledby="queue-heading">
           <SectionHeader
-            title="Queue"
+            title={t('queue.queueRegion')}
             id="queue-heading"
             action={
               <button
@@ -80,7 +82,7 @@ export function NowPlayingPage() {
                 data-testid="clear-queue"
                 onClick={() => player.clearQueue()}
               >
-                Clear queue
+                {t('queue.clear')}
               </button>
             }
           />

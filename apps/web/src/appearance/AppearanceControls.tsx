@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { useTranslation } from 'react-i18next';
 import { MoonIcon, SunIcon } from '../shell/icons';
 
 type Palette = 'sakura' | 'lavender';
@@ -28,26 +29,27 @@ function useAppearance() {
   return useSyncExternalStore(subscribe, getSnapshot);
 }
 
-const palettes: { value: Palette; label: string; description: string }[] = [
-  { value: 'sakura', label: 'Rose', description: 'Warm pink and muted gold' },
-  { value: 'lavender', label: 'Lavender', description: 'Soft purple and buttercream' },
+const palettes: { value: Palette; labelKey: string; descriptionKey: string }[] = [
+  { value: 'sakura', labelKey: 'appearance.rose', descriptionKey: 'appearance.roseDesc' },
+  { value: 'lavender', labelKey: 'appearance.lavender', descriptionKey: 'appearance.lavenderDesc' },
 ];
-const modes: { value: Mode; label: string }[] = [
-  { value: 'system', label: 'System' },
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
+const modes: { value: Mode; labelKey: string }[] = [
+  { value: 'system', labelKey: 'appearance.system' },
+  { value: 'light', labelKey: 'appearance.light' },
+  { value: 'dark', labelKey: 'appearance.dark' },
 ];
 
 export function AppearanceSettings() {
+  const { t } = useTranslation();
   const { palette, mode } = useAppearance();
   const { setPreference } = window.tanzinAppearance;
 
   return (
     <div className="space-y-7">
       <fieldset>
-        <legend className="mb-3 font-semibold">Color theme</legend>
+        <legend className="mb-3 font-semibold">{t('appearance.paletteLegend')}</legend>
         <div className="grid gap-3 sm:grid-cols-2">
-          {palettes.map(({ value, label, description }) => (
+          {palettes.map(({ value, labelKey, descriptionKey }) => (
             <label key={value} className="palette-option" data-swatch={value}>
               <input
                 type="radio"
@@ -57,17 +59,17 @@ export function AppearanceSettings() {
               />
               <span className="palette-sample" aria-hidden="true"><span /></span>
               <span className="min-w-0">
-                <span className="block font-semibold">{label}</span>
-                <span className="block text-sm text-paper-dim">{description}</span>
+                <span className="block font-semibold">{t(labelKey)}</span>
+                <span className="block text-sm text-paper-dim">{t(descriptionKey)}</span>
               </span>
             </label>
           ))}
         </div>
       </fieldset>
       <fieldset>
-        <legend className="mb-3 font-semibold">Display mode</legend>
+        <legend className="mb-3 font-semibold">{t('appearance.modeLegend')}</legend>
         <div className="flex flex-wrap gap-2">
-          {modes.map(({ value, label }) => (
+          {modes.map(({ value, labelKey }) => (
             <label key={value} className="mode-option">
               <input
                 type="radio"
@@ -75,7 +77,7 @@ export function AppearanceSettings() {
                 checked={mode === value}
                 onChange={() => setPreference({ mode: value })}
               />
-              {label}
+              {t(labelKey)}
             </label>
           ))}
         </div>
@@ -85,9 +87,10 @@ export function AppearanceSettings() {
 }
 
 export function AppearanceToggle() {
+  const { t } = useTranslation();
   const { resolvedMode } = useAppearance();
   const nextMode = resolvedMode === 'dark' ? 'light' : 'dark';
-  const label = nextMode === 'light' ? 'Light mode' : 'Dark mode';
+  const label = nextMode === 'light' ? t('appearance.lightMode') : t('appearance.darkMode');
 
   return (
     <button
