@@ -525,9 +525,14 @@ a.header-icon {
   border-left: 1px solid var(--border);
 }
 
-/* Condensed song bar: pins to the top of the listening surface once the
- * hero has scrolled away, keeping the title, like and play controls
- * reachable on a long song page. Translucent over scrolling content. */
+.track-hero {
+  padding: clamp(1rem, 3vw, 2rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: linear-gradient(140deg, color-mix(in srgb, var(--primary) 14%, var(--surface)), var(--page));
+}
+
+/* Keep the song controls reachable after the hero scrolls away. */
 .track-condensed-bar {
   display: flex;
   align-items: center;

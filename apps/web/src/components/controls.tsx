@@ -33,19 +33,22 @@ export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?
   const showsPause = playing && !audioElsewhere;
   const box = size === 'lg' ? 'h-14 w-14' : 'h-11 w-11';
   const glyph = size === 'lg' ? 24 : 20;
+  const label = showsPause ? t('controls.pause') : audioElsewhere ? t('tabPlayback.playHere') : t('controls.play');
   return (
-    <button
-      type="button"
-      data-testid={testid}
-      aria-label={showsPause ? t('controls.pause') : audioElsewhere ? t('tabPlayback.playHere') : t('controls.play')}
-      disabled={!hasQueue}
-      onClick={() => player.togglePlayPause()}
-      className={`${box} play-pause`}
-    >
-      <span className="play-pause-disc">
-        {showsPause ? <PauseIcon size={glyph} /> : <PlayIcon size={glyph} />}
-      </span>
-    </button>
+    <Tooltip label={label}>
+      <button
+        type="button"
+        data-testid={testid}
+        aria-label={label}
+        disabled={!hasQueue}
+        onClick={() => player.togglePlayPause()}
+        className={`${box} play-pause`}
+      >
+        <span className="play-pause-disc">
+          {showsPause ? <PauseIcon size={glyph} /> : <PlayIcon size={glyph} />}
+        </span>
+      </button>
+    </Tooltip>
   );
 }
 
@@ -106,37 +109,48 @@ export function TransportControls({ size = 'md' }: { size?: 'md' | 'lg' }) {
   const shuffle = playerStore((state) => state.queue.shuffle);
   const repeat = playerStore((state) => state.queue.repeat);
   const iconSize = size === 'lg' ? 22 : 18;
+  const shuffleLabel = shuffle ? t('controls.shuffleOn') : t('controls.shuffleOff');
+  const previousLabel = t('controls.previousTrack');
+  const nextLabel = t('controls.nextTrack');
   const repeatLabel =
     repeat === 'off' ? t('controls.repeatOff') : repeat === 'one' ? t('controls.repeatOne') : t('controls.repeatAll');
   return (
     <div className="flex items-center gap-1 sm:gap-2">
-      <button
-        type="button"
-        className="icon-btn"
-        data-testid="shuffle"
-        aria-pressed={shuffle}
-        aria-label={shuffle ? t('controls.shuffleOn') : t('controls.shuffleOff')}
-        onClick={() => player.toggleShuffle()}
-      >
-        <ShuffleIcon size={iconSize} />
-      </button>
-      <button type="button" className="icon-btn" data-testid="previous" aria-label={t('controls.previousTrack')} onClick={() => player.previous()}>
-        <PreviousIcon size={iconSize + 2} />
-      </button>
+      <Tooltip label={shuffleLabel}>
+        <button
+          type="button"
+          className="icon-btn"
+          data-testid="shuffle"
+          aria-pressed={shuffle}
+          aria-label={shuffleLabel}
+          onClick={() => player.toggleShuffle()}
+        >
+          <ShuffleIcon size={iconSize} />
+        </button>
+      </Tooltip>
+      <Tooltip label={previousLabel}>
+        <button type="button" className="icon-btn" data-testid="previous" aria-label={previousLabel} onClick={() => player.previous()}>
+          <PreviousIcon size={iconSize + 2} />
+        </button>
+      </Tooltip>
       <PlayPauseButton testid={size === 'lg' ? 'play-pause-lg' : 'play-pause'} size={size} />
-      <button type="button" className="icon-btn" data-testid="next" aria-label={t('controls.nextTrack')} onClick={() => player.next()}>
-        <NextIcon size={iconSize + 2} />
-      </button>
-      <button
-        type="button"
-        className="icon-btn"
-        data-testid="repeat"
-        aria-pressed={repeat !== 'off'}
-        aria-label={repeatLabel}
-        onClick={() => player.cycleRepeat()}
-      >
-        {repeat === 'one' ? <RepeatOneIcon size={iconSize} /> : <RepeatIcon size={iconSize} />}
-      </button>
+      <Tooltip label={nextLabel}>
+        <button type="button" className="icon-btn" data-testid="next" aria-label={nextLabel} onClick={() => player.next()}>
+          <NextIcon size={iconSize + 2} />
+        </button>
+      </Tooltip>
+      <Tooltip label={repeatLabel}>
+        <button
+          type="button"
+          className="icon-btn"
+          data-testid="repeat"
+          aria-pressed={repeat !== 'off'}
+          aria-label={repeatLabel}
+          onClick={() => player.cycleRepeat()}
+        >
+          {repeat === 'one' ? <RepeatOneIcon size={iconSize} /> : <RepeatIcon size={iconSize} />}
+        </button>
+      </Tooltip>
     </div>
   );
 }

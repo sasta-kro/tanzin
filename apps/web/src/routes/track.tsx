@@ -166,7 +166,7 @@ export function TrackPage({ trackId }: { trackId: string }) {
   const artistId = track.data?.artistId ?? null;
   const album = useQuery({ ...albumDetailQuery(albumId ?? ''), enabled: albumId != null });
   const artist = useQuery({ ...artistDetailQuery(artistId ?? ''), enabled: artistId != null });
-  const catalog = useQuery(albumListQuery('alphabetical'));
+  const catalog = useQuery({ ...albumListQuery('alphabetical'), enabled: track.data != null });
 
   // A missing album or artist leaves the song itself usable: related
   // sections simply stay away when their data did not arrive.
@@ -178,21 +178,20 @@ export function TrackPage({ trackId }: { trackId: string }) {
   const extraAlbumTwo = useQuery({ ...albumDetailQuery(extraAlbumIds[1] ?? ''), enabled: extraAlbumIds[1] != null });
 
   // The condensed bar keeps the title and play action reachable while a
-  // long page scrolls. The sentinel watches the hero leave the scroll
-  // surface; environments without the observer keep the bar hidden.
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  // long page scrolls. Observe once the fetched song has mounted its hero.
+  const heroRef = useRef<HTMLElement | null>(null);
+  const hasHero = track.data != null && !track.isError;
   const [condensed, setCondensed] = useState(false);
   useEffect(() => {
-    const sentinel = sentinelRef.current;
-    if (sentinel == null || typeof IntersectionObserver === 'undefined') return;
-    const scrollSurface = sentinel.closest('main');
+    const hero = heroRef.current;
+    if (!hasHero || hero == null || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
-      ([entry]) => setCondensed(!entry.isIntersecting),
-      { root: scrollSurface },
+      ([entry]) => setCondensed(!entry.isIntersecting && entry.boundingClientRect.bottom <= (entry.rootBounds?.top ?? 0)),
+      { root: hero.closest('main') },
     );
-    observer.observe(sentinel);
+    observer.observe(hero);
     return () => observer.disconnect();
-  }, []);
+  }, [hasHero]);
 
   if (track.isPending) {
     return (
@@ -253,7 +252,7 @@ export function TrackPage({ trackId }: { trackId: string }) {
 
   return (
     <div className="space-y-10">
-      <div className="sticky top-0 z-30" data-testid="track-sticky-bar" data-visible={condensed ? 'true' : 'false'}>
+      <div className="sticky top-0 z-30 !mb-0 h-0" data-testid="track-sticky-bar" data-visible={condensed ? 'true' : 'false'}>
         {condensed ? (
           <div className="track-condensed-bar">
             <div className="cover h-10 w-10 shrink-0">
@@ -269,7 +268,7 @@ export function TrackPage({ trackId }: { trackId: string }) {
         ) : null}
       </div>
 
-      <header className="flex flex-col items-center gap-6 sm:flex-row sm:items-end" data-testid="track-hero">
+      <header ref={heroRef} className="track-hero flex flex-col items-center gap-6 sm:flex-row sm:items-end" data-testid="track-hero">
         <div className="cover h-44 w-44 shrink-0 sm:h-52 sm:w-52" data-testid="track-hero-artwork">
           <Artwork
             opaqueId={detail.albumId ?? detail.id}
@@ -279,7 +278,7 @@ export function TrackPage({ trackId }: { trackId: string }) {
           />
         </div>
         <div className="min-w-0 text-center sm:text-left">
-          <h1 className="display mt-1 text-3xl text-paper sm:text-5xl" data-testid="track-title">
+          <h1 className="display mt-1 break-words text-3xl text-paper sm:text-5xl" data-testid="track-title">
             {detail.title}
           </h1>
           <p className="mt-2 flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 text-sm text-paper-dim sm:justify-start">
@@ -331,7 +330,6 @@ export function TrackPage({ trackId }: { trackId: string }) {
             </Tooltip>
           </div>
         </div>
-        <div ref={sentinelRef} aria-hidden="true" className="h-0 w-0" />
       </header>
 
       <section aria-label={t('lyrics.title')} data-testid="track-lyrics-section">

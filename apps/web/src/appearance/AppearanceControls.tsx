@@ -107,5 +107,5 @@ export function AppearanceToggle({ collapsed = false }: { collapsed?: boolean })
       <span className="sidebar-label">{label}</span>
     </button>
   );
-  return collapsed ? <Tooltip label={label}>{button}</Tooltip> : button;
+  return <Tooltip label={label} enabled={collapsed}>{button}</Tooltip>;
 }

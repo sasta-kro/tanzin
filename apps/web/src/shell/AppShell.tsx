@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link, Outlet, useCanGoBack, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -114,13 +114,7 @@ function NavLink({
       {showCount ? <span className="sidebar-count" id={countId}>{count}</span> : null}
     </Link>
   );
-  return collapsed ? <Tooltip label={label}>{link}</Tooltip> : link;
-}
-
-// Wraps a control in the shared tooltip only where its visible label is
-// absent; label-bearing variants stay free of bubbles.
-function TooltipWhen({ when, label, children }: { when: boolean; label: string; children: ReactElement }) {
-  return when ? <Tooltip label={label}>{children}</Tooltip> : children;
+  return <Tooltip label={label} enabled={collapsed}>{link}</Tooltip>;
 }
 
 function Sidebar({
@@ -225,13 +219,13 @@ function Sidebar({
         ))}
       </nav>
       <div className="sidebar-footer">
-        {collapsed ? <Tooltip label={collapseLabel}>{collapseButton}</Tooltip> : collapseButton}
+        <Tooltip label={collapseLabel} enabled={collapsed}>{collapseButton}</Tooltip>
         <AppearanceToggle collapsed={collapsed} />
         <div className="sidebar-account">
           <p className="sidebar-account-name truncate text-sm font-semibold text-paper" data-testid="sidebar-user-name">
             {user.displayName}
           </p>
-          <SignOutButton className="shell-tool sidebar-signout" testid="logout" />
+          <SignOutButton className="shell-tool sidebar-signout" testid="logout" showTooltip={collapsed} />
         </div>
       </div>
     </aside>
@@ -241,7 +235,12 @@ function Sidebar({
 // Shared sign-out control: one pending/error treatment for the desktop
 // sidebar and the mobile header. Failure keeps the session and invites a
 // retry.
-function SignOutButton({ className, testid, compact = false }: { className?: string; testid: string; compact?: boolean }) {
+function SignOutButton({ className, testid, compact = false, showTooltip = compact }: {
+  className?: string;
+  testid: string;
+  compact?: boolean;
+  showTooltip?: boolean;
+}) {
   const { t } = useTranslation();
   const signOutMutation = useSignOut();
   const label = signOutMutation.isPending ? t('shell.signingOut') : t('shell.signOut');
@@ -252,7 +251,7 @@ function SignOutButton({ className, testid, compact = false }: { className?: str
           {signOutMutation.error.message}
         </p>
       ) : null}
-      <TooltipWhen when={compact} label={label}>
+      <Tooltip label={label} enabled={showTooltip}>
         <button
           type="button"
           className={compact ? 'icon-btn' : className ?? 'btn btn-ghost'}
@@ -264,7 +263,7 @@ function SignOutButton({ className, testid, compact = false }: { className?: str
           <LogoutIcon size={14} />
           {compact ? null : <span className="sidebar-label">{label}</span>}
         </button>
-      </TooltipWhen>
+      </Tooltip>
     </span>
   );
 }

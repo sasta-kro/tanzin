@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   type FocusEvent,
-  type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from 'react';
@@ -37,16 +36,16 @@ interface TriggerHandlers {
   onPointerLeave?: (event: ReactPointerEvent<HTMLElement>) => void;
   onFocus?: (event: FocusEvent<HTMLElement>) => void;
   onBlur?: (event: FocusEvent<HTMLElement>) => void;
-  onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   ref?: (node: HTMLElement | null) => void;
 }
 
-export function Tooltip({ label, children }: { label: string; children: ReactElement }) {
+export function Tooltip({ label, enabled = true, children }: { label: string; enabled?: boolean; children: ReactElement }) {
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<{ left: number; top: number } | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const timerRef = useRef<number | null>(null);
+  const visible = enabled && open;
 
   const clearTimer = () => {
     if (timerRef.current != null) {
@@ -62,12 +61,25 @@ export function Tooltip({ label, children }: { label: string; children: ReactEle
 
   useEffect(() => clearTimer, []);
 
+  useEffect(() => {
+    if (!enabled) dismiss();
+  }, [enabled]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [visible]);
+
   // Measure after the bubble mounts but before paint, then keep the
   // placement true while the trigger moves under viewport or scroll
   // changes. capture: true catches scrolling inside regions like the
   // main surface, whose scroll events do not reach window otherwise.
   useLayoutEffect(() => {
-    if (!open) {
+    if (!visible) {
       setPlacement(null);
       return;
     }
@@ -98,24 +110,18 @@ export function Tooltip({ label, children }: { label: string; children: ReactEle
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [open, label]);
-
-  if (!label) return children;
+  }, [visible, label]);
 
   const handlePointerEnter = (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.pointerType === 'touch') return;
+    if (!enabled || event.pointerType === 'touch') return;
     clearTimer();
     timerRef.current = window.setTimeout(() => setOpen(true), TOOLTIP_DELAY_MS);
   };
 
   const handleFocus = () => {
-    if (touchPrimary()) return;
+    if (!enabled || touchPrimary()) return;
     clearTimer();
     setOpen(true);
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'Escape') dismiss();
   };
 
   const child = children as ReactElement<TriggerHandlers>;
@@ -139,13 +145,9 @@ export function Tooltip({ label, children }: { label: string; children: ReactEle
       child.props.onBlur?.(event);
       dismiss();
     },
-    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-      child.props.onKeyDown?.(event);
-      handleKeyDown(event);
-    },
   });
 
-  const bubble = open
+  const bubble = visible
     ? createPortal(
         <div
           ref={bubbleRef}
