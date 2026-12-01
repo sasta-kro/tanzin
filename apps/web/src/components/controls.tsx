@@ -19,6 +19,11 @@ export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?
   const { t } = useTranslation();
   const status = playerStore((state) => statusOf(state));
   const hasQueue = playerStore((state) => state.queue.entries.length > 0);
+  // In a linked group the play control names what it does: audio moves to
+  // this tab, because at most one linked tab ever produces sound.
+  const playMovesAudio = playerStore(
+    (state) => state.link.mode === 'linked' && (state.link.peers.length > 0 || state.link.remoteAudio),
+  );
   const playing = status === 'playing' || status === 'loading' || status === 'buffering';
   const box = size === 'lg' ? 'h-14 w-14' : 'h-11 w-11';
   const glyph = size === 'lg' ? 24 : 20;
@@ -26,7 +31,7 @@ export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?
     <button
       type="button"
       data-testid={testid}
-      aria-label={playing ? t('controls.pause') : t('controls.play')}
+      aria-label={playing ? t('controls.pause') : playMovesAudio ? t('tabPlayback.playHere') : t('controls.play')}
       disabled={!hasQueue}
       onClick={() => player.togglePlayPause()}
       className={`${box} play-pause`}

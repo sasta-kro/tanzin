@@ -66,6 +66,36 @@ export function PlaybackError({ className = '' }: { className?: string }) {
   );
 }
 
+// Linked-tab playback notices: where the shared audio currently lives, an
+// in-flight handoff, and a failed handoff with its retry path.
+export function LinkPlaybackStatus({ className = '' }: { className?: string }) {
+  const { t } = useTranslation();
+  const link = playerStore((state) => state.link);
+  if (link.mode !== 'linked') return null;
+  if (link.handoff === 'pending') {
+    return (
+      <div className={`panel px-3 py-2 text-xs text-paper-dim ${className}`} role="status" data-testid="link-handoff-pending">
+        {t('tabPlayback.handoffPending')}
+      </div>
+    );
+  }
+  if (link.handoff === 'failed') {
+    return (
+      <div className={`panel px-3 py-2 text-xs text-paper-dim ${className}`} role="alert" data-testid="link-handoff-failed">
+        {t('tabPlayback.handoffFailed')}
+      </div>
+    );
+  }
+  if (link.remoteAudio) {
+    return (
+      <div className={`panel px-3 py-2 text-xs text-paper-dim ${className}`} role="status" data-testid="remote-audio-note">
+        {t('tabPlayback.remoteAudio')}
+      </div>
+    );
+  }
+  return null;
+}
+
 function CompactProgress() {
   const position = playerStore((state) => state.positionMs);
   const duration = playerStore((state) => state.durationMs);
@@ -91,6 +121,7 @@ export function PlayerBar({
   return (
     <div className="player-dock theme-chrome" data-testid="player-bar">
       <PlaybackError />
+      <LinkPlaybackStatus />
       <div className="hidden grid-cols-[1fr_minmax(18rem,2fr)_1fr] items-center gap-3 px-5 py-2.5 md:grid" data-testid="player-bar-desktop">
         <div className="flex min-w-0 items-center gap-2">
           <div className="cover h-12 w-12 shrink-0">

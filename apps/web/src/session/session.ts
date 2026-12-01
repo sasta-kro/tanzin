@@ -61,13 +61,16 @@ export async function signIn(username: string, password: string): Promise<Outcom
 
 // After an account binds to this device: drop any foreign state from a
 // previous session and restore that account's own player snapshot without
-// autoplaying.
+// autoplaying. The same account rebinding after a lost session revives the
+// cross-tab coordination that the session loss had stopped.
 function prepareAccountScope(accountId: string): void {
   clearAccountQueries();
   const previous = player.boundAccountId();
   if (previous !== accountId) {
     player.resetForAccountChange(previous);
     player.restoreForAccount(accountId);
+  } else {
+    player.restartLinkSession(accountId);
   }
 }
 

@@ -275,6 +275,26 @@ export const en = {
     convertedBadge: 'Converted to {{format}} at {{kbps, number}} kbps',
     seekHint: 'Seeking works fully once the conversion is cached.',
   },
+  tabPlayback: {
+    regionLabel: 'Playback choice for this tab',
+    heading: 'Tanzin is open in another tab.',
+    peerTrackLine: '{{title}} by {{artist}}',
+    peerStatePlaying: 'Playing in another tab at {{position}}.',
+    peerStatePaused: 'Paused in another tab at {{position}}.',
+    peerNoQueue: 'No track is queued in the other tab.',
+    useSame: 'Use same player',
+    useSameHint:
+      'Share one queue and playback position. Audio keeps coming from one tab at a time, and pressing Play here moves the audio to this tab.',
+    playSeparate: 'Play separately',
+    playSeparateHint:
+      'Keep a separate queue and playback position in this tab. Other tabs stay unchanged.',
+    unavailable:
+      'This browser cannot hand audio over between tabs safely. Linked playback is unavailable here.',
+    playHere: 'Play in this tab',
+    remoteAudio: 'Audio is playing in another tab',
+    handoffPending: 'Moving audio to this tab',
+    handoffFailed: 'Playback did not move to this tab because the other tab did not answer. Press Play to try again.',
+  },
   controls: {
     play: 'Play',
     pause: 'Pause',

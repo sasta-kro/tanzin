@@ -12,6 +12,7 @@ import {
   advanceAfterCompletion,
   clearQueue,
   currentEntry,
+  emptyQueue,
   cycleRepeat,
   moveEntry,
   playEntry,
@@ -25,13 +26,23 @@ import {
   type QueueState,
   type TrackMeta,
 } from './queue';
-import { initialPlayerState, playerStore } from './store';
+import { initialPlayerState, initialTabLinkState, playerStore, type TabLinkUiState } from './store';
 import {
   clearSnapshot,
   loadSnapshot,
   saveSnapshot,
   type PlayerSnapshot,
 } from './persistence';
+import {
+  browserLinkPrimitives,
+  PROGRESS_INTERVAL_MS,
+  TabPlaybackLink,
+  type AudioTransfer,
+  type LinkPrimitives,
+  type LinkSelfStatus,
+  type PeerPlaybackSummary,
+  type SharedStateReason,
+} from './tabLink';
 import { syncMediaSession, syncMediaSessionPosition } from './mediaSession';
 import { artworkUrl, trackMediaUrl } from '../api/queries';
 import { getTrackMediaInfo, recordPlaybackEvent } from '../api';
@@ -58,6 +69,10 @@ import {
 import { resolveSeekTarget, type SeekableRange } from './seek';
 
 const SAVE_INTERVAL_MS = 5000;
+
+// Shared positions drift by a heartbeat between linked tabs; smaller
+// differences are noise and never move the audio element.
+const SHARED_POSITION_TOLERANCE_MS = 1500;
 
 // Every occurrence reports under a fresh UUID; the server deduplicates
 // retries by that identifier.
@@ -93,6 +108,11 @@ class PlayerController {
   private loadedUid: string | null = null;
   private lastSaveAt = 0;
   private boundUnload = false;
+  // Cross-tab coordination for the signed-in account. The link owns the
+  // BroadcastChannel protocol and the audio-ownership lock; this controller
+  // decides what shared state means for the single audio element.
+  private link: TabPlaybackLink;
+  private lastProgressPublishAt = 0;
   // Bumped on every load and on reset so asynchronous outcomes from a
   // superseded request (autoplay rejections, sign-out races) are recognized
   // as stale and dropped instead of clobbering newer playback state.
@@ -110,6 +130,14 @@ class PlayerController {
   private preloadEl: HTMLAudioElement | null = null;
   private preloadBinding: PreloadBinding | null = null;
   private preloadProbe: AbortController | null = null;
+
+  // Primitives are injectable so coordination tests can drive the link
+  // without a real BroadcastChannel or Web Locks manager.
+  constructor(primitives?: Partial<LinkPrimitives>) {
+    this.link = new TabPlaybackLink(
+      primitives != null ? { ...browserLinkPrimitives(), ...primitives } : browserLinkPrimitives(),
+    );
+  }
 
   // The element is created lazily so imports stay safe in non-browser tests.
   ensureAudio(): HTMLAudioElement {
@@ -131,6 +159,12 @@ class PlayerController {
     return this.audio;
   }
 
+  // Test inspection: the listening occurrence currently being accumulated,
+  // including one adopted from a linked handoff.
+  occurrenceForInspection(): OccurrenceState | null {
+    return this.occurrence;
+  }
+
   // The account the controller currently persists snapshots for.
   boundAccountId(): string | null {
     return this.accountId;
@@ -148,6 +182,7 @@ class PlayerController {
     element.addEventListener('playing', () => {
       playerStore.setState({ status: 'playing', error: null });
       this.syncMediaSession(true);
+      this.publishSharedState('state');
       // Resumed playback is a delivery opportunity for pending reports.
       void this.reports.flush();
     }, { signal });
@@ -164,6 +199,7 @@ class PlayerController {
       }
       this.syncMediaSession(false);
       this.persistSnapshot();
+      this.onAudioPaused();
     }, { signal });
     element.addEventListener('seeking', () => {
       // A seek must not bridge its jump as listening time, even when the
@@ -182,6 +218,7 @@ class PlayerController {
       playerStore.setState({ positionMs: Math.round(element.currentTime * 1000) });
       this.maybePersistProgress();
       this.recordListeningProgress(Math.round(element.currentTime * 1000));
+      this.maybePublishSharedProgress(Math.round(element.currentTime * 1000));
     }, { signal });
     element.addEventListener('durationchange', () => {
       if (Number.isFinite(element.duration)) playerStore.setState({ durationMs: Math.round(element.duration * 1000) });
@@ -303,9 +340,16 @@ class PlayerController {
   private setQueueState(nextQueue: QueueState): void {
     playerStore.setState({ queue: nextQueue });
     this.persistSnapshot();
+    this.publishSharedState('state');
   }
 
   private load(entry: QueueEntry, options: LoadOptions): void {
+    // Linked tabs may only start audio while they own the audio lock. A
+    // request that lost a handoff, or a superseded race, loads silently
+    // instead of producing a second unpaused element in the group.
+    if (options.autoplay && !this.autoplayAuthorized()) {
+      options = { ...options, autoplay: false };
+    }
     // A preloaded buffer is promoted only when its decision context still
     // matches the current one, so the queued bytes are the bytes that play
     // under the rules they were buffered for.
@@ -374,8 +418,13 @@ class PlayerController {
   // Selective one-track preloading. Reduced-data signals, a signed-out
   // session and converted deliveries all suppress it: preloads never start
   // live conversions. A superseded candidate or a changed decision context
-  // cancels the pending probe and any buffered element.
+  // cancels the pending probe and any buffered element. A quiet linked
+  // follower never advances the shared audio, so it keeps no buffer either.
   private syncPreload(): void {
+    if (this.link.canPublish() && !this.link.holdsAudio()) {
+      this.cancelPreload();
+      return;
+    }
     const state = playerStore.getState();
     const context = this.preloadContext(state.quality);
     const candidateUid = preloadCandidateUid(state.queue);
@@ -487,14 +536,17 @@ class PlayerController {
     if (result.finished) {
       playerStore.setState({ status: 'idle' });
       this.clearAudioSource();
+      this.link.releaseAudio();
       this.syncMediaSession(false);
       this.persistSnapshot(true);
+      this.publishSharedState('state');
       this.syncPreload();
       return;
     }
     const entry = currentEntry(result.state);
     if (entry != null) {
       this.load(entry, { autoplay: true });
+      this.publishSharedState('state');
     }
   }
 
@@ -515,13 +567,28 @@ class PlayerController {
     if (entry == null) return;
     const audio = this.ensureAudio();
     if (this.loadedUid !== entry.uid) {
-      this.load(entry, { autoplay: true });
+      // "continue" keeps a listening occurrence adopted from a linked
+      // handoff alive across the load of the shared queue entry.
+      this.load(entry, { autoplay: true, resumeMs: playerStore.getState().positionMs, occurrence: 'continue' });
       return;
+    }
+    if (audio.getAttribute('src')) {
+      // A tab resuming after following or taking over the shared player
+      // starts from the shared position, not from a stale element state.
+      const sharedMs = playerStore.getState().positionMs;
+      const elementMs = Math.round(audio.currentTime * 1000);
+      if (Math.abs(sharedMs - elementMs) > SHARED_POSITION_TOLERANCE_MS) {
+        this.seekMs(sharedMs, false);
+      }
     }
     const generation = this.loadGeneration;
     void audio.play().catch(() => {
       this.settlePlayRejection(generation, 'playbackStartFailed');
     });
+  }
+
+  private autoplayAuthorized(): boolean {
+    return !this.link.requiresAudioOwnership() || this.link.holdsAudio();
   }
 
   // A rejected play() call races the media error event. The error surface,
@@ -543,21 +610,23 @@ class PlayerController {
       this.clearQueue();
       return;
     }
-    playerStore.setState({ queue: next });
+    playerStore.setState({ queue: next, positionMs: 0 });
+    this.publishSharedState('state');
     const entry = currentEntry(next);
-    if (entry != null) {
-      this.load(entry, { autoplay: true });
-    }
+    if (entry == null) return;
+    if (this.steersRemoteAudio()) return;
+    this.runWhenAudioOwned(() => this.load(entry, { autoplay: true }));
   }
 
   jumpToEntry(uid: string): void {
     const { queue } = playerStore.getState();
     const next = playEntry(queue, uid);
-    playerStore.setState({ queue: next });
+    playerStore.setState({ queue: next, positionMs: 0 });
+    this.publishSharedState('state');
     const entry = currentEntry(next);
-    if (entry != null) {
-      this.load(entry, { autoplay: true });
-    }
+    if (entry == null) return;
+    if (this.steersRemoteAudio()) return;
+    this.runWhenAudioOwned(() => this.load(entry, { autoplay: true }));
   }
 
   queueTrackNext(track: TrackMeta): void {
@@ -577,10 +646,12 @@ class PlayerController {
     playerStore.setState({ queue: next });
     if (removingCurrent) {
       this.clearAudioSource();
+      this.link.releaseAudio();
       playerStore.setState({ status: 'idle' });
       this.syncMediaSession(false);
     }
     this.persistSnapshot();
+    this.publishSharedState('state');
     this.syncPreload();
   }
 
@@ -593,8 +664,10 @@ class PlayerController {
     const next = clearQueue(playerStore.getState().queue);
     playerStore.setState({ queue: next, status: 'idle', positionMs: 0, durationMs: 0, error: null });
     this.clearAudioSource();
+    this.link.releaseAudio();
     this.syncMediaSession(false);
     this.persistSnapshot(true);
+    this.publishSharedState('state');
     this.syncPreload();
   }
 
@@ -634,17 +707,22 @@ class PlayerController {
   // Transport ---------------------------------------------------------------
 
   togglePlayPause(): void {
-    const { status, queue } = playerStore.getState();
+    const { status, queue, link } = playerStore.getState();
     if (queue.entries.length === 0) return;
     if (status === 'error') {
       this.retry();
       return;
     }
     if (status === 'playing') {
+      if (link.remoteAudio && !this.link.holdsAudio()) {
+        // The shared audio lives in another tab: pause it there.
+        this.link.sendPauseRequest();
+        return;
+      }
       this.ensureAudio().pause();
       return;
     }
-    this.playCurrent();
+    this.runWhenAudioOwned(() => this.playCurrent());
   }
 
   next(): void {
@@ -652,10 +730,11 @@ class PlayerController {
     if (queue.entries.length === 0) return;
     const next = skipNext(queue);
     if (next === queue) return;
-    playerStore.setState({ queue: next });
+    playerStore.setState({ queue: next, positionMs: 0 });
+    this.publishSharedState('state');
     const entry = currentEntry(next);
-    if (entry != null) {
-      this.load(entry, { autoplay: true });
+    if (entry != null && !this.steersRemoteAudio()) {
+      this.runWhenAudioOwned(() => this.load(entry, { autoplay: true }));
     }
     this.syncPreload();
   }
@@ -664,31 +743,56 @@ class PlayerController {
     const { queue, positionMs } = playerStore.getState();
     if (queue.entries.length === 0) return;
     const next = skipPrevious(queue, positionMs);
-    playerStore.setState({ queue: next });
+    if (next === queue) {
+      this.restartCurrentEntry();
+      return;
+    }
+    playerStore.setState({ queue: next, positionMs: 0 });
+    this.publishSharedState('state');
     const entry = currentEntry(next);
-    if (entry == null) {
-      this.syncPreload();
-      return;
+    if (entry != null && !this.steersRemoteAudio()) {
+      this.runWhenAudioOwned(() => this.load(entry, { autoplay: true }));
     }
-    if (entry.uid === this.loadedUid) {
-      // Replay of the current entry, or a boundary hold.
-      this.ensureAudio().currentTime = 0;
-      playerStore.setState({ positionMs: 0 });
-      if (playerStore.getState().status !== 'playing') this.playCurrent();
-      this.syncPreload();
-      return;
-    }
-    this.load(entry, { autoplay: true });
+    this.syncPreload();
+  }
+
+  // Replay of the current entry from the top. In linked mode the restart
+  // travels to whichever tab owns the audio.
+  private restartCurrentEntry(): void {
+    playerStore.setState({ positionMs: 0 });
+    this.publishSharedState('seek');
+    if (this.steersRemoteAudio()) return;
+    this.runWhenAudioOwned(() => {
+      const entry = currentEntry(playerStore.getState().queue);
+      if (entry == null) return;
+      if (entry.uid === this.loadedUid) {
+        const audio = this.ensureAudio();
+        audio.currentTime = 0;
+        if (playerStore.getState().status !== 'playing') this.playCurrent();
+      } else {
+        this.load(entry, { autoplay: true });
+      }
+    });
     this.syncPreload();
   }
 
   // Seeks resolve against the element's actual seekable ranges: a cold
   // converted stream cannot jump, a limited stream lands on the nearest
   // reachable boundary, and no seek ever publishes a position the element
-  // did not reach.
-  seekMs(ms: number): void {
+  // did not reach. A linked tab without the local element steers the
+  // shared position instead.
+  seekMs(ms: number, publish = true): void {
+    if (this.steersRemoteAudio()) {
+      this.steerSharedPosition(ms);
+      return;
+    }
     const audio = this.audio;
-    if (audio == null || !audio.getAttribute('src')) return;
+    if (audio == null || !audio.getAttribute('src')) {
+      // Without a loaded element only a coordinated tab can meaningfully
+      // move the shared position; an uncoordinated tab keeps the no-op.
+      if (this.link.canPublish()) this.steerSharedPosition(ms);
+      return;
+    }
     const durationMs = Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : Number.POSITIVE_INFINITY;
     this.pendingSeekMs = null;
     const target = resolveSeekTarget(readSeekableRanges(audio), ms, durationMs);
@@ -701,6 +805,16 @@ class PlayerController {
     audio.currentTime = target / 1000;
     playerStore.setState({ positionMs: Math.round(target) });
     this.persistSnapshot();
+    if (publish) this.publishSharedState('seek');
+  }
+
+  // Moves the shared position without a local element: the store reflects
+  // the intent and the message carries it to the tab that owns the audio.
+  private steerSharedPosition(ms: number): void {
+    const { durationMs } = playerStore.getState();
+    const bounded = durationMs > 0 ? Math.min(Math.max(ms, 0), durationMs) : Math.max(ms, 0);
+    playerStore.setState({ positionMs: bounded });
+    this.publishSharedState('seek');
   }
 
   // Applies a pending resume position when the element can actually reach
@@ -740,18 +854,23 @@ class PlayerController {
     const entry = currentEntry(playerStore.getState().queue);
     if (entry == null) return;
     const { positionMs } = playerStore.getState();
-    this.load(entry, { autoplay: true, resumeMs: positionMs, occurrence: 'continue' });
+    this.runWhenAudioOwned(() => {
+      this.load(entry, { autoplay: true, resumeMs: positionMs, occurrence: 'continue' });
+    });
   }
 
   // Session lifecycle -------------------------------------------------------
 
   // Restores the device-local snapshot for the account. Playback stays
-  // stopped: the listener explicitly starts it.
+  // stopped: the listener explicitly starts it. Discovery for same-account
+  // tabs starts here as well, so a fresh document learns whether another
+  // tab is already open before anything plays.
   restoreForAccount(accountId: string): void {
     this.accountId = accountId;
     const snapshot = loadSnapshot(accountId);
     if (snapshot == null) {
       this.resetUiState();
+      this.beginLinkSession(accountId);
       return;
     }
     const entry = snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
@@ -774,6 +893,287 @@ class PlayerController {
       this.load(entry, { autoplay: false, resumeMs: snapshot.positionMs });
     }
     this.syncPreload();
+    this.beginLinkSession(accountId);
+  }
+
+  // Cross-tab coordination --------------------------------------------------
+
+  // After a lost session rejoined the same account, coordination starts
+  // again without re-reading the device snapshot. A live session is left
+  // untouched.
+  restartLinkSession(accountId: string): void {
+    if (this.accountId !== accountId) return;
+    if (this.link.isActive()) return;
+    this.beginLinkSession(accountId);
+  }
+
+  private beginLinkSession(accountId: string): void {
+    playerStore.setState({ link: initialTabLinkState() });
+    this.lastProgressPublishAt = 0;
+    this.link.start(accountId, {
+      discoverySettled: (hasPeers) => this.handleLinkDiscovery(hasPeers),
+      peersChanged: (peers) => this.handleLinkPeers(peers),
+      selfStatus: (): LinkSelfStatus => this.linkSelfStatus(),
+      sharedStateChanged: (snapshot, positionMs, fromTabId, reason, playing) =>
+        this.applySharedState(snapshot, positionMs, fromTabId, reason, playing),
+      audioRequested: (requestId) => this.handleAudioRequested(requestId),
+      takeoverStopped: (transfer) => this.applyAudioTransfer(transfer),
+      pauseRequested: () => this.handleRemotePauseRequest(),
+    });
+  }
+
+  // Discovery settled. Without peers the tab keeps the shared player by
+  // default and never prompts; peers mean the document must choose.
+  private handleLinkDiscovery(hasPeers: boolean): void {
+    if (!hasPeers) {
+      this.link.chooseLinked();
+      this.setLinkState({ mode: 'linked', prompt: false });
+      return;
+    }
+    this.setLinkState({ mode: 'unresolved', prompt: true });
+  }
+
+  private handleLinkPeers(peers: PeerPlaybackSummary[]): void {
+    this.setLinkState({ peers, remoteAudio: peers.some((peer) => peer.playing) });
+  }
+
+  private linkSelfStatus(): LinkSelfStatus {
+    const { status, positionMs } = playerStore.getState();
+    return {
+      playing: status === 'playing' || status === 'buffering' || status === 'loading',
+      positionMs,
+      snapshot: this.snapshot(),
+    };
+  }
+
+  private setLinkState(patch: Partial<TabLinkUiState>): void {
+    const current = playerStore.getState().link;
+    playerStore.setState({
+      link: {
+        ...current,
+        ...patch,
+        // The link's primitive availability rides along so the prompt can
+        // state when peers are detectable but a safe handoff is impossible.
+        active: this.link.discoveryAvailable(),
+        safeHandoff: this.link.handoffAvailable(),
+      },
+    });
+  }
+
+  // The listener chose the shared player: adopt the linked group's freshest
+  // state and announce this tab. Joining never starts audio.
+  chooseSharedPlayback(): void {
+    if (this.link.mode() !== 'unresolved') return;
+    this.link.chooseLinked();
+    const adopted = this.link.latestSharedSnapshot();
+    if (adopted != null) {
+      this.mirrorSharedSnapshot(adopted.snapshot, adopted.positionMs);
+    }
+    this.setLinkState({ mode: 'linked', prompt: false });
+    // Joining mirrors the group's playing state: a peer already producing
+    // audio shows as playing elsewhere, never as silence here.
+    if (playerStore.getState().link.remoteAudio && !this.link.holdsAudio()) {
+      this.mirrorRemoteStatus(true);
+    }
+    this.publishSharedState('state');
+  }
+
+  // The listener chose independent playback: this tab stops receiving and
+  // publishing shared changes and keeps its own resume state out of the
+  // device snapshot other tabs restore from.
+  chooseSeparatePlayback(): void {
+    if (this.link.mode() !== 'unresolved') return;
+    this.link.chooseSeparate();
+    this.setLinkState({ mode: 'separate', prompt: false, remoteAudio: false });
+  }
+
+  // True while a linked peer actively produces the shared audio: transport
+  // gestures then steer that player instead of starting audio here.
+  private steersRemoteAudio(): boolean {
+    if (!this.link.canPublish() || this.link.holdsAudio()) return false;
+    return playerStore.getState().link.remoteAudio;
+  }
+
+  // Runs an audio-producing action with linked ownership. A follower first
+  // takes the audio over from the current owner; a timed-out or lost
+  // takeover leaves the tab quiet with a retry path. While the playback
+  // choice is pending the tab stays silent, so keyboard shortcuts behind
+  // the dialog never start audio; a solo tab before discovery settles has
+  // no prompt open and plays normally.
+  private runWhenAudioOwned(action: () => void): void {
+    if (this.link.mode() === 'unresolved' && playerStore.getState().link.prompt) return;
+    if (!this.link.requiresAudioOwnership() || this.link.holdsAudio()) {
+      action();
+      return;
+    }
+    this.setLinkState({ handoff: 'pending' });
+    void this.link.takeoverAudio().then((result) => {
+      if (!result.granted) {
+        this.setLinkState({ handoff: 'failed' });
+        const { status } = playerStore.getState();
+        if (status === 'loading' || status === 'buffering') {
+          playerStore.setState({ status: 'paused' });
+        }
+        return;
+      }
+      this.setLinkState({ handoff: 'idle' });
+      action();
+    });
+  }
+
+  // Publishing ---------------------------------------------------------------
+
+  // Publishes shared player state. A "state" reason carries topology and
+  // playing status with an informational position; a "seek" reason carries
+  // an authoritative position the audio owner must apply.
+  private publishSharedState(reason: 'state' | 'seek'): void {
+    if (!this.link.canPublish()) return;
+    const { positionMs, status } = playerStore.getState();
+    const playing = status === 'playing' || status === 'buffering' || status === 'loading';
+    this.link.publishMutation(this.snapshot(), positionMs, playing, reason);
+  }
+
+  private maybePublishSharedProgress(positionMs: number): void {
+    if (!this.link.canPublish() || !this.link.holdsAudio()) return;
+    const now = Date.now();
+    if (now - this.lastProgressPublishAt < PROGRESS_INTERVAL_MS) return;
+    this.lastProgressPublishAt = now;
+    const { status } = playerStore.getState();
+    const playing = status === 'playing' || status === 'buffering' || status === 'loading';
+    this.link.publishProgress(positionMs, playing);
+  }
+
+  // Element-driven link bookkeeping -------------------------------------------
+
+  // The element stopped producing audio: this tab no longer owns the shared
+  // audio and the group learns the paused position.
+  private onAudioPaused(): void {
+    if (!this.link.canPublish()) return;
+    this.link.releaseAudio();
+    this.publishSharedState('state');
+  }
+
+  // Shared state application --------------------------------------------------
+
+  private applySharedState(
+    snapshot: PlayerSnapshot | null,
+    positionMs: number,
+    _fromTabId: string,
+    reason: SharedStateReason,
+    playing: boolean,
+  ): void {
+    if (this.link.mode() !== 'linked') return;
+    if (reason === 'progress') {
+      if (this.link.holdsAudio()) return; // This tab is the position source.
+      playerStore.setState({ positionMs });
+      this.mirrorRemoteStatus(playing);
+      return;
+    }
+    if (snapshot == null) {
+      // The shared queue emptied elsewhere: mirror that everywhere.
+      playerStore.setState({ queue: emptyQueue(), status: 'idle', positionMs: 0, durationMs: 0, error: null });
+      if (this.link.holdsAudio()) {
+        this.clearAudioSource();
+        this.link.releaseAudio();
+      }
+      this.syncPreload();
+      return;
+    }
+    this.mirrorSharedSnapshot(snapshot, positionMs);
+    if (this.link.holdsAudio()) {
+      this.adaptAudioToShared(snapshot, positionMs, reason, playing);
+    } else {
+      this.mirrorRemoteStatus(playing);
+      this.syncPreload();
+    }
+  }
+
+  private mirrorSharedSnapshot(snapshot: PlayerSnapshot, positionMs: number): void {
+    const entry = snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
+    playerStore.setState({
+      queue: {
+        entries: snapshot.entries,
+        order: snapshot.order,
+        naturalOrder: snapshot.naturalOrder,
+        currentUid: entry?.uid ?? null,
+        repeat: snapshot.repeat,
+        shuffle: snapshot.shuffle,
+      },
+      positionMs,
+      durationMs: entry?.track.durationMs ?? 0,
+    });
+  }
+
+  private mirrorRemoteStatus(playing: boolean): void {
+    const { status } = playerStore.getState();
+    if (playing) {
+      if (status !== 'playing') playerStore.setState({ status: 'playing' });
+      return;
+    }
+    if (status === 'playing' || status === 'buffering' || status === 'loading') {
+      playerStore.setState({ status: 'paused' });
+    }
+  }
+
+  // The audio owner follows a shared change: a different current entry
+  // loads at the published position, and an explicit seek order moves the
+  // element. Informational positions never yank the live element back.
+  private adaptAudioToShared(snapshot: PlayerSnapshot, positionMs: number, reason: SharedStateReason, playing: boolean): void {
+    const entry = snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
+    if (entry == null) return;
+    if (this.loadedUid !== entry.uid) {
+      this.load(entry, { autoplay: playing, resumeMs: positionMs });
+      return;
+    }
+    if (reason !== 'seek') return;
+    const audio = this.audio;
+    if (audio == null || !audio.getAttribute('src')) return;
+    const elementMs = Math.round(audio.currentTime * 1000);
+    if (Math.abs(positionMs - elementMs) > SHARED_POSITION_TOLERANCE_MS) {
+      this.seekMs(positionMs, false);
+    }
+  }
+
+  // Handoff -------------------------------------------------------------------
+
+  // Another linked tab pressed Play: stop this tab's audio first, hand over
+  // the listening occurrence at the exact stop position, then confirm. The
+  // former owner is quiet before the new owner starts.
+  private handleAudioRequested(requestId: string): void {
+    const audio = this.audio;
+    const positionMs = audio != null && Number.isFinite(audio.currentTime)
+      ? Math.round(audio.currentTime * 1000)
+      : playerStore.getState().positionMs;
+    const occurrence = this.occurrence;
+    this.occurrence = null;
+    if (audio != null && !audio.paused) {
+      audio.pause();
+    }
+    this.link.releaseAudio();
+    this.link.respondAudioStopped(requestId, positionMs, occurrence, this.snapshot());
+  }
+
+  // The former owner confirmed its stop for this tab's takeover: mirror the
+  // stop position and continue the same listening occurrence, so one linked
+  // handoff never turns one listening occurrence into two qualified events.
+  private applyAudioTransfer(transfer: AudioTransfer): void {
+    if (this.link.mode() !== 'linked') return;
+    if (transfer.snapshot != null) {
+      this.mirrorSharedSnapshot(transfer.snapshot, transfer.positionMs);
+    } else {
+      playerStore.setState({ positionMs: transfer.positionMs });
+    }
+    const entry = currentEntry(playerStore.getState().queue);
+    if (transfer.occurrence != null && entry != null && entry.track.id === transfer.occurrence.trackId) {
+      this.occurrence = transfer.occurrence;
+    }
+  }
+
+  private handleRemotePauseRequest(): void {
+    const audio = this.audio;
+    if (this.link.holdsAudio() && audio != null && !audio.paused) {
+      audio.pause();
+    }
   }
 
   // Stops playback and wipes account-scoped client state on logout or an
@@ -781,6 +1181,10 @@ class PlayerController {
   // next sign-in starts clean. Undelivered play reports are dropped with the
   // account so one listener's listening can never be reported for another.
   resetForAccountChange(outgoingAccountId: string | null): void {
+    // Detach from the old account's group first: the audio lock is
+    // released and the peers stop hearing from this tab before its session
+    // state disappears.
+    this.link.stop();
     this.cancelPreload();
     if (this.audio != null) {
       this.audio.pause();
@@ -797,13 +1201,15 @@ class PlayerController {
 
   // An expired session stops playback but keeps the queue visible until the
   // listener signs back in with the same account. Buffered preload work
-  // stops with the session as well.
+  // stops with the session as well, and the old group no longer receives
+  // messages or owns the shared audio from this tab.
   handleSessionLost(): void {
+    this.link.stop();
     this.cancelPreload();
     if (this.audio != null && !this.audio.paused) {
       this.audio.pause();
     }
-    playerStore.setState({ status: 'paused' });
+    playerStore.setState({ status: 'paused', link: initialTabLinkState() });
   }
 
   // Resets to a clean player state while keeping the listener's chosen
@@ -838,6 +1244,9 @@ class PlayerController {
 
   persistSnapshot(force = false): void {
     if (this.accountId == null) return;
+    // A separate tab keeps its own resume state and must never overwrite
+    // the device snapshot the linked group restores from.
+    if (this.link.mode() === 'separate') return;
     const now = Date.now();
     if (!force && now - this.lastSaveAt < SAVE_INTERVAL_MS) return;
     this.lastSaveAt = now;
@@ -858,21 +1267,32 @@ class PlayerController {
   private syncMediaSession(playing: boolean): void {
     const { queue } = playerStore.getState();
     const entry = currentEntry(queue);
+    // A quiet linked follower leaves the operating-system controls to the
+    // tab that actually produces the shared audio, so one listening session
+    // never surfaces two media sessions for the account.
+    if (this.link.canPublish() && !this.link.holdsAudio()) {
+      syncMediaSession(undefined, null, false, this.mediaSessionHandlers());
+      return;
+    }
     const albumId = entry?.track.albumId;
     syncMediaSession(
       entry,
       albumId != null ? artworkUrl(albumId, 300) : null,
       playing,
-      {
-        play: () => this.togglePlayPause(),
-        pause: () => this.ensureAudio().pause(),
-        previous: () => this.previous(),
-        next: () => this.next(),
-        stop: () => this.clearQueue(),
-        seekTo: (ms) => this.seekMs(ms),
-        seekBy: (deltaMs) => this.nudgeSeconds(deltaMs / 1000),
-      },
+      this.mediaSessionHandlers(),
     );
+  }
+
+  private mediaSessionHandlers() {
+    return {
+      play: () => this.togglePlayPause(),
+      pause: () => this.ensureAudio().pause(),
+      previous: () => this.previous(),
+      next: () => this.next(),
+      stop: () => this.clearQueue(),
+      seekTo: (ms: number) => this.seekMs(ms),
+      seekBy: (deltaMs: number) => this.nudgeSeconds(deltaMs / 1000),
+    };
   }
 
   notifyPositionForMediaSession(): void {
@@ -893,5 +1313,7 @@ function readSeekableRanges(element: HTMLAudioElement): SeekableRange[] {
   }
   return ranges;
 }
+
+export { PlayerController };
 
 export const player = new PlayerController();
