@@ -242,6 +242,26 @@ body {
   cursor: not-allowed;
 }
 
+/* Shared control tooltip: portaled with fixed placement so overflow and
+ * scroll regions never clip it, and pointer-transparent so it never blocks
+ * the control it names. It appears without motion, so reduced-motion
+ * settings need no special case. */
+.tooltip-bubble {
+  position: fixed;
+  z-index: 60;
+  max-width: 16rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  text-align: center;
+  box-shadow: 0 4px 14px var(--shadow);
+  pointer-events: none;
+}
+
 .field-label {
   display: block;
   font-size: 0.8rem;
