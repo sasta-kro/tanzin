@@ -2,10 +2,17 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
-import { playlistDetailQuery, searchQuery } from '../api/queries';
+import { playlistDetailQuery, playlistListQuery, searchQuery } from '../api/queries';
 import { player } from '../player/controller';
 import { trackFromApi } from '../player/queue';
-import { usePlaylistEdits, type PlaylistEditOutcome } from '../library/playlists';
+import {
+  usePlaylistEdits,
+  usePlaylistOrganization,
+  type PlaylistEditOutcome,
+  type PlaylistOrganizationOutcome,
+} from '../library/playlists';
+import { foldTag, parentChoices } from '../library/organization';
+import type { PlaylistDetail } from '../api';
 import { Artwork } from '../components/Artwork';
 import { TrackList } from '../components/TrackList';
 import { EmptyState, ErrorState, SectionHeader, SkeletonRows } from '../components/states';
@@ -14,10 +21,12 @@ import {
   ChevronUpIcon,
   PencilIcon,
   PlayIcon,
+  PlaylistIcon,
   PlusIcon,
   RemoveIcon,
   SearchIcon,
   ShuffleIcon,
+  TagIcon,
   TrashIcon,
 } from '../components/icons';
 
@@ -113,15 +122,224 @@ function EditOutcomeBanner({
   );
 }
 
+// Tag rows of one draft: the chips with their remove action and the add
+// field, bounded to the contract limits so the server never has to reject
+// a client-composed list.
+function TagEditorRows({
+  tags,
+  onChange,
+  disabled,
+}: {
+  tags: string[];
+  onChange: (tags: string[]) => void;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const [input, setInput] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const addTag = () => {
+    const trimmed = input.trim();
+    if (trimmed.length === 0) return;
+    if (tags.some((tag) => foldTag(tag) === foldTag(trimmed))) {
+      setError(t('playlist.tagDuplicate'));
+      return;
+    }
+    if (tags.length >= 16) {
+      setError(t('playlist.tagLimitReached'));
+      return;
+    }
+    setError(null);
+    setInput('');
+    onChange([...tags, trimmed]);
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2" data-testid="playlist-tags">
+        {tags.length === 0 ? <span className="text-xs text-paper-faint">{t('playlist.noTags')}</span> : null}
+        {tags.map((tag) => (
+          <span
+            key={foldTag(tag)}
+            className="flex items-center gap-1.5 rounded-full bg-white/5 px-3 py-1 text-xs text-paper"
+          >
+            {tag}
+            <button
+              type="button"
+              className="icon-btn h-4 w-4 text-paper-faint hover:text-clay-400"
+              aria-label={t('playlist.removeTagAria', { tag })}
+              disabled={disabled}
+              onClick={() => onChange(tags.filter((current) => foldTag(current) !== foldTag(tag)))}
+            >
+              <RemoveIcon size={10} />
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        <input
+          className="field-input flex-1"
+          data-testid="playlist-tag-input"
+          placeholder={t('playlist.newTag')}
+          aria-label={t('playlist.newTag')}
+          value={input}
+          maxLength={40}
+          disabled={disabled}
+          onChange={(event) => {
+            setInput(event.target.value);
+            setError(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') addTag();
+          }}
+        />
+        <button
+          type="button"
+          className="btn btn-ghost shrink-0 px-3 text-xs"
+          data-testid="playlist-tag-add"
+          disabled={disabled || input.trim().length === 0}
+          onClick={addTag}
+        >
+          <PlusIcon size={13} />
+          {t('common.add')}
+        </button>
+      </div>
+      {error != null ? (
+        <p className="text-xs text-clay-400" role="status">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+// The organization editor: choose the parent (or the Library root) and edit
+// the tag list. The parent picker offers every playlist except this one and
+// its own descendants, so a choice made here can never request a cycle; the
+// server still guards concurrent moves and answers 409 on a lost race.
+function OrganizationPanel({ playlist, onDone }: { playlist: PlaylistDetail; onDone: () => void }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const list = useQuery(playlistListQuery());
+  const organize = usePlaylistOrganization(playlist.id);
+  const [parentDraft, setParentDraft] = useState<string>(playlist.parentId ?? '');
+  const [tagDraft, setTagDraft] = useState<string[]>(playlist.tags ?? []);
+  const [failure, setFailure] = useState<{ ok: false; conflict: boolean; message: string } | null>(null);
+
+  const choices = parentChoices(list.data ?? [], playlist.id);
+
+  const submit = () => {
+    if (organize.isPending) return;
+    setFailure(null);
+    void organize
+      .mutateAsync({ parent: parentDraft.length > 0 ? parentDraft : null, tags: tagDraft })
+      .then((outcome: PlaylistOrganizationOutcome) => {
+        if (outcome.ok) {
+          onDone();
+        } else {
+          setFailure(outcome);
+        }
+      })
+      .catch(() => {
+        setFailure({ ok: false, conflict: false, message: t('errors.playlistOrganizationFailed') });
+      });
+  };
+
+  return (
+    <div className="panel space-y-5 p-4" data-testid="playlist-organization">
+      <div className="space-y-2">
+        <label className="block text-xs font-semibold uppercase tracking-wide text-paper-faint" htmlFor="playlist-parent">
+          {t('playlist.parent')}
+        </label>
+        <select
+          id="playlist-parent"
+          className="field-input"
+          data-testid="playlist-parent-select"
+          value={parentDraft}
+          disabled={organize.isPending}
+          onChange={(event) => setParentDraft(event.target.value)}
+        >
+          <option value="">{t('playlist.libraryRoot')}</option>
+          {choices.map((choice) => (
+            <option key={choice.id} value={choice.id}>
+              {choice.name}
+            </option>
+          ))}
+        </select>
+        <p className="text-xs text-paper-faint">{t('playlist.parentHint')}</p>
+      </div>
+      <div className="space-y-2">
+        <span className="block text-xs font-semibold uppercase tracking-wide text-paper-faint">
+          {t('playlist.tagsLabel')}
+        </span>
+        <TagEditorRows tags={tagDraft} onChange={setTagDraft} disabled={organize.isPending} />
+      </div>
+      {failure != null ? (
+        <div className="flex flex-col items-start gap-2" role="status" data-testid="playlist-organization-error">
+          <p className="text-sm text-paper-dim">{failure.message}</p>
+          {failure.conflict ? (
+            <button
+              type="button"
+              className="btn btn-ghost px-3 py-1 text-xs"
+              onClick={() => {
+                setFailure(null);
+                void queryClient.invalidateQueries({ queryKey: playlistDetailQuery(playlist.id).queryKey });
+                void queryClient.invalidateQueries({ queryKey: playlistListQuery().queryKey });
+              }}
+            >
+              {t('playlist.reloadOrder')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="flex gap-2">
+        <button type="button" className="btn btn-brass px-4 text-xs" data-testid="playlist-organization-save" disabled={organize.isPending} onClick={submit}>
+          {organize.isPending ? t('common.loading') : t('common.save')}
+        </button>
+        <button type="button" className="btn btn-ghost px-4 text-xs" disabled={organize.isPending} onClick={onDone}>
+          {t('common.cancel')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Sub-playlists nested under this one, one compact navigable row each.
+function SubPlaylistRows({ subplaylists }: { subplaylists: NonNullable<PlaylistDetail['children']> }) {
+  const { t } = useTranslation();
+  return (
+    <ul className="space-y-1" data-testid="playlist-subplaylists">
+      {subplaylists.map((child) => (
+        <li key={child.id}>
+          <Link
+            to="/playlists/$playlistId"
+            params={{ playlistId: child.id }}
+            className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-sm text-paper-dim transition hover:bg-white/5 hover:text-paper"
+          >
+            <PlaylistIcon size={13} className="self-center text-paper-faint" />
+            <span className="truncate font-medium">{child.name}</span>
+            <span className="text-xs text-paper-faint">{t('playlist.tracks', { count: child.trackCount })}</span>
+            {(child.tags ?? []).length > 0 ? (
+              <span className="text-xs text-paper-faint">{child.tags?.join(', ')}</span>
+            ) : null}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function PlaylistPage({ playlistId }: { playlistId: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const detail = useQuery(playlistDetailQuery(playlistId));
+  const list = useQuery(playlistListQuery());
   const { rename, setTracks, remove } = usePlaylistEdits(playlistId);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [showAdd, setShowAdd] = useState(false);
+  const [showOrganize, setShowOrganize] = useState(false);
   const [lastFailure, setLastFailure] = useState<{ ok: false; conflict: boolean; message: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -235,6 +453,9 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
   const playlist = detail.data;
   const metas = playlist.tracks.map(trackFromApi);
   const busy = rename.isPending || setTracks.isPending || remove.isPending;
+  const parentName = playlist.parentId != null
+    ? (list.data ?? []).find((entry) => entry.id === playlist.parentId)?.name
+    : undefined;
 
   return (
     <div className="space-y-8">
@@ -279,6 +500,34 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
           <p className="mt-2 text-sm text-paper-dim" data-testid="playlist-count">
             {t('playlist.tracks', { count: playlist.trackCount })}
           </p>
+          {parentName != null || playlist.parentId != null ? (
+            <p className="mt-1 text-xs text-paper-faint" data-testid="playlist-parent">
+              {parentName != null ? (
+                <>
+                  {t('playlist.nestedUnder')}{' '}
+                  <Link
+                    to="/playlists/$playlistId"
+                    params={{ playlistId: playlist.parentId ?? '' }}
+                    className="hover:text-brass-300 hover:underline"
+                  >
+                    {parentName}
+                  </Link>
+                </>
+              ) : (
+                t('playlist.nestedUnderMissing')
+              )}
+            </p>
+          ) : null}
+          {(playlist.tags ?? []).length > 0 ? (
+            <p className="mt-3 flex flex-wrap gap-2" data-testid="playlist-tag-list">
+              {(playlist.tags ?? []).map((tag) => (
+                <span key={foldTag(tag)} className="flex items-center gap-1 rounded-full bg-white/5 px-3 py-1 text-xs text-paper-dim">
+                  <TagIcon size={11} className="text-brass-300" />
+                  {tag}
+                </span>
+              ))}
+            </p>
+          ) : null}
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3 sm:justify-start">
             <button
               type="button"
@@ -320,6 +569,17 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
             </button>
             <button
               type="button"
+              className="icon-btn"
+              data-testid="playlist-organize"
+              aria-label={t('playlist.organizeAria', { name: playlist.name })}
+              title={t('playlist.organize')}
+              disabled={busy}
+              onClick={() => setShowOrganize((value) => !value)}
+            >
+              <TagIcon size={16} />
+            </button>
+            <button
+              type="button"
               className="icon-btn text-clay-400"
               data-testid="playlist-delete"
               aria-label={t('playlist.deleteAria', { name: playlist.name })}
@@ -340,6 +600,10 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
           void queryClient.invalidateQueries({ queryKey: playlistDetailQuery(playlistId).queryKey });
         }}
       />
+
+      {showOrganize ? (
+        <OrganizationPanel playlist={playlist} onDone={() => setShowOrganize(false)} />
+      ) : null}
 
       {deleting ? (
         <div className="panel px-4 py-3 text-sm text-paper-dim" role="status">
@@ -409,6 +673,15 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
               </>
             )}
           />
+        )}
+      </section>
+
+      <section aria-labelledby="playlist-children-heading">
+        <SectionHeader title={t('playlist.subplaylists')} id="playlist-children-heading" />
+        {(playlist.children ?? []).length === 0 ? (
+          <EmptyState title={t('playlist.noSubplaylists')} hint={t('playlist.noSubplaylistsHint')} />
+        ) : (
+          <SubPlaylistRows subplaylists={playlist.children ?? []} />
         )}
       </section>
 

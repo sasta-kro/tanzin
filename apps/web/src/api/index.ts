@@ -4,6 +4,7 @@
 
 import { client } from './client/client.gen';
 import {
+  filterPlaylistsByTag as filterPlaylistsByTagSdk,
   getAlbum as getAlbumSdk,
   getArtist as getArtistSdk,
   getMe as getMeSdk,
@@ -15,6 +16,8 @@ import {
   listMyHistory as listMyHistorySdk,
   listPlaylists as listPlaylistsSdk,
   search as searchSdk,
+  updatePlaylistOrganization as updatePlaylistOrganizationSdk,
+  type FilterPlaylistsByTagData,
   type GetAlbumData,
   type GetArtistData,
   type GetMeData,
@@ -27,6 +30,7 @@ import {
   type ListPlaylistsData,
   type Options,
   type SearchData,
+  type UpdatePlaylistOrganizationData,
 } from './client';
 
 // The app is always served from the API origin; relative URLs keep the
@@ -114,6 +118,16 @@ export function listLikedTracks(options?: WithSignal<Options<ListLikedTracksData
 
 export function listMyHistory(options?: WithSignal<Options<ListMyHistoryData, false>>) {
   return listMyHistorySdk<false>(options as Options<ListMyHistoryData, false>);
+}
+
+// The parent assignment and tag list travel together: omitting parent
+// places the playlist at the Library root.
+export function updatePlaylistOrganization(options: WithSignal<Options<UpdatePlaylistOrganizationData, false>>) {
+  return updatePlaylistOrganizationSdk<false>(options as Options<UpdatePlaylistOrganizationData, false>);
+}
+
+export function filterPlaylistsByTag(options: WithSignal<Options<FilterPlaylistsByTagData, false>>) {
+  return filterPlaylistsByTagSdk<false>(options as Options<FilterPlaylistsByTagData, false>);
 }
 
 export * from './client';

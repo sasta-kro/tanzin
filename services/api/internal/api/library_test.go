@@ -261,6 +261,7 @@ func libraryHandler(t *testing.T, stub *subsonicStub, historyStore HistoryStore)
 		media:         newMediaProxy(stub.navClient, cfg, testLogger()),
 		artwork:       newArtworkProxy(stub.navClient, cfg, testLogger()),
 		history:       historyStore,
+		meta:          newStubPlaylistMeta(),
 		playlistEdits: newPlaylistEditLocks(),
 		logger:        testLogger(),
 	}
@@ -304,6 +305,11 @@ func serveLibraryRoute(h *Handler, rec *httptest.ResponseRecorder, r *http.Reque
 	case strings.HasPrefix(path, "/api/v1/playlists/") && strings.HasSuffix(path, "/tracks") && r.Method == http.MethodPut:
 		id := genapiOpaquePlaylist(strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/playlists/"), "/tracks"))
 		h.SetPlaylistTracks(rec, r, id)
+	case strings.HasPrefix(path, "/api/v1/playlists/") && strings.HasSuffix(path, "/organization") && r.Method == http.MethodPut:
+		id := genapiOpaquePlaylist(strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/playlists/"), "/organization"))
+		h.UpdatePlaylistOrganization(rec, r, id)
+	case path == "/api/v1/playlists/tag-filter" && r.Method == http.MethodPost:
+		h.FilterPlaylistsByTag(rec, r)
 	case strings.HasPrefix(path, "/api/v1/playlists/") && r.Method == http.MethodGet:
 		h.GetPlaylist(rec, r, genapiOpaquePlaylist(strings.TrimPrefix(path, "/api/v1/playlists/")))
 	case strings.HasPrefix(path, "/api/v1/playlists/") && r.Method == http.MethodPatch:

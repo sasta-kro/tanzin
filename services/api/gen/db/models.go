@@ -35,6 +35,21 @@ type PlayEvent struct {
 	CreatedAt       time.Time
 }
 
+type PlaylistMetadatum struct {
+	UserID           string
+	PlaylistID       string
+	ParentPlaylistID *string
+	UpdatedAt        time.Time
+}
+
+type PlaylistTag struct {
+	UserID     string
+	PlaylistID string
+	Tag        string
+	TagFolded  string
+	CreatedAt  time.Time
+}
+
 type Session struct {
 	ID        string
 	UserID    string

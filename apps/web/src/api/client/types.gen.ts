@@ -291,6 +291,20 @@ export type PlaylistSummary = {
     trackCount: number;
     revision: Revision;
     updatedAt: string;
+    /**
+     * Opaque identifier of the playlist this one is nested under, or
+     * null at the Library root. A parent that no longer exists for the
+     * account is reported as null, so surviving children stay
+     * reachable.
+     *
+     */
+    parentId?: string;
+    /**
+     * Custom tags of this playlist with the listener's stored
+     * spelling. Tags never flow from parent to child.
+     *
+     */
+    tags?: Array<string>;
 };
 
 export type PlaylistList = {
@@ -307,6 +321,21 @@ export type PlaylistDetail = {
      * Entries in play order; repeated tracks stay distinct entries.
      */
     tracks: Array<Track>;
+    /**
+     * Opaque identifier of the playlist this one is nested under, or
+     * null at the Library root. A parent that no longer exists for the
+     * account is reported as null.
+     *
+     */
+    parentId?: string;
+    /**
+     * Custom tags of this playlist with the stored spelling.
+     */
+    tags?: Array<string>;
+    /**
+     * Direct sub-playlists of this one, in library order.
+     */
+    children?: Array<PlaylistSummary>;
 };
 
 export type PlaylistCreateRequest = {
@@ -328,6 +357,79 @@ export type PlaylistTracksRequest = {
      */
     trackIds: Array<OpaqueId>;
     revision: Revision;
+};
+
+/**
+ * The complete replacement organization state of one playlist. Tags are
+ * trimmed, matched case-insensitively after folding, and bounded in
+ * length and count; within one request the first spelling of a tag that
+ * folds the same way is the one stored.
+ *
+ */
+export type PlaylistOrganizationRequest = {
+    /**
+     * Opaque playlist identifier of the new parent. Null or omitted
+     * places the playlist at the Library root. A parent equal to the
+     * playlist itself, one of its descendants, a foreign playlist or an
+     * unknown identifier is rejected without any state change.
+     *
+     */
+    parent?: string;
+    /**
+     * The complete new tag list. An empty array removes every tag.
+     * Repeated spellings that fold the same way collapse to the first.
+     *
+     */
+    tags: Array<string>;
+};
+
+export type PlaylistTagFilterRequest = {
+    /**
+     * Selected tag labels, matched case-insensitively.
+     */
+    tags: Array<string>;
+    /**
+     * any selects playlists carrying at least one selected label; all
+     * selects playlists carrying every selected label.
+     *
+     */
+    match?: 'any' | 'all';
+};
+
+export type PlaylistTagFilterResult = {
+    /**
+     * The match mode this result was resolved with.
+     */
+    match: 'any' | 'all';
+    /**
+     * The normalized selected labels this result was resolved with.
+     */
+    tags: Array<string>;
+    /**
+     * Matching playlists in library order, most recently changed first.
+     */
+    playlists: Array<PlaylistSummary>;
+    /**
+     * The combined entries of the matching playlists in walk order,
+     * keeping the first occurrence of a track that appears in more
+     * than one matching playlist.
+     *
+     */
+    tracks: Array<Track>;
+    /**
+     * Number of combined tracks after deduplication, never above the
+     * limit. truncated reports that the selection held more.
+     *
+     */
+    trackCount: number;
+    /**
+     * The explicit bound applied to the combined track list.
+     */
+    limit: number;
+    /**
+     * True when the combined list exceeded the limit and was cut.
+     */
+    truncated: boolean;
 };
 
 export type LikeList = {
@@ -1121,6 +1223,101 @@ export type SetPlaylistTracksResponses = {
 };
 
 export type SetPlaylistTracksResponse = SetPlaylistTracksResponses[keyof SetPlaylistTracksResponses];
+
+export type UpdatePlaylistOrganizationData = {
+    body: PlaylistOrganizationRequest;
+    path: {
+        /**
+         * Opaque Tanzin playlist identifier obtained from the playlist endpoints.
+         */
+        id: OpaqueId;
+    };
+    query?: never;
+    url: '/api/v1/playlists/{id}/organization';
+};
+
+export type UpdatePlaylistOrganizationErrors = {
+    /**
+     * Malformed or invalid request
+     */
+    400: Problem;
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Request from an origin outside the configured origins, or with no Origin header
+     */
+    403: Problem;
+    /**
+     * Unknown, malformed or foreign playlist identifier
+     */
+    404: Problem;
+    /**
+     * The organization changed concurrently; reload and retry
+     */
+    409: Problem;
+    /**
+     * Request body is not declared as application/json
+     */
+    415: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type UpdatePlaylistOrganizationError = UpdatePlaylistOrganizationErrors[keyof UpdatePlaylistOrganizationErrors];
+
+export type UpdatePlaylistOrganizationResponses = {
+    /**
+     * Organization replaced
+     */
+    200: PlaylistDetail;
+};
+
+export type UpdatePlaylistOrganizationResponse = UpdatePlaylistOrganizationResponses[keyof UpdatePlaylistOrganizationResponses];
+
+export type FilterPlaylistsByTagData = {
+    body: PlaylistTagFilterRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/playlists/tag-filter';
+};
+
+export type FilterPlaylistsByTagErrors = {
+    /**
+     * Malformed or invalid request
+     */
+    400: Problem;
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Request from an origin outside the configured origins, or with no Origin header
+     */
+    403: Problem;
+    /**
+     * Request body is not declared as application/json
+     */
+    415: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type FilterPlaylistsByTagError = FilterPlaylistsByTagErrors[keyof FilterPlaylistsByTagErrors];
+
+export type FilterPlaylistsByTagResponses = {
+    /**
+     * Matching playlists and their combined tracks
+     */
+    200: PlaylistTagFilterResult;
+};
+
+export type FilterPlaylistsByTagResponse = FilterPlaylistsByTagResponses[keyof FilterPlaylistsByTagResponses];
 
 export type RedeemInvitationData = {
     body: InvitationRedeemRequest;

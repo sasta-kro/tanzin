@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
@@ -9,11 +9,21 @@ import {
   likedTracksQuery,
   meQuery,
   playlistListQuery,
+  playlistTagFilterQuery,
 } from '../api/queries';
 import { useCreatePlaylist } from '../library/playlists';
+import {
+  buildPlaylistTree,
+  collectTagChoices,
+  foldTag,
+  type PlaylistBranch,
+} from '../library/organization';
+import { player } from '../player/controller';
+import { trackFromApi } from '../player/queue';
 import { AlbumCard, ArtistCard, PlaylistCard } from '../components/cards';
-import { EmptyState, ErrorState, SectionHeader, SkeletonGrid } from '../components/states';
-import { HistoryIcon, HeartIcon, ShieldIcon } from '../components/icons';
+import { EmptyState, ErrorState, SectionHeader, SkeletonGrid, SkeletonRows } from '../components/states';
+import { HistoryIcon, HeartIcon, PlayIcon, ShieldIcon, ShuffleIcon, TagIcon } from '../components/icons';
+import type { PlaylistSummary } from '../api/client/types.gen';
 
 // Load more fetches the next bounded page in place; the button disappears
 // once the catalog reports a short page.
@@ -135,6 +145,206 @@ function NewPlaylistControl() {
   );
 }
 
+// Nested sub-playlists under one root card: compact navigable rows, each
+// able to carry its own nested group one level deeper.
+function NestedPlaylistRows({ branches, depth }: { branches: PlaylistBranch[]; depth: number }) {
+  const { t } = useTranslation();
+  return (
+    <ul className="space-y-1" data-testid={depth === 0 ? 'playlist-children' : undefined}>
+      {branches.map((branch) => (
+        <li key={branch.playlist.id}>
+          <Link
+            to="/playlists/$playlistId"
+            params={{ playlistId: branch.playlist.id }}
+            className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-sm text-paper-dim transition hover:bg-white/5 hover:text-paper"
+          >
+            <span className="truncate font-medium">{branch.playlist.name}</span>
+            <span className="text-xs text-paper-faint">
+              {t('playlist.tracks', { count: branch.playlist.trackCount })}
+            </span>
+            {(branch.playlist.tags ?? []).length > 0 ? (
+              <span className="text-xs text-paper-faint">{branch.playlist.tags?.join(', ')}</span>
+            ) : null}
+          </Link>
+          {branch.children.length > 0 ? (
+            <div className="ml-4 border-l border-white/10 pl-2">
+              <NestedPlaylistRows branches={branch.children} depth={depth + 1} />
+            </div>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// The playlist grid renders one cell per root playlist, with that group's
+// nested playlists listed under the card.
+function PlaylistHierarchy({ playlists }: { playlists: PlaylistSummary[] }) {
+  const tree = useMemo(() => buildPlaylistTree(playlists), [playlists]);
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+      {tree.roots.map((branch) => (
+        <div key={branch.playlist.id} className="flex flex-col gap-3">
+          <PlaylistCard playlist={branch.playlist} />
+          {branch.children.length > 0 ? <NestedPlaylistRows branches={branch.children} depth={0} /> : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Tag selection over the listener's actual library with explicit combined
+// playback. The server resolves the selection, so Play and Shuffle use the
+// same walk order, deduplication and reported bound as the contract.
+function PlaylistTagFilter({ playlists }: { playlists: PlaylistSummary[] }) {
+  const { t } = useTranslation();
+  const choices = useMemo(() => collectTagChoices(playlists), [playlists]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [matchMode, setMatchMode] = useState<'any' | 'all'>('any');
+  const selection = useQuery({ ...playlistTagFilterQuery(selected, matchMode), enabled: selected.length > 0 });
+
+  if (choices.length === 0) return null;
+
+  const toggleTag = (label: string) => {
+    const folded = foldTag(label);
+    setSelected((current) =>
+      current.some((chosen) => foldTag(chosen) === folded)
+        ? current.filter((chosen) => foldTag(chosen) !== folded)
+        : [...current, label],
+    );
+  };
+
+  const selectionActive = selected.length > 0;
+  const combined = selection.data?.tracks ?? [];
+  const playCombined = () => {
+    if (combined.length === 0 || selection.isFetching) return;
+    player.playTrackList(combined.map(trackFromApi), 0);
+  };
+  const shuffleCombined = () => {
+    if (combined.length === 0 || selection.isFetching) return;
+    player.playTrackList(combined.map(trackFromApi), 0);
+    player.toggleShuffle();
+  };
+
+  return (
+    <section className="panel p-4" aria-labelledby="tag-filter-heading" data-testid="playlist-tag-filter">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="tag-filter-heading" className="flex items-center gap-2 text-sm font-semibold text-paper">
+          <TagIcon size={15} className="text-brass-300" />
+          {t('libraryPage.tagFilter')}
+        </h3>
+        <fieldset className="flex items-center gap-3 text-xs text-paper-dim">
+          <legend className="sr-only">{t('libraryPage.tagFilterMatch')}</legend>
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input
+              type="radio"
+              name="tag-match"
+              value="any"
+              checked={matchMode === 'any'}
+              onChange={() => setMatchMode('any')}
+            />
+            {t('libraryPage.matchAny')}
+          </label>
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input
+              type="radio"
+              name="tag-match"
+              value="all"
+              checked={matchMode === 'all'}
+              onChange={() => setMatchMode('all')}
+            />
+            {t('libraryPage.matchAll')}
+          </label>
+        </fieldset>
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2" data-testid="tag-filter-choices">
+        {choices.map((label) => {
+          const pressed = selected.some((chosen) => foldTag(chosen) === foldTag(label));
+          return (
+            <button
+              key={label}
+              type="button"
+              className={pressed ? 'btn btn-brass px-3 py-1 text-xs' : 'btn btn-ghost px-3 py-1 text-xs'}
+              aria-pressed={pressed}
+              data-testid={`tag-filter-choice-${label}`}
+              onClick={() => toggleTag(label)}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {selectionActive ? (
+        selection.isPending ? (
+          <div className="mt-4">
+            <SkeletonRows count={2} />
+          </div>
+        ) : selection.isError ? (
+          <div className="mt-4">
+            <ErrorState message={selection.error.message} onRetry={() => void selection.refetch()} />
+          </div>
+        ) : selection.data == null || selection.data.playlists.length === 0 ? (
+          <p className="mt-4 text-xs text-paper-faint" data-testid="tag-filter-empty">
+            {t('libraryPage.tagFilterNoMatches')}
+          </p>
+        ) : (
+          <div className="mt-4 space-y-3" data-testid="tag-filter-result">
+            <p className="text-xs text-paper-dim">
+              {t('libraryPage.matchedPlaylists', { count: selection.data.playlists.length })}
+              <span className="ml-2 text-paper-faint">
+                {t('libraryPage.combinedTracks', { count: selection.data.trackCount })}
+              </span>
+            </p>
+            <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-paper-faint">
+              {selection.data.playlists.map((playlist) => (
+                <Link
+                  key={playlist.id}
+                  to="/playlists/$playlistId"
+                  params={{ playlistId: playlist.id }}
+                  className="hover:text-brass-300 hover:underline"
+                >
+                  {playlist.name}
+                </Link>
+              ))}
+            </p>
+            {selection.data.truncated ? (
+              <p className="text-xs text-clay-400" role="status" data-testid="tag-filter-truncated">
+                {t('libraryPage.tagFilterTruncated', { limit: selection.data.limit })}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                className="btn btn-brass"
+                data-testid="tag-filter-play"
+                disabled={combined.length === 0 || selection.isFetching}
+                onClick={playCombined}
+              >
+                <PlayIcon size={16} />
+                {t('common.play')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                data-testid="tag-filter-shuffle"
+                disabled={combined.length === 0 || selection.isFetching}
+                onClick={shuffleCombined}
+              >
+                <ShuffleIcon size={16} />
+                {t('common.shuffle')}
+              </button>
+            </div>
+          </div>
+        )
+      ) : (
+        <p className="mt-4 text-xs text-paper-faint">{t('libraryPage.tagFilterHint')}</p>
+      )}
+    </section>
+  );
+}
+
 export function LibraryPage() {
   const { t } = useTranslation();
   const albumPages = useInfiniteQuery(albumPagesQuery('alphabetical'));
@@ -169,6 +379,8 @@ export function LibraryPage() {
 
       <QuickAccessCards historyLabel={historyLabel} likedCount={liked.data ?? null} />
 
+      <PlaylistTagFilter playlists={playlistRows} />
+
       <section aria-labelledby="playlists-heading">
         <SectionHeader title={t('libraryPage.playlists')} id="playlists-heading" />
         <NewPlaylistControl />
@@ -182,11 +394,7 @@ export function LibraryPage() {
             hint={t('libraryPage.noPlaylistsHint')}
           />
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-            {playlistRows.map((playlist) => (
-              <PlaylistCard key={playlist.id} playlist={playlist} />
-            ))}
-          </div>
+          <PlaylistHierarchy playlists={playlistRows} />
         )}
       </section>
 

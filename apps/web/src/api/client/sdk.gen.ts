@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateAccountData, CreateAccountErrors, CreateAccountResponses, CreatePlaylistData, CreatePlaylistErrors, CreatePlaylistResponses, DeletePlaylistData, DeletePlaylistErrors, DeletePlaylistResponses, DisableAccountData, DisableAccountErrors, DisableAccountResponses, EnableAccountData, EnableAccountErrors, EnableAccountResponses, GetAccountData, GetAccountErrors, GetAccountResponses, GetAlbumData, GetAlbumErrors, GetAlbumResponses, GetArtistData, GetArtistErrors, GetArtistResponses, GetArtworkData, GetArtworkErrors, GetArtworkResponses, GetMeData, GetMeErrors, GetMeResponses, GetPlaylistData, GetPlaylistErrors, GetPlaylistResponses, GetTrackData, GetTrackErrors, GetTrackLyricsData, GetTrackLyricsErrors, GetTrackLyricsResponses, GetTrackMediaData, GetTrackMediaErrors, GetTrackMediaInfoData, GetTrackMediaInfoErrors, GetTrackMediaInfoResponses, GetTrackMediaResponses, GetTrackResponses, IssueInvitationData, IssueInvitationErrors, IssueInvitationResponses, LikeTrackData, LikeTrackErrors, LikeTrackResponses, ListAccountsData, ListAccountsErrors, ListAccountSessionsData, ListAccountSessionsErrors, ListAccountSessionsResponses, ListAccountsResponses, ListAlbumsData, ListAlbumsErrors, ListAlbumsResponses, ListArtistsData, ListArtistsErrors, ListArtistsResponses, ListInvitationsData, ListInvitationsErrors, ListInvitationsResponses, ListLikedTracksData, ListLikedTracksErrors, ListLikedTracksResponses, ListMyHistoryData, ListMyHistoryErrors, ListMyHistoryResponses, ListMySessionsData, ListMySessionsErrors, ListMySessionsResponses, ListPlaylistsData, ListPlaylistsErrors, ListPlaylistsResponses, LoginData, LoginErrors, LoginResponses, LogoutData, LogoutErrors, LogoutResponses, RecordPlaybackEventData, RecordPlaybackEventErrors, RecordPlaybackEventResponses, RedeemInvitationData, RedeemInvitationErrors, RedeemInvitationResponses, RenamePlaylistData, RenamePlaylistErrors, RenamePlaylistResponses, ReportPlaybackTelemetryData, ReportPlaybackTelemetryErrors, ReportPlaybackTelemetryResponses, RevokeAccountSessionData, RevokeAccountSessionErrors, RevokeAccountSessionResponses, RevokeInvitationData, RevokeInvitationErrors, RevokeInvitationResponses, RevokeMySessionData, RevokeMySessionErrors, RevokeMySessionResponses, RotateAccountCredentialData, RotateAccountCredentialErrors, RotateAccountCredentialResponses, SearchData, SearchErrors, SearchResponses, SetPlaylistTracksData, SetPlaylistTracksErrors, SetPlaylistTracksResponses, UnlikeTrackData, UnlikeTrackErrors, UnlikeTrackResponses } from './types.gen';
+import type { CreateAccountData, CreateAccountErrors, CreateAccountResponses, CreatePlaylistData, CreatePlaylistErrors, CreatePlaylistResponses, DeletePlaylistData, DeletePlaylistErrors, DeletePlaylistResponses, DisableAccountData, DisableAccountErrors, DisableAccountResponses, EnableAccountData, EnableAccountErrors, EnableAccountResponses, FilterPlaylistsByTagData, FilterPlaylistsByTagErrors, FilterPlaylistsByTagResponses, GetAccountData, GetAccountErrors, GetAccountResponses, GetAlbumData, GetAlbumErrors, GetAlbumResponses, GetArtistData, GetArtistErrors, GetArtistResponses, GetArtworkData, GetArtworkErrors, GetArtworkResponses, GetMeData, GetMeErrors, GetMeResponses, GetPlaylistData, GetPlaylistErrors, GetPlaylistResponses, GetTrackData, GetTrackErrors, GetTrackLyricsData, GetTrackLyricsErrors, GetTrackLyricsResponses, GetTrackMediaData, GetTrackMediaErrors, GetTrackMediaInfoData, GetTrackMediaInfoErrors, GetTrackMediaInfoResponses, GetTrackMediaResponses, GetTrackResponses, IssueInvitationData, IssueInvitationErrors, IssueInvitationResponses, LikeTrackData, LikeTrackErrors, LikeTrackResponses, ListAccountsData, ListAccountsErrors, ListAccountSessionsData, ListAccountSessionsErrors, ListAccountSessionsResponses, ListAccountsResponses, ListAlbumsData, ListAlbumsErrors, ListAlbumsResponses, ListArtistsData, ListArtistsErrors, ListArtistsResponses, ListInvitationsData, ListInvitationsErrors, ListInvitationsResponses, ListLikedTracksData, ListLikedTracksErrors, ListLikedTracksResponses, ListMyHistoryData, ListMyHistoryErrors, ListMyHistoryResponses, ListMySessionsData, ListMySessionsErrors, ListMySessionsResponses, ListPlaylistsData, ListPlaylistsErrors, ListPlaylistsResponses, LoginData, LoginErrors, LoginResponses, LogoutData, LogoutErrors, LogoutResponses, RecordPlaybackEventData, RecordPlaybackEventErrors, RecordPlaybackEventResponses, RedeemInvitationData, RedeemInvitationErrors, RedeemInvitationResponses, RenamePlaylistData, RenamePlaylistErrors, RenamePlaylistResponses, ReportPlaybackTelemetryData, ReportPlaybackTelemetryErrors, ReportPlaybackTelemetryResponses, RevokeAccountSessionData, RevokeAccountSessionErrors, RevokeAccountSessionResponses, RevokeInvitationData, RevokeInvitationErrors, RevokeInvitationResponses, RevokeMySessionData, RevokeMySessionErrors, RevokeMySessionResponses, RotateAccountCredentialData, RotateAccountCredentialErrors, RotateAccountCredentialResponses, SearchData, SearchErrors, SearchResponses, SetPlaylistTracksData, SetPlaylistTracksErrors, SetPlaylistTracksResponses, UnlikeTrackData, UnlikeTrackErrors, UnlikeTrackResponses, UpdatePlaylistOrganizationData, UpdatePlaylistOrganizationErrors, UpdatePlaylistOrganizationResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -251,6 +251,59 @@ export const renamePlaylist = <ThrowOnError extends boolean = false>(options: Op
  */
 export const setPlaylistTracks = <ThrowOnError extends boolean = false>(options: Options<SetPlaylistTracksData, ThrowOnError>): RequestResult<SetPlaylistTracksResponses, SetPlaylistTracksErrors, ThrowOnError> => (options.client ?? client).put<SetPlaylistTracksResponses, SetPlaylistTracksErrors, ThrowOnError>({
     url: '/api/v1/playlists/{id}/tracks',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Replace the parent assignment and tags of a private playlist
+ *
+ * Requires a request whose Origin matches the configured origins and a
+ * JSON body. Replaces the whole organization state of the playlist: the
+ * parent assignment and the complete tag list. A null parent places the
+ * playlist at the Library root. Organization edits do not carry the
+ * engine revision because they never touch engine-owned state; the
+ * metadata transaction serializes concurrent parent moves, so a move
+ * that would close a cycle is rejected without any state change and a
+ * move that raced another move on the same playlists either follows it
+ * or is told to retry with 409. Both playlist identifiers are validated
+ * against the mapped owner through the engine before any metadata is
+ * written, so a foreign or deleted parent fails with 404 exactly like
+ * an unknown playlist. The response is the current playlist detail,
+ * including the effective parent, the stored tags and the direct
+ * sub-playlists.
+ *
+ */
+export const updatePlaylistOrganization = <ThrowOnError extends boolean = false>(options: Options<UpdatePlaylistOrganizationData, ThrowOnError>): RequestResult<UpdatePlaylistOrganizationResponses, UpdatePlaylistOrganizationErrors, ThrowOnError> => (options.client ?? client).put<UpdatePlaylistOrganizationResponses, UpdatePlaylistOrganizationErrors, ThrowOnError>({
+    url: '/api/v1/playlists/{id}/organization',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Resolve the playlists and combined tracks of a tag selection
+ *
+ * Requires a request whose Origin matches the configured origins and a
+ * JSON body. Selects the account's playlists whose tags match the given
+ * labels, matching case-insensitively, either any or all of them. The
+ * response lists the matching playlists in library order together with
+ * the combined track list for playback: each matching playlist's
+ * entries in order, keeping the first occurrence of a track that
+ * appears in more than one matching playlist. Saved playlists keep
+ * their duplicates; only the combined selection deduplicates. The
+ * combined list is bounded by an explicit limit reported in the
+ * response; a selection whose combination exceeds it is truncated and
+ * flagged instead of silently dropping tracks.
+ *
+ */
+export const filterPlaylistsByTag = <ThrowOnError extends boolean = false>(options: Options<FilterPlaylistsByTagData, ThrowOnError>): RequestResult<FilterPlaylistsByTagResponses, FilterPlaylistsByTagErrors, ThrowOnError> => (options.client ?? client).post<FilterPlaylistsByTagResponses, FilterPlaylistsByTagErrors, ThrowOnError>({
+    url: '/api/v1/playlists/tag-filter',
     ...options,
     headers: {
         'Content-Type': 'application/json',

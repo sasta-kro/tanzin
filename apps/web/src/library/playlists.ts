@@ -4,6 +4,7 @@ import {
   deletePlaylist,
   renamePlaylist,
   setPlaylistTracks,
+  updatePlaylistOrganization,
   type PlaylistDetail,
 } from '../api';
 import { apiErrorMessage, meQuery, playlistDetailQuery, playlistListQuery } from '../api/queries';
@@ -88,4 +89,48 @@ export function usePlaylistEdits(playlistId: string) {
   });
 
   return { rename, setTracks, remove, queryClient };
+}
+
+// Organization edits carry no engine revision: they never touch engine
+// state, and the server serializes concurrent parent moves itself. A 409
+// means a concurrent move won, so the caller reloads and may reapply.
+export type PlaylistOrganizationOutcome =
+  | { ok: true; detail: PlaylistDetail }
+  | { ok: false; conflict: boolean; message: string };
+
+export function usePlaylistOrganization(playlistId: string) {
+  const queryClient = useQueryClient();
+  const writeBack = (detail: PlaylistDetail) => {
+    queryClient.setQueryData(playlistDetailQuery(playlistId).queryKey, detail);
+    void queryClient.invalidateQueries({ queryKey: playlistListQuery().queryKey });
+  };
+
+  return useMutation({
+    mutationFn: async ({
+      parent,
+      tags,
+    }: {
+      parent: string | null;
+      tags: string[];
+    }): Promise<PlaylistOrganizationOutcome> => {
+      const account = queryClient.getQueryData(meQuery().queryKey)?.id;
+      const { data, error, response } = await updatePlaylistOrganization({
+        path: { id: playlistId },
+        body: { ...(parent != null ? { parent } : {}), tags },
+      });
+      if (response?.status === 409) {
+        return { ok: false, conflict: true, message: i18n.t('errors.playlistOrganizationConflict') };
+      }
+      if (error != null) {
+        return { ok: false, conflict: false, message: apiErrorMessage(error) };
+      }
+      if (data == null) {
+        return { ok: false, conflict: false, message: i18n.t('errors.playlistNoReturn') };
+      }
+      if (account != null && account === queryClient.getQueryData(meQuery().queryKey)?.id) {
+        writeBack(data);
+      }
+      return { ok: true, detail: data };
+    },
+  });
 }

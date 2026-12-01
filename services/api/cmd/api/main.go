@@ -25,6 +25,7 @@ import (
 	"tanzin/api/internal/httpx"
 	"tanzin/api/internal/navidrome"
 	"tanzin/api/internal/observe"
+	"tanzin/api/internal/playlistmeta"
 )
 
 // serviceVersion is overridden at build time with -ldflags -X on release
@@ -103,7 +104,8 @@ func run() error {
 	store := auth.NewStore(pool, cfg.SessionTTL)
 	accountStore := accounts.NewStore(pool, store, auth.NewToken)
 	historyStore := history.NewStore(pool)
-	handler := api.NewHandler(cfg, store, accountStore, nav, nav, pool, historyStore, metrics, logger)
+	metaStore := playlistmeta.NewStore(pool)
+	handler := api.NewHandler(cfg, store, accountStore, nav, nav, pool, historyStore, metaStore, metrics, logger)
 	mw := &httpx.Middleware{Logger: logger, Metrics: metrics, TrustedProxyCIDRs: cfg.TrustedProxyCIDRs}
 	server := &http.Server{
 		Addr: cfg.ListenAddr,

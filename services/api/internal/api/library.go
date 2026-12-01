@@ -119,27 +119,34 @@ func toAPIPlaylistDetail(detail navidrome.PlaylistEntries) genapi.PlaylistDetail
 	}
 }
 
-// ListPlaylists implements GET /api/v1/playlists.
+// ListPlaylists implements GET /api/v1/playlists. Summaries carry the
+// account's organization metadata: the effective parent and the stored
+// tags. A parent that no longer resolves to an owned playlist reads as the
+// Library root.
 func (h *Handler) ListPlaylists(w http.ResponseWriter, r *http.Request) {
 	session, ok := h.requireSession(w, r)
 	if !ok {
 		return
 	}
-	playlists, err := h.nav.Playlists(r.Context(), session.Username)
+	owned, err := h.ownedPlaylistSummaries(r.Context(), session.Username)
 	if err != nil {
 		h.writePlaylistUpstreamFailure(w, r, err)
 		return
 	}
-	owned := make([]genapi.PlaylistSummary, 0, len(playlists))
-	for _, playlist := range playlists {
-		// The engine filters foreign playlists already; the owner comparison
-		// keeps Tanzin's authorization explicit.
-		if playlist.Owner != session.Username {
-			continue
-		}
-		owned = append(owned, toAPIPlaylistSummary(playlist))
+	org, err := h.loadPlaylistOrganization(r.Context(), session.UserID)
+	if err != nil {
+		h.writeOrganizationReadFailure(w, r, err)
+		return
 	}
-	writeJSON(w, http.StatusOK, genapi.PlaylistList{Playlists: owned})
+	known := make(map[string]bool, len(owned))
+	for _, playlist := range owned {
+		known[playlist.ID] = true
+	}
+	summaries := make([]genapi.PlaylistSummary, 0, len(owned))
+	for _, playlist := range owned {
+		summaries = append(summaries, toAPIPlaylistSummaryWithOrganization(playlist, org, known))
+	}
+	writeJSON(w, http.StatusOK, genapi.PlaylistList{Playlists: summaries})
 }
 
 // CreatePlaylist implements POST /api/v1/playlists.
@@ -169,7 +176,14 @@ func (h *Handler) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusCreated, toAPIPlaylistDetail(detail))
+	// A new playlist has no organization metadata: root, no tags, no
+	// sub-playlists.
+	enriched := toAPIPlaylistDetail(detail)
+	tags := []string{}
+	enriched.Tags = &tags
+	children := []genapi.PlaylistSummary{}
+	enriched.Children = &children
+	writeJSON(w, http.StatusCreated, enriched)
 }
 
 // ownedPlaylist loads one playlist, applies the mapped-owner authorization
@@ -216,7 +230,9 @@ func requireObservedRevision(w http.ResponseWriter, r *http.Request, revision ge
 	return true
 }
 
-// GetPlaylist implements GET /api/v1/playlists/{id}.
+// GetPlaylist implements GET /api/v1/playlists/{id}. The detail carries
+// the effective parent, the stored tags and the direct sub-playlists in
+// library order.
 func (h *Handler) GetPlaylist(w http.ResponseWriter, r *http.Request, id genapi.OpaquePlaylistId) {
 	session, ok := h.requireSession(w, r)
 	if !ok {
@@ -226,7 +242,11 @@ func (h *Handler) GetPlaylist(w http.ResponseWriter, r *http.Request, id genapi.
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, toAPIPlaylistDetail(detail))
+	enriched, ok := h.playlistDetailWithOrganization(w, r, session, detail)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, enriched)
 }
 
 // RenamePlaylist implements PATCH /api/v1/playlists/{id}. The ownership
@@ -275,7 +295,11 @@ func (h *Handler) RenamePlaylist(w http.ResponseWriter, r *http.Request, id gena
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, toAPIPlaylistDetail(updated))
+	enriched, ok := h.playlistDetailWithOrganization(w, r, session, updated)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, enriched)
 }
 
 // SetPlaylistTracks implements PUT /api/v1/playlists/{id}/tracks. The edit
@@ -362,7 +386,11 @@ func (h *Handler) SetPlaylistTracks(w http.ResponseWriter, r *http.Request, id g
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, toAPIPlaylistDetail(updated))
+	enriched, ok := h.playlistDetailWithOrganization(w, r, session, updated)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, enriched)
 }
 
 // DeletePlaylist implements DELETE /api/v1/playlists/{id}. Deletion takes
@@ -390,6 +418,13 @@ func (h *Handler) DeletePlaylist(w http.ResponseWriter, r *http.Request, id gena
 	if err := h.nav.DeletePlaylist(r.Context(), session.Username, detail.ID); err != nil {
 		h.writePlaylistUpstreamFailure(w, r, err)
 		return
+	}
+	// The engine delete is authoritative. The metadata cleanup lands its
+	// direct children back at the root; a failure here is logged and left
+	// benign, because reads already fall back to the root for parents that
+	// no longer resolve.
+	if err := h.meta.Delete(r.Context(), session.UserID, detail.ID); err != nil {
+		h.logger.WarnContext(r.Context(), "playlist metadata cleanup after delete failed", slog.Any("error", err))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

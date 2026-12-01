@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Tanzin API
-  version: 1.0.0-inc06
+  version: 1.0.0-inc11
   description: |
-    Tanzin private music service API, increment 06 scope.
+    Tanzin private music service API, increment 11 scope.
 
     Authentication uses an opaque session cookie issued by POST /api/v1/auth/login.
     Error responses use RFC 9457 Problem Details (application/problem+json).
@@ -46,6 +46,18 @@ info:
     that mapped owner; playlists and likes of other accounts are invisible
     and fail like unknown resources. Play history is Tanzin-owned state in
     PostgreSQL and never touches the engine.
+
+    Playlist organization. Nesting and tags are Tanzin-owned metadata in
+    PostgreSQL, keyed to the account and to the engine playlist identifier.
+    The engine keeps owning names, entries, ownership and revisions, so a
+    playlist renamed, edited or duplicated in the engine keeps its parent
+    assignment and tags, and a playlist without metadata sits at the Library
+    root with zero tags. A playlist belongs to at most one parent of the
+    same account; cycles, self-parenting and foreign or unknown parents are
+    rejected, and concurrent parent moves are serialized so two plausible
+    moves cannot produce a cycle. Tags match case-insensitively while the
+    stored spelling stays visible, do not flow from parent to child, and are
+    independently assignable per playlist.
 
     Play events. A listening occurrence is one playback session of one queue
     entry. The client generates an occurrence identifier per occurrence and
@@ -570,6 +582,99 @@ paths:
           $ref: '#/components/responses/PlaylistNotFound'
         '409':
           $ref: '#/components/responses/PlaylistConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/playlists/{id}/organization:
+    put:
+      operationId: updatePlaylistOrganization
+      tags: [playlists]
+      summary: Replace the parent assignment and tags of a private playlist
+      description: |
+        Requires a request whose Origin matches the configured origins and a
+        JSON body. Replaces the whole organization state of the playlist: the
+        parent assignment and the complete tag list. A null parent places the
+        playlist at the Library root. Organization edits do not carry the
+        engine revision because they never touch engine-owned state; the
+        metadata transaction serializes concurrent parent moves, so a move
+        that would close a cycle is rejected without any state change and a
+        move that raced another move on the same playlists either follows it
+        or is told to retry with 409. Both playlist identifiers are validated
+        against the mapped owner through the engine before any metadata is
+        written, so a foreign or deleted parent fails with 404 exactly like
+        an unknown playlist. The response is the current playlist detail,
+        including the effective parent, the stored tags and the direct
+        sub-playlists.
+      parameters:
+        - $ref: '#/components/parameters/OpaquePlaylistId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaylistOrganizationRequest'
+      responses:
+        '200':
+          description: Organization replaced
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistDetail'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
+        '404':
+          $ref: '#/components/responses/PlaylistNotFound'
+        '409':
+          description: The organization changed concurrently; reload and retry
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/playlists/tag-filter:
+    post:
+      operationId: filterPlaylistsByTag
+      tags: [playlists]
+      summary: Resolve the playlists and combined tracks of a tag selection
+      description: |
+        Requires a request whose Origin matches the configured origins and a
+        JSON body. Selects the account's playlists whose tags match the given
+        labels, matching case-insensitively, either any or all of them. The
+        response lists the matching playlists in library order together with
+        the combined track list for playback: each matching playlist's
+        entries in order, keeping the first occurrence of a track that
+        appears in more than one matching playlist. Saved playlists keep
+        their duplicates; only the combined selection deduplicates. The
+        combined list is bounded by an explicit limit reported in the
+        response; a selection whose combination exceeds it is truncated and
+        flagged instead of silently dropping tracks.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaylistTagFilterRequest'
+      responses:
+        '200':
+          description: Matching playlists and their combined tracks
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistTagFilterResult'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/OriginRejected'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '502':
@@ -1828,6 +1933,23 @@ components:
         updatedAt:
           type: string
           format: date-time
+        parentId:
+          type: string
+          nullable: true
+          description: |
+            Opaque identifier of the playlist this one is nested under, or
+            null at the Library root. A parent that no longer exists for the
+            account is reported as null, so surviving children stay
+            reachable.
+        tags:
+          type: array
+          description: |
+            Custom tags of this playlist with the listener's stored
+            spelling. Tags never flow from parent to child.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
     PlaylistList:
       type: object
       required: [playlists]
@@ -1856,6 +1978,25 @@ components:
           description: Entries in play order; repeated tracks stay distinct entries.
           items:
             $ref: '#/components/schemas/Track'
+        parentId:
+          type: string
+          nullable: true
+          description: |
+            Opaque identifier of the playlist this one is nested under, or
+            null at the Library root. A parent that no longer exists for the
+            account is reported as null.
+        tags:
+          type: array
+          description: Custom tags of this playlist with the stored spelling.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+        children:
+          type: array
+          description: Direct sub-playlists of this one, in library order.
+          items:
+            $ref: '#/components/schemas/PlaylistSummary'
     PlaylistCreateRequest:
       type: object
       required: [name]
@@ -1893,6 +2034,93 @@ components:
         revision:
           $ref: '#/components/schemas/Revision'
       additionalProperties: false
+    PlaylistOrganizationRequest:
+      type: object
+      required: [tags]
+      description: |
+        The complete replacement organization state of one playlist. Tags are
+        trimmed, matched case-insensitively after folding, and bounded in
+        length and count; within one request the first spelling of a tag that
+        folds the same way is the one stored.
+      properties:
+        parent:
+          type: string
+          nullable: true
+          description: |
+            Opaque playlist identifier of the new parent. Null or omitted
+            places the playlist at the Library root. A parent equal to the
+            playlist itself, one of its descendants, a foreign playlist or an
+            unknown identifier is rejected without any state change.
+          maxLength: 512
+        tags:
+          type: array
+          description: |
+            The complete new tag list. An empty array removes every tag.
+            Repeated spellings that fold the same way collapse to the first.
+          maxItems: 16
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+      additionalProperties: false
+    PlaylistTagFilterRequest:
+      type: object
+      required: [tags]
+      properties:
+        tags:
+          type: array
+          description: Selected tag labels, matched case-insensitively.
+          minItems: 1
+          maxItems: 16
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+        match:
+          type: string
+          enum: [any, all]
+          default: any
+          description: |
+            any selects playlists carrying at least one selected label; all
+            selects playlists carrying every selected label.
+      additionalProperties: false
+    PlaylistTagFilterResult:
+      type: object
+      required: [match, tags, playlists, tracks, trackCount, limit, truncated]
+      properties:
+        match:
+          type: string
+          enum: [any, all]
+          description: The match mode this result was resolved with.
+        tags:
+          type: array
+          description: The normalized selected labels this result was resolved with.
+          items:
+            type: string
+        playlists:
+          type: array
+          description: Matching playlists in library order, most recently changed first.
+          items:
+            $ref: '#/components/schemas/PlaylistSummary'
+        tracks:
+          type: array
+          description: |
+            The combined entries of the matching playlists in walk order,
+            keeping the first occurrence of a track that appears in more
+            than one matching playlist.
+          items:
+            $ref: '#/components/schemas/Track'
+        trackCount:
+          type: integer
+          description: |
+            Number of combined tracks after deduplication, never above the
+            limit. truncated reports that the selection held more.
+        limit:
+          type: integer
+          description: The explicit bound applied to the combined track list.
+        truncated:
+          type: boolean
+          description: True when the combined list exceeded the limit and was cut.
     LikeList:
       type: object
       required: [tracks]

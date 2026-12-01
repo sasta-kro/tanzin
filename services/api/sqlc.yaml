@@ -11,3 +11,7 @@ sql:
         overrides:
           - db_type: "timestamptz"
             go_type: "time.Time"
+          - column: "playlist_metadata.parent_playlist_id"
+            go_type:
+              type: "string"
+              pointer: true

@@ -254,6 +254,15 @@ export function PlaylistIcon({ size, className }: IconProps) {
   );
 }
 
+export function TagIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M4 5h7l9 9-7 7-9-9V5Z" />
+      <circle cx="8.2" cy="9.2" r="1.2" />
+    </svg>
+  );
+}
+
 export function ShieldIcon({ size, className }: IconProps) {
   return (
     <svg {...base(size, className)}>

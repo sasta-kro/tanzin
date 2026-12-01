@@ -19,6 +19,7 @@ import (
 	"tanzin/api/internal/media"
 	"tanzin/api/internal/navidrome"
 	"tanzin/api/internal/observe"
+	"tanzin/api/internal/playlistmeta"
 	"tanzin/api/internal/problem"
 	"tanzin/api/internal/ratelimit"
 )
@@ -66,6 +67,15 @@ type HistoryStore interface {
 	List(ctx context.Context, userID string, limit, offset int) ([]history.Event, error)
 }
 
+// PlaylistMetaStore is the persistence boundary for per-account playlist
+// organization metadata (parent assignments and tags), implemented by the
+// playlistmeta package on PostgreSQL.
+type PlaylistMetaStore interface {
+	SetOrganization(ctx context.Context, userID, playlistID string, parentID *string, tags []playlistmeta.Tag) error
+	Metadata(ctx context.Context, userID string) (map[string]playlistmeta.Meta, error)
+	Delete(ctx context.Context, userID, playlistID string) error
+}
+
 // Handler implements the generated Tanzin API ServerInterface.
 type Handler struct {
 	cfg     config.Config
@@ -82,6 +92,9 @@ type Handler struct {
 	media         *mediaProxy
 	artwork       *mediaProxy
 	history       HistoryStore
+	// meta stores the per-account playlist organization (parents and tags)
+	// in Tanzin PostgreSQL.
+	meta PlaylistMetaStore
 	// conversions bounds live on-demand audio conversions globally. The
 	// pinned engine enforces no concurrency limit of its own.
 	conversions *media.ConversionLimiter
@@ -108,7 +121,7 @@ type ReadinessChecker interface {
 	Ping(ctx context.Context) error
 }
 
-func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, checker CredentialChecker, nav *navidrome.Client, db ReadinessChecker, historyStore HistoryStore, metrics *observe.Metrics, logger *slog.Logger) *Handler {
+func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, checker CredentialChecker, nav *navidrome.Client, db ReadinessChecker, historyStore HistoryStore, metaStore PlaylistMetaStore, metrics *observe.Metrics, logger *slog.Logger) *Handler {
 	conversions := media.NewConversionLimiter(cfg.MaxConcurrentConversions)
 	metrics.RegisterConversionGauges(
 		func() float64 { return float64(conversions.Active()) },
@@ -129,6 +142,7 @@ func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, check
 		artwork:          newArtworkProxy(nav, cfg, logger),
 		conversions:      conversions,
 		history:          historyStore,
+		meta:             metaStore,
 		playlistEdits:    newPlaylistEditLocks(),
 		metrics:          metrics,
 		logger:           logger,

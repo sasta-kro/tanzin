@@ -203,6 +203,42 @@ func (e PlaybackTelemetryReportErrorsCategory) Valid() bool {
 	}
 }
 
+// Defines values for PlaylistTagFilterRequestMatch.
+const (
+	PlaylistTagFilterRequestMatchAll PlaylistTagFilterRequestMatch = "all"
+	PlaylistTagFilterRequestMatchAny PlaylistTagFilterRequestMatch = "any"
+)
+
+// Valid indicates whether the value is a known member of the PlaylistTagFilterRequestMatch enum.
+func (e PlaylistTagFilterRequestMatch) Valid() bool {
+	switch e {
+	case PlaylistTagFilterRequestMatchAll:
+		return true
+	case PlaylistTagFilterRequestMatchAny:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PlaylistTagFilterResultMatch.
+const (
+	PlaylistTagFilterResultMatchAll PlaylistTagFilterResultMatch = "all"
+	PlaylistTagFilterResultMatchAny PlaylistTagFilterResultMatch = "any"
+)
+
+// Valid indicates whether the value is a known member of the PlaylistTagFilterResultMatch enum.
+func (e PlaylistTagFilterResultMatch) Valid() bool {
+	switch e {
+	case PlaylistTagFilterResultMatchAll:
+		return true
+	case PlaylistTagFilterResultMatchAny:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for QualityMode.
 const (
 	Datasaver QualityMode = "datasaver"
@@ -577,9 +613,17 @@ type PlaylistCreateRequest struct {
 
 // PlaylistDetail defines model for PlaylistDetail.
 type PlaylistDetail struct {
+	// Children Direct sub-playlists of this one, in library order.
+	Children *[]PlaylistSummary `json:"children,omitempty"`
+
 	// Id Opaque Tanzin resource identifier.
 	Id   OpaqueId `json:"id"`
 	Name string   `json:"name"`
+
+	// ParentId Opaque identifier of the playlist this one is nested under, or
+	// null at the Library root. A parent that no longer exists for the
+	// account is reported as null.
+	ParentId *string `json:"parentId,omitempty"`
 
 	// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
 	// the engine's per-playlist change marker, which advances with
@@ -588,8 +632,11 @@ type PlaylistDetail struct {
 	// an edit whose revision no longer matches the current state is
 	// refused with 409 instead of silently overwriting a newer order.
 	// Treat it as an opaque value.
-	Revision   Revision `json:"revision"`
-	TrackCount int      `json:"trackCount"`
+	Revision Revision `json:"revision"`
+
+	// Tags Custom tags of this playlist with the stored spelling.
+	Tags       *[]string `json:"tags,omitempty"`
+	TrackCount int       `json:"trackCount"`
 
 	// Tracks Entries in play order; repeated tracks stay distinct entries.
 	Tracks    []Track   `json:"tracks"`
@@ -599,6 +646,22 @@ type PlaylistDetail struct {
 // PlaylistList defines model for PlaylistList.
 type PlaylistList struct {
 	Playlists []PlaylistSummary `json:"playlists"`
+}
+
+// PlaylistOrganizationRequest The complete replacement organization state of one playlist. Tags are
+// trimmed, matched case-insensitively after folding, and bounded in
+// length and count; within one request the first spelling of a tag that
+// folds the same way is the one stored.
+type PlaylistOrganizationRequest struct {
+	// Parent Opaque playlist identifier of the new parent. Null or omitted
+	// places the playlist at the Library root. A parent equal to the
+	// playlist itself, one of its descendants, a foreign playlist or an
+	// unknown identifier is rejected without any state change.
+	Parent *string `json:"parent,omitempty"`
+
+	// Tags The complete new tag list. An empty array removes every tag.
+	// Repeated spellings that fold the same way collapse to the first.
+	Tags []string `json:"tags"`
 }
 
 // PlaylistRenameRequest defines model for PlaylistRenameRequest.
@@ -621,6 +684,12 @@ type PlaylistSummary struct {
 	Id   OpaqueId `json:"id"`
 	Name string   `json:"name"`
 
+	// ParentId Opaque identifier of the playlist this one is nested under, or
+	// null at the Library root. A parent that no longer exists for the
+	// account is reported as null, so surviving children stay
+	// reachable.
+	ParentId *string `json:"parentId,omitempty"`
+
 	// Revision Opaque state token of a playlist. Tanzin derives it as a digest of
 	// the engine's per-playlist change marker, which advances with
 	// nanosecond precision on every mutation. Callers echo the revision
@@ -630,10 +699,57 @@ type PlaylistSummary struct {
 	// Treat it as an opaque value.
 	Revision Revision `json:"revision"`
 
+	// Tags Custom tags of this playlist with the listener's stored
+	// spelling. Tags never flow from parent to child.
+	Tags *[]string `json:"tags,omitempty"`
+
 	// TrackCount Number of entries including repeated occurrences.
 	TrackCount int       `json:"trackCount"`
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
+
+// PlaylistTagFilterRequest defines model for PlaylistTagFilterRequest.
+type PlaylistTagFilterRequest struct {
+	// Match any selects playlists carrying at least one selected label; all
+	// selects playlists carrying every selected label.
+	Match *PlaylistTagFilterRequestMatch `json:"match,omitempty"`
+
+	// Tags Selected tag labels, matched case-insensitively.
+	Tags []string `json:"tags"`
+}
+
+// PlaylistTagFilterRequestMatch any selects playlists carrying at least one selected label; all
+// selects playlists carrying every selected label.
+type PlaylistTagFilterRequestMatch string
+
+// PlaylistTagFilterResult defines model for PlaylistTagFilterResult.
+type PlaylistTagFilterResult struct {
+	// Limit The explicit bound applied to the combined track list.
+	Limit int `json:"limit"`
+
+	// Match The match mode this result was resolved with.
+	Match PlaylistTagFilterResultMatch `json:"match"`
+
+	// Playlists Matching playlists in library order, most recently changed first.
+	Playlists []PlaylistSummary `json:"playlists"`
+
+	// Tags The normalized selected labels this result was resolved with.
+	Tags []string `json:"tags"`
+
+	// TrackCount Number of combined tracks after deduplication, before the limit.
+	TrackCount int `json:"trackCount"`
+
+	// Tracks The combined entries of the matching playlists in walk order,
+	// keeping the first occurrence of a track that appears in more
+	// than one matching playlist.
+	Tracks []Track `json:"tracks"`
+
+	// Truncated True when the combined list exceeded the limit and was cut.
+	Truncated bool `json:"truncated"`
+}
+
+// PlaylistTagFilterResultMatch The match mode this result was resolved with.
+type PlaylistTagFilterResultMatch string
 
 // PlaylistTracksRequest defines model for PlaylistTracksRequest.
 type PlaylistTracksRequest struct {
@@ -895,8 +1011,14 @@ type RecordPlaybackEventJSONRequestBody = PlaybackEventRequest
 // CreatePlaylistJSONRequestBody defines body for CreatePlaylist for application/json ContentType.
 type CreatePlaylistJSONRequestBody = PlaylistCreateRequest
 
+// FilterPlaylistsByTagJSONRequestBody defines body for FilterPlaylistsByTag for application/json ContentType.
+type FilterPlaylistsByTagJSONRequestBody = PlaylistTagFilterRequest
+
 // RenamePlaylistJSONRequestBody defines body for RenamePlaylist for application/json ContentType.
 type RenamePlaylistJSONRequestBody = PlaylistRenameRequest
+
+// UpdatePlaylistOrganizationJSONRequestBody defines body for UpdatePlaylistOrganization for application/json ContentType.
+type UpdatePlaylistOrganizationJSONRequestBody = PlaylistOrganizationRequest
 
 // SetPlaylistTracksJSONRequestBody defines body for SetPlaylistTracks for application/json ContentType.
 type SetPlaylistTracksJSONRequestBody = PlaylistTracksRequest
@@ -996,6 +1118,9 @@ type ServerInterface interface {
 	// CreatePlaylist Create a private playlist
 	// (POST /api/v1/playlists)
 	CreatePlaylist(w http.ResponseWriter, r *http.Request)
+	// FilterPlaylistsByTag Resolve the playlists and combined tracks of a tag selection
+	// (POST /api/v1/playlists/tag-filter)
+	FilterPlaylistsByTag(w http.ResponseWriter, r *http.Request)
 	// DeletePlaylist Delete a private playlist
 	// (DELETE /api/v1/playlists/{id})
 	DeletePlaylist(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId)
@@ -1005,6 +1130,9 @@ type ServerInterface interface {
 	// RenamePlaylist Rename a private playlist
 	// (PATCH /api/v1/playlists/{id})
 	RenamePlaylist(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId)
+	// UpdatePlaylistOrganization Replace the parent assignment and tags of a private playlist
+	// (PUT /api/v1/playlists/{id}/organization)
+	UpdatePlaylistOrganization(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId)
 	// SetPlaylistTracks Replace the ordered entries of a private playlist
 	// (PUT /api/v1/playlists/{id}/tracks)
 	SetPlaylistTracks(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId)
@@ -1208,6 +1336,12 @@ func (_ Unimplemented) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// FilterPlaylistsByTag Resolve the playlists and combined tracks of a tag selection
+// (POST /api/v1/playlists/tag-filter)
+func (_ Unimplemented) FilterPlaylistsByTag(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // DeletePlaylist Delete a private playlist
 // (DELETE /api/v1/playlists/{id})
 func (_ Unimplemented) DeletePlaylist(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId) {
@@ -1223,6 +1357,12 @@ func (_ Unimplemented) GetPlaylist(w http.ResponseWriter, r *http.Request, id Op
 // RenamePlaylist Rename a private playlist
 // (PATCH /api/v1/playlists/{id})
 func (_ Unimplemented) RenamePlaylist(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdatePlaylistOrganization Replace the parent assignment and tags of a private playlist
+// (PUT /api/v1/playlists/{id}/organization)
+func (_ Unimplemented) UpdatePlaylistOrganization(w http.ResponseWriter, r *http.Request, id OpaquePlaylistId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2022,6 +2162,20 @@ func (siw *ServerInterfaceWrapper) CreatePlaylist(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// FilterPlaylistsByTag operation middleware
+func (siw *ServerInterfaceWrapper) FilterPlaylistsByTag(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FilterPlaylistsByTag(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeletePlaylist operation middleware
 func (siw *ServerInterfaceWrapper) DeletePlaylist(w http.ResponseWriter, r *http.Request) {
 
@@ -2091,6 +2245,32 @@ func (siw *ServerInterfaceWrapper) RenamePlaylist(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RenamePlaylist(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdatePlaylistOrganization operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePlaylistOrganization(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaquePlaylistId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdatePlaylistOrganization(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2457,6 +2637,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/playlists/{id}/tracks", wrapper.SetPlaylistTracks)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/playlists/{id}/organization", wrapper.UpdatePlaylistOrganization)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/playlists/tag-filter", wrapper.FilterPlaylistsByTag)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/invitations/redeem", wrapper.RedeemInvitation)

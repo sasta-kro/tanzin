@@ -1,5 +1,6 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import {
+  filterPlaylistsByTag,
   getAlbum,
   getArtist,
   getMe,
@@ -169,6 +170,21 @@ export const playlistDetailQuery = (playlistId: string) =>
       return data ?? null;
     },
     staleTime: 15 * 1000,
+  });
+
+// The combined selection resolves on the server so playback sees the same
+// walk-order deduplication and bound the API reports. The selection is part
+// of the key so each chosen label set caches its own result.
+export const playlistTagFilterQuery = (tags: string[], match: 'any' | 'all') =>
+  queryOptions({
+    queryKey: ['library', 'playlist-tag-filter', match, ...tags],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await filterPlaylistsByTag({ body: { tags, match }, signal });
+      if (error != null) throw new Error(apiErrorMessage(error));
+      return data ?? null;
+    },
+    staleTime: 15 * 1000,
+    enabled: tags.length > 0,
   });
 
 export const likedTracksQuery = () =>
