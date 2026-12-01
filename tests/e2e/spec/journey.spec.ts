@@ -86,7 +86,9 @@ test('signing in opens the catalog, an album plays real audio, and playback surv
   await expectAudioPlaying(page);
 
   // Mark the audio element, navigate elsewhere, and verify the same element
-  // keeps playing.
+  // keeps playing. Advancement is polled: a freshly started track can still
+  // be filling its first buffer when a single sample would see a frozen
+  // clock.
   await markAudioElement(page);
   const before = await audioFacts(page);
   await sidebarNav(page, 'nav-library').click();
@@ -95,7 +97,9 @@ test('signing in opens the catalog, an album plays real audio, and playback surv
   expect(after.marker).toBe('tanzin-persistent');
   expect(after.paused).toBe(false);
   expect(after.src).toBe(before.src);
-  expect(after.currentTime).toBeGreaterThan(before.currentTime);
+  await expect
+    .poll(async () => (await audioFacts(page)).currentTime - before.currentTime, { timeout: 8_000 })
+    .toBeGreaterThan(0);
 });
 
 test('seek, duplicate queue entries, play next, reorder, skip, shuffle and repeat behave deterministically', async ({ page }) => {
@@ -175,7 +179,13 @@ test('seek, duplicate queue entries, play next, reorder, skip, shuffle and repea
   await expectAudioPlaying(page);
 
   // Reload restores the queue and position without autoplay. The saved
-  // position applies once the audio metadata loads, so poll for it.
+  // position applies once the audio metadata loads, so poll for it. The
+  // position must first establish past a timeupdate tick: reloading within
+  // the first quarter second of the freshly skipped track persists 0, and
+  // restoring 0 legitimately restarts it.
+  await expect
+    .poll(async () => (await audioFacts(page)).currentTime, { timeout: 8_000 })
+    .toBeGreaterThan(1);
   const factsBeforeReload = await audioFacts(page);
   await page.reload();
   await expect(page.getByTestId('queue-row')).toHaveCount(rowsBeforeRemoval - 1);

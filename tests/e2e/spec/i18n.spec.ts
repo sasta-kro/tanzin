@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   ALICE,
   ADMIN,
+  clearPlayEvents,
   expectAudioPlaying,
   markAudioElement,
   sidebarNav,
@@ -44,18 +45,25 @@ test('fresh device defaults to English', async ({ page }) => {
 });
 
 test.describe('browser language detection', () => {
-  test.use({ locale: 'th-TH' });
+  test.describe('supported', () => {
+    test.use({ locale: 'th-TH' });
 
-  test('a supported browser language applies on a fresh device', async ({ page }) => {
-    await page.goto('/login');
-  await expectLanguage(page, 'th');
-  await expect(page.getByRole('heading', { name: MARKS.th.login })).toBeVisible();
-});
+    test('a supported browser language applies on a fresh device', async ({ page }) => {
+      await page.goto('/login');
+      await expectLanguage(page, 'th');
+      await expect(page.getByRole('heading', { name: MARKS.th.login })).toBeVisible();
+    });
+  });
 
-  test('an unsupported browser language falls back to English', async ({ page }) => {
-    await page.goto('/login');
-    await expectLanguage(page, 'en');
-    await expect(page.getByRole('heading', { name: MARKS.en.login })).toBeVisible();
+  test.describe('unsupported', () => {
+    // French is deliberately not one of the offered languages.
+    test.use({ locale: 'fr-FR' });
+
+    test('an unsupported browser language falls back to English', async ({ page }) => {
+      await page.goto('/login');
+      await expectLanguage(page, 'en');
+      await expect(page.getByRole('heading', { name: MARKS.en.login })).toBeVisible();
+    });
   });
 });
 
@@ -169,7 +177,26 @@ async function switchSettingsLanguageOnLibrary(page: Page, code: LanguageCode): 
 }
 
 test('Burmese and Thai render counts and dates per locale', async ({ page }) => {
+  test.setTimeout(120_000);
+  clearPlayEvents(['alice']);
   await signInThroughUi(page, ALICE);
+
+  // Seed one qualified listen so the history surface has a row to render;
+  // the parity checks below read its unit string and day label. Copper
+  // Kettle is a short fixture track, so its occurrence qualifies quickly
+  // where the featured album would need half of a long duration.
+  await page.goto('/search');
+  await page.getByTestId('search-input').fill('Copper');
+  await page
+    .getByTestId('track-row')
+    .filter({ hasText: 'Copper Kettle' })
+    .first()
+    .getByRole('button', { name: 'Play Copper Kettle', exact: true })
+    .click();
+  await page.waitForSelector('audio', { state: 'attached' });
+  await expectAudioPlaying(page);
+  await page.waitForTimeout(10_000);
+
   await page.getByTestId('nav-settings').click();
   await switchSettingsLanguage(page, 'my');
 
@@ -177,7 +204,10 @@ test('Burmese and Thai render counts and dates per locale', async ({ page }) => 
   await expect(page.getByRole('heading', { name: MARKS.my.library })).toBeVisible();
   // The count's digits must equal the browser's own Intl rendering of the
   // same number for Burmese, whatever digit script this engine carries.
-  const countText = await page.getByTestId('quick-liked-count').innerText();
+  // Wait for the liked summary to resolve past its placeholder first.
+  const likedCountText = page.getByTestId('quick-liked-count');
+  await expect(likedCountText).toContainText(/[0-9၀-၉๐-๙]/);
+  const countText = await likedCountText.innerText();
   const countMatchesIntl = await page.evaluate((text) => {
     const scripts = ['0123456789', '၀၁၂၃၄၅၆၇၈၉', '๐๑๒๓๔๕๖๗๘๙', '٠١٢٣٤٥٦٧٨٩', '০১২৩৪৫৬৭৮৯'];
     const digits = [...text].filter((ch) => scripts.some((script) => script.includes(ch)));
@@ -192,7 +222,9 @@ test('Burmese and Thai render counts and dates per locale', async ({ page }) => 
   await page.getByTestId('nav-history').click();
   await expect(page.getByRole('heading', { name: 'နားဆင်မှုမှတ်တမ်း' })).toBeVisible();
   // The seconds unit string equals the browser's own narrow unit format.
-  const seconds = await page.locator('[data-testid="history-row"] .timecode').last().innerText();
+  const historyRows = page.locator('[data-testid="history-row"]');
+  await expect(historyRows.first()).toBeVisible();
+  const seconds = await historyRows.locator('.timecode').last().innerText();
   const secondsMatchesIntl = await page.evaluate((text) => {
     const scripts = ['0123456789', '၀၁၂၃၄၅၆၇၈၉', '๐๑๒๓๔๕๖၇๘၉', '٠١٢٣٤٥٦٧٨٩', '০১২৩৪৫৬৭৮৯'];
     const digits = [...text].filter((ch) => scripts.some((script) => script.includes(ch)));
