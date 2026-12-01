@@ -144,6 +144,82 @@ export type Track = {
     durationMs: number;
 };
 
+/**
+ * Playback quality mode selected per device. Original keeps the source
+ * format and quality. Standard targets approximately 128 kbps and
+ * Data saver approximately 64 kbps.
+ *
+ */
+export type QualityMode = 'original' | 'standard' | 'datasaver';
+
+export type MediaDelivery = {
+    trackId: OpaqueId;
+    quality: QualityMode;
+    /**
+     * direct streams the untouched source bytes. converted encodes the
+     * source to the compatible output format on demand.
+     *
+     */
+    delivery: 'direct' | 'converted';
+    /**
+     * full means byte ranges are honored on every response. cached means
+     * ranges are honored only once the engine has cached the completed
+     * conversion; a cold converted stream answers 200 from the first
+     * byte and cannot jump.
+     *
+     */
+    rangeSupport: 'full' | 'cached';
+    /**
+     * Source container format reported by the music engine, e.g. flac.
+     */
+    sourceFormat: string;
+    /**
+     * Source bitrate in kbps when the engine reports one.
+     */
+    sourceBitRateKbps?: number;
+    /**
+     * Output container format, present when delivery is converted.
+     */
+    outputFormat?: string;
+    /**
+     * Target output bitrate in kbps, present when delivery is converted.
+     * Never above the source bitrate, so conversion never raises it.
+     *
+     */
+    outputBitRateKbps?: number;
+    /**
+     * Why the decision converts, present when delivery is converted.
+     */
+    reason?: 'source-format' | 'quality-ceiling';
+    /**
+     * Live conversions running in the service at response time.
+     */
+    conversionsActive: number;
+    /**
+     * Global bound on live conversions in the service.
+     */
+    conversionsLimit: number;
+};
+
+export type Lyrics = {
+    /**
+     * True when every line carries a start offset against the playback clock.
+     */
+    synced: boolean;
+    lines: Array<LyricsLine>;
+};
+
+export type LyricsLine = {
+    /**
+     * Start offset in milliseconds, present only on synced lyrics.
+     */
+    startMs?: number;
+    /**
+     * Untrusted lyric text rendered as plain text.
+     */
+    text: string;
+};
+
 export type Artist = {
     id: OpaqueId;
     name: string;
@@ -1693,6 +1769,91 @@ export type GetTrackResponses = {
 
 export type GetTrackResponse = GetTrackResponses[keyof GetTrackResponses];
 
+export type GetTrackMediaInfoData = {
+    body?: never;
+    path: {
+        /**
+         * Opaque Tanzin track identifier obtained from search or catalog endpoints.
+         */
+        id: OpaqueId;
+    };
+    query?: {
+        /**
+         * Playback quality mode. Defaults to Original.
+         */
+        quality?: QualityMode;
+        /**
+         * Comma-separated source formats the requesting client can play natively.
+         */
+        accept?: string;
+    };
+    url: '/api/v1/tracks/{id}/media';
+};
+
+export type GetTrackMediaInfoErrors = {
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Unknown or malformed artist, album, track or artwork identifier
+     */
+    404: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type GetTrackMediaInfoError = GetTrackMediaInfoErrors[keyof GetTrackMediaInfoErrors];
+
+export type GetTrackMediaInfoResponses = {
+    /**
+     * Delivery decision
+     */
+    200: MediaDelivery;
+};
+
+export type GetTrackMediaInfoResponse = GetTrackMediaInfoResponses[keyof GetTrackMediaInfoResponses];
+
+export type GetTrackLyricsData = {
+    body?: never;
+    path: {
+        /**
+         * Opaque Tanzin track identifier obtained from search or catalog endpoints.
+         */
+        id: OpaqueId;
+    };
+    query?: never;
+    url: '/api/v1/tracks/{id}/lyrics';
+};
+
+export type GetTrackLyricsErrors = {
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Unknown or malformed artist, album, track or artwork identifier
+     */
+    404: Problem;
+    /**
+     * Music engine unavailable or failed
+     */
+    502: Problem;
+};
+
+export type GetTrackLyricsError = GetTrackLyricsErrors[keyof GetTrackLyricsErrors];
+
+export type GetTrackLyricsResponses = {
+    /**
+     * Lyric content, possibly empty
+     */
+    200: Lyrics;
+};
+
+export type GetTrackLyricsResponse = GetTrackLyricsResponses[keyof GetTrackLyricsResponses];
+
 export type GetArtworkData = {
     body?: never;
     path: {
@@ -1746,9 +1907,23 @@ export type GetTrackMediaData = {
     };
     query?: {
         /**
-         * Playback quality mode. Increment 01 supports Original only.
+         * Playback quality mode, selected per device. Original keeps the
+         * source bytes untouched when the client can play them. Standard and
+         * Data saver cap the delivered bitrate at approximately 128 and
+         * 64 kbps.
+         *
          */
-        quality?: 'original';
+        quality?: QualityMode;
+        /**
+         * Comma-separated source formats the requesting client can play
+         * natively, e.g. mp3,flac,aac. Values outside the allowed shape are
+         * ignored. When the parameter is absent, Original mode streams the
+         * source untouched and Standard and Data saver assume an MP3-only
+         * baseline. The parameter never changes which track or quality the
+         * request is authorized for.
+         *
+         */
+        accept?: string;
     };
     url: '/api/v1/media/tracks/{id}';
 };
@@ -1770,6 +1945,10 @@ export type GetTrackMediaErrors = {
      * Unsatisfiable byte range
      */
     416: Problem;
+    /**
+     * Conversion capacity exhausted before the stream started
+     */
+    429: Problem;
     /**
      * Music engine unavailable or failed
      */

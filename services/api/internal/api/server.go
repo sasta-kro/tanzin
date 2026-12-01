@@ -16,6 +16,7 @@ import (
 	"tanzin/api/internal/config"
 	"tanzin/api/internal/history"
 	"tanzin/api/internal/httpx"
+	"tanzin/api/internal/media"
 	"tanzin/api/internal/navidrome"
 	"tanzin/api/internal/problem"
 	"tanzin/api/internal/ratelimit"
@@ -80,6 +81,9 @@ type Handler struct {
 	media         *mediaProxy
 	artwork       *mediaProxy
 	history       HistoryStore
+	// conversions bounds live on-demand audio conversions globally. The
+	// pinned engine enforces no concurrency limit of its own.
+	conversions *media.ConversionLimiter
 	// playlistEdits serializes playlist mutations per playlist so the
 	// revision check and the mutation it guards cannot interleave.
 	playlistEdits *playlistEditLocks
@@ -110,6 +114,7 @@ func NewHandler(cfg config.Config, store SessionStore, admin AccountStore, check
 		inviteLimiter: ratelimit.New(cfg.InvitationRateLimitPerMinute, time.Minute),
 		media:         newMediaProxy(nav, cfg, logger),
 		artwork:       newArtworkProxy(nav, cfg, logger),
+		conversions:   media.NewConversionLimiter(cfg.MaxConcurrentConversions),
 		history:       historyStore,
 		playlistEdits: newPlaylistEditLocks(),
 		logger:        logger,

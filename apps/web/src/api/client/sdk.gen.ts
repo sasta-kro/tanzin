@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateAccountData, CreateAccountErrors, CreateAccountResponses, CreatePlaylistData, CreatePlaylistErrors, CreatePlaylistResponses, DeletePlaylistData, DeletePlaylistErrors, DeletePlaylistResponses, DisableAccountData, DisableAccountErrors, DisableAccountResponses, EnableAccountData, EnableAccountErrors, EnableAccountResponses, GetAccountData, GetAccountErrors, GetAccountResponses, GetAlbumData, GetAlbumErrors, GetAlbumResponses, GetArtistData, GetArtistErrors, GetArtistResponses, GetArtworkData, GetArtworkErrors, GetArtworkResponses, GetMeData, GetMeErrors, GetMeResponses, GetPlaylistData, GetPlaylistErrors, GetPlaylistResponses, GetTrackData, GetTrackErrors, GetTrackMediaData, GetTrackMediaErrors, GetTrackMediaResponses, GetTrackResponses, IssueInvitationData, IssueInvitationErrors, IssueInvitationResponses, LikeTrackData, LikeTrackErrors, LikeTrackResponses, ListAccountsData, ListAccountsErrors, ListAccountSessionsData, ListAccountSessionsErrors, ListAccountSessionsResponses, ListAccountsResponses, ListAlbumsData, ListAlbumsErrors, ListAlbumsResponses, ListArtistsData, ListArtistsErrors, ListArtistsResponses, ListInvitationsData, ListInvitationsErrors, ListInvitationsResponses, ListLikedTracksData, ListLikedTracksErrors, ListLikedTracksResponses, ListMyHistoryData, ListMyHistoryErrors, ListMyHistoryResponses, ListMySessionsData, ListMySessionsErrors, ListMySessionsResponses, ListPlaylistsData, ListPlaylistsErrors, ListPlaylistsResponses, LoginData, LoginErrors, LoginResponses, LogoutData, LogoutErrors, LogoutResponses, RecordPlaybackEventData, RecordPlaybackEventErrors, RecordPlaybackEventResponses, RedeemInvitationData, RedeemInvitationErrors, RedeemInvitationResponses, RenamePlaylistData, RenamePlaylistErrors, RenamePlaylistResponses, RevokeAccountSessionData, RevokeAccountSessionErrors, RevokeAccountSessionResponses, RevokeInvitationData, RevokeInvitationErrors, RevokeInvitationResponses, RevokeMySessionData, RevokeMySessionErrors, RevokeMySessionResponses, RotateAccountCredentialData, RotateAccountCredentialErrors, RotateAccountCredentialResponses, SearchData, SearchErrors, SearchResponses, SetPlaylistTracksData, SetPlaylistTracksErrors, SetPlaylistTracksResponses, UnlikeTrackData, UnlikeTrackErrors, UnlikeTrackResponses } from './types.gen';
+import type { CreateAccountData, CreateAccountErrors, CreateAccountResponses, CreatePlaylistData, CreatePlaylistErrors, CreatePlaylistResponses, DeletePlaylistData, DeletePlaylistErrors, DeletePlaylistResponses, DisableAccountData, DisableAccountErrors, DisableAccountResponses, EnableAccountData, EnableAccountErrors, EnableAccountResponses, GetAccountData, GetAccountErrors, GetAccountResponses, GetAlbumData, GetAlbumErrors, GetAlbumResponses, GetArtistData, GetArtistErrors, GetArtistResponses, GetArtworkData, GetArtworkErrors, GetArtworkResponses, GetMeData, GetMeErrors, GetMeResponses, GetPlaylistData, GetPlaylistErrors, GetPlaylistResponses, GetTrackData, GetTrackErrors, GetTrackLyricsData, GetTrackLyricsErrors, GetTrackLyricsResponses, GetTrackMediaData, GetTrackMediaErrors, GetTrackMediaInfoData, GetTrackMediaInfoErrors, GetTrackMediaInfoResponses, GetTrackMediaResponses, GetTrackResponses, IssueInvitationData, IssueInvitationErrors, IssueInvitationResponses, LikeTrackData, LikeTrackErrors, LikeTrackResponses, ListAccountsData, ListAccountsErrors, ListAccountSessionsData, ListAccountSessionsErrors, ListAccountSessionsResponses, ListAccountsResponses, ListAlbumsData, ListAlbumsErrors, ListAlbumsResponses, ListArtistsData, ListArtistsErrors, ListArtistsResponses, ListInvitationsData, ListInvitationsErrors, ListInvitationsResponses, ListLikedTracksData, ListLikedTracksErrors, ListLikedTracksResponses, ListMyHistoryData, ListMyHistoryErrors, ListMyHistoryResponses, ListMySessionsData, ListMySessionsErrors, ListMySessionsResponses, ListPlaylistsData, ListPlaylistsErrors, ListPlaylistsResponses, LoginData, LoginErrors, LoginResponses, LogoutData, LogoutErrors, LogoutResponses, RecordPlaybackEventData, RecordPlaybackEventErrors, RecordPlaybackEventResponses, RedeemInvitationData, RedeemInvitationErrors, RedeemInvitationResponses, RenamePlaylistData, RenamePlaylistErrors, RenamePlaylistResponses, RevokeAccountSessionData, RevokeAccountSessionErrors, RevokeAccountSessionResponses, RevokeInvitationData, RevokeInvitationErrors, RevokeInvitationResponses, RevokeMySessionData, RevokeMySessionErrors, RevokeMySessionResponses, RotateAccountCredentialData, RotateAccountCredentialErrors, RotateAccountCredentialResponses, SearchData, SearchErrors, SearchResponses, SetPlaylistTracksData, SetPlaylistTracksErrors, SetPlaylistTracksResponses, UnlikeTrackData, UnlikeTrackErrors, UnlikeTrackResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -436,6 +436,32 @@ export const getAlbum = <ThrowOnError extends boolean = false>(options: Options<
 export const getTrack = <ThrowOnError extends boolean = false>(options: Options<GetTrackData, ThrowOnError>): RequestResult<GetTrackResponses, GetTrackErrors, ThrowOnError> => (options.client ?? client).get<GetTrackResponses, GetTrackErrors, ThrowOnError>({ url: '/api/v1/tracks/{id}', ...options });
 
 /**
+ * Delivery decision for a track in a quality mode
+ *
+ * Reports how GET /api/v1/media/tracks/{id} delivers this track for the
+ * same quality and accept parameters: direct source delivery or
+ * on-demand conversion. The decision uses the track's source format and
+ * bitrate together with the client capability hint, without starting any
+ * conversion. Current conversion capacity is included so clients can
+ * surface a busy state before starting a converted stream.
+ *
+ */
+export const getTrackMediaInfo = <ThrowOnError extends boolean = false>(options: Options<GetTrackMediaInfoData, ThrowOnError>): RequestResult<GetTrackMediaInfoResponses, GetTrackMediaInfoErrors, ThrowOnError> => (options.client ?? client).get<GetTrackMediaInfoResponses, GetTrackMediaInfoErrors, ThrowOnError>({ url: '/api/v1/tracks/{id}/media', ...options });
+
+/**
+ * Lyrics for a track
+ *
+ * Returns the lyric content the music engine holds for a track, as
+ * untrusted plain text. Lines of synced lyrics carry a start offset in
+ * milliseconds against the playback clock. A track without lyrics
+ * returns an empty line list, so the response always describes the
+ * lyric state for an existing track; unknown and malformed track
+ * identifiers fail identically with 404.
+ *
+ */
+export const getTrackLyrics = <ThrowOnError extends boolean = false>(options: Options<GetTrackLyricsData, ThrowOnError>): RequestResult<GetTrackLyricsResponses, GetTrackLyricsErrors, ThrowOnError> => (options.client ?? client).get<GetTrackLyricsResponses, GetTrackLyricsErrors, ThrowOnError>({ url: '/api/v1/tracks/{id}/lyrics', ...options });
+
+/**
  * Artwork for an artist or album
  *
  * Streams the catalog artwork of an artist or album for authenticated
@@ -447,13 +473,18 @@ export const getTrack = <ThrowOnError extends boolean = false>(options: Options<
 export const getArtwork = <ThrowOnError extends boolean = false>(options: Options<GetArtworkData, ThrowOnError>): RequestResult<GetArtworkResponses, GetArtworkErrors, ThrowOnError> => (options.client ?? client).get<GetArtworkResponses, GetArtworkErrors, ThrowOnError>({ url: '/api/v1/media/artwork/{id}', ...options });
 
 /**
- * Stream the original bytes of a track
+ * Stream a track in the requested quality mode
  *
- * Streams the source audio for a track in Original quality mode. Byte ranges
- * are forwarded to the music engine; a satisfiable range returns 206 with a
- * Content-Range, an unsatisfiable range returns 416. Responses are private
- * and must not be stored by shared caches. This route never carries upstream
- * session cookies.
+ * Streams audio for a track. A source the client can play and that sits
+ * within the selected ceiling is delivered directly with its original
+ * bytes, checksum and byte range support. Anything else is converted on
+ * demand to MP3; a cold conversion returns 200 without byte range
+ * support and a cached conversion returns 206 for satisfiable ranges.
+ * An unsatisfiable range returns 416. Responses are private and must not
+ * be stored by shared caches. This route never carries upstream session
+ * cookies. Conversion capacity is bounded; when it is exhausted the
+ * route answers 429 with a Retry-After header and the request has not
+ * started any conversion.
  *
  */
 export const getTrackMedia = <ThrowOnError extends boolean = false>(options: Options<GetTrackMediaData, ThrowOnError>): RequestResult<GetTrackMediaResponses, GetTrackMediaErrors, ThrowOnError> => (options.client ?? client).get<GetTrackMediaResponses, GetTrackMediaErrors, ThrowOnError>({ url: '/api/v1/media/tracks/{id}', ...options });

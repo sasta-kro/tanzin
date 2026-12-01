@@ -77,6 +77,81 @@ func (e InvitationStatus) Valid() bool {
 	}
 }
 
+// Defines values for MediaDeliveryDelivery.
+const (
+	Converted MediaDeliveryDelivery = "converted"
+	Direct    MediaDeliveryDelivery = "direct"
+)
+
+// Valid indicates whether the value is a known member of the MediaDeliveryDelivery enum.
+func (e MediaDeliveryDelivery) Valid() bool {
+	switch e {
+	case Converted:
+		return true
+	case Direct:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MediaDeliveryRangeSupport.
+const (
+	Cached MediaDeliveryRangeSupport = "cached"
+	Full   MediaDeliveryRangeSupport = "full"
+)
+
+// Valid indicates whether the value is a known member of the MediaDeliveryRangeSupport enum.
+func (e MediaDeliveryRangeSupport) Valid() bool {
+	switch e {
+	case Cached:
+		return true
+	case Full:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MediaDeliveryReason.
+const (
+	QualityCeiling MediaDeliveryReason = "quality-ceiling"
+	SourceFormat   MediaDeliveryReason = "source-format"
+)
+
+// Valid indicates whether the value is a known member of the MediaDeliveryReason enum.
+func (e MediaDeliveryReason) Valid() bool {
+	switch e {
+	case QualityCeiling:
+		return true
+	case SourceFormat:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for QualityMode.
+const (
+	Datasaver QualityMode = "datasaver"
+	Original  QualityMode = "original"
+	Standard  QualityMode = "standard"
+)
+
+// Valid indicates whether the value is a known member of the QualityMode enum.
+func (e QualityMode) Valid() bool {
+	switch e {
+	case Datasaver:
+		return true
+	case Original:
+		return true
+	case Standard:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UserRole.
 const (
 	UserRoleAdmin    UserRole = "admin"
@@ -107,21 +182,6 @@ func (e ListAlbumsParamsSort) Valid() bool {
 	case Alphabetical:
 		return true
 	case Newest:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for GetTrackMediaParamsQuality.
-const (
-	Original GetTrackMediaParamsQuality = "original"
-)
-
-// Valid indicates whether the value is a known member of the GetTrackMediaParamsQuality enum.
-func (e GetTrackMediaParamsQuality) Valid() bool {
-	switch e {
-	case Original:
 		return true
 	default:
 		return false
@@ -292,6 +352,77 @@ type LoginResponse struct {
 	User User `json:"user"`
 }
 
+// Lyrics defines model for Lyrics.
+type Lyrics struct {
+	Lines []LyricsLine `json:"lines"`
+
+	// Synced True when every line carries a start offset against the playback clock.
+	Synced bool `json:"synced"`
+}
+
+// LyricsLine defines model for LyricsLine.
+type LyricsLine struct {
+	// StartMs Start offset in milliseconds, present only on synced lyrics.
+	StartMs *int `json:"startMs,omitempty"`
+
+	// Text Untrusted lyric text rendered as plain text.
+	Text string `json:"text"`
+}
+
+// MediaDelivery defines model for MediaDelivery.
+type MediaDelivery struct {
+	// ConversionsActive Live conversions running in the service at response time.
+	ConversionsActive int `json:"conversionsActive"`
+
+	// ConversionsLimit Global bound on live conversions in the service.
+	ConversionsLimit int `json:"conversionsLimit"`
+
+	// Delivery direct streams the untouched source bytes. converted encodes the
+	// source to the compatible output format on demand.
+	Delivery MediaDeliveryDelivery `json:"delivery"`
+
+	// OutputBitRateKbps Target output bitrate in kbps, present when delivery is converted.
+	// Never above the source bitrate, so conversion never raises it.
+	OutputBitRateKbps *int `json:"outputBitRateKbps,omitempty"`
+
+	// OutputFormat Output container format, present when delivery is converted.
+	OutputFormat *string `json:"outputFormat,omitempty"`
+
+	// Quality Playback quality mode selected per device. Original keeps the source
+	// format and quality. Standard targets approximately 128 kbps and
+	// Data saver approximately 64 kbps.
+	Quality QualityMode `json:"quality"`
+
+	// RangeSupport full means byte ranges are honored on every response. cached means
+	// ranges are honored only once the engine has cached the completed
+	// conversion; a cold converted stream answers 200 from the first
+	// byte and cannot jump.
+	RangeSupport MediaDeliveryRangeSupport `json:"rangeSupport"`
+
+	// Reason Why the decision converts, present when delivery is converted.
+	Reason *MediaDeliveryReason `json:"reason,omitempty"`
+
+	// SourceBitRateKbps Source bitrate in kbps when the engine reports one.
+	SourceBitRateKbps *int `json:"sourceBitRateKbps,omitempty"`
+
+	// SourceFormat Source container format reported by the music engine, e.g. flac.
+	SourceFormat string   `json:"sourceFormat"`
+	TrackId      OpaqueId `json:"trackId"`
+}
+
+// MediaDeliveryDelivery direct streams the untouched source bytes. converted encodes the
+// source to the compatible output format on demand.
+type MediaDeliveryDelivery string
+
+// MediaDeliveryRangeSupport full means byte ranges are honored on every response. cached means
+// ranges are honored only once the engine has cached the completed
+// conversion; a cold converted stream answers 200 from the first
+// byte and cannot jump.
+type MediaDeliveryRangeSupport string
+
+// MediaDeliveryReason Why the decision converts, present when delivery is converted.
+type MediaDeliveryReason string
+
 // OpaqueId Opaque Tanzin resource identifier.
 type OpaqueId = string
 
@@ -421,6 +552,11 @@ type Problem struct {
 	// Type URI reference identifying the problem type, about:blank when unclassified.
 	Type string `json:"type"`
 }
+
+// QualityMode Playback quality mode selected per device. Original keeps the source
+// format and quality. Standard targets approximately 128 kbps and
+// Data saver approximately 64 kbps.
+type QualityMode string
 
 // RedeemResponse defines model for RedeemResponse.
 type RedeemResponse struct {
@@ -594,12 +730,20 @@ type GetArtworkParams struct {
 
 // GetTrackMediaParams defines parameters for GetTrackMedia.
 type GetTrackMediaParams struct {
-	// Quality Playback quality mode. Increment 01 supports Original only.
-	Quality *GetTrackMediaParamsQuality `form:"quality,omitempty" json:"quality,omitempty"`
-}
+	// Quality Playback quality mode, selected per device. Original keeps the
+	// source bytes untouched when the client can play them. Standard and
+	// Data saver cap the delivered bitrate at approximately 128 and
+	// 64 kbps.
+	Quality *QualityMode `form:"quality,omitempty" json:"quality,omitempty"`
 
-// GetTrackMediaParamsQuality defines parameters for GetTrackMedia.
-type GetTrackMediaParamsQuality string
+	// Accept Comma-separated source formats the requesting client can play
+	// natively, e.g. mp3,flac,aac. Values outside the allowed shape are
+	// ignored. When the parameter is absent, Original mode streams the
+	// source untouched and Standard and Data saver assume an MP3-only
+	// baseline. The parameter never changes which track or quality the
+	// request is authorized for.
+	Accept *string `form:"accept,omitempty" json:"accept,omitempty"`
+}
 
 // SearchParams defines parameters for Search.
 type SearchParams struct {
@@ -608,6 +752,15 @@ type SearchParams struct {
 
 	// Limit Maximum number of results per section. Values above 50 are clamped.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetTrackMediaInfoParams defines parameters for GetTrackMediaInfo.
+type GetTrackMediaInfoParams struct {
+	// Quality Playback quality mode. Defaults to Original.
+	Quality *QualityMode `form:"quality,omitempty" json:"quality,omitempty"`
+
+	// Accept Comma-separated source formats the requesting client can play natively.
+	Accept *string `form:"accept,omitempty" json:"accept,omitempty"`
 }
 
 // CreateAccountJSONRequestBody defines body for CreateAccount for application/json ContentType.
@@ -714,7 +867,7 @@ type ServerInterface interface {
 	// GetArtwork Artwork for an artist or album
 	// (GET /api/v1/media/artwork/{id})
 	GetArtwork(w http.ResponseWriter, r *http.Request, id OpaqueArtworkId, params GetArtworkParams)
-	// GetTrackMedia Stream the original bytes of a track
+	// GetTrackMedia Stream a track in the requested quality mode
 	// (GET /api/v1/media/tracks/{id})
 	GetTrackMedia(w http.ResponseWriter, r *http.Request, id OpaqueId, params GetTrackMediaParams)
 	// RecordPlaybackEvent Record one qualifying listening occurrence
@@ -744,6 +897,12 @@ type ServerInterface interface {
 	// GetTrack One track
 	// (GET /api/v1/tracks/{id})
 	GetTrack(w http.ResponseWriter, r *http.Request, id OpaqueTrackId)
+	// GetTrackLyrics Lyrics for a track
+	// (GET /api/v1/tracks/{id}/lyrics)
+	GetTrackLyrics(w http.ResponseWriter, r *http.Request, id OpaqueTrackId)
+	// GetTrackMediaInfo Delivery decision for a track in a quality mode
+	// (GET /api/v1/tracks/{id}/media)
+	GetTrackMediaInfo(w http.ResponseWriter, r *http.Request, id OpaqueTrackId, params GetTrackMediaInfoParams)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -905,7 +1064,7 @@ func (_ Unimplemented) GetArtwork(w http.ResponseWriter, r *http.Request, id Opa
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetTrackMedia Stream the original bytes of a track
+// GetTrackMedia Stream a track in the requested quality mode
 // (GET /api/v1/media/tracks/{id})
 func (_ Unimplemented) GetTrackMedia(w http.ResponseWriter, r *http.Request, id OpaqueId, params GetTrackMediaParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -962,6 +1121,18 @@ func (_ Unimplemented) Search(w http.ResponseWriter, r *http.Request, params Sea
 // GetTrack One track
 // (GET /api/v1/tracks/{id})
 func (_ Unimplemented) GetTrack(w http.ResponseWriter, r *http.Request, id OpaqueTrackId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetTrackLyrics Lyrics for a track
+// (GET /api/v1/tracks/{id}/lyrics)
+func (_ Unimplemented) GetTrackLyrics(w http.ResponseWriter, r *http.Request, id OpaqueTrackId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetTrackMediaInfo Delivery decision for a track in a quality mode
+// (GET /api/v1/tracks/{id}/media)
+func (_ Unimplemented) GetTrackMediaInfo(w http.ResponseWriter, r *http.Request, id OpaqueTrackId, params GetTrackMediaInfoParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1659,6 +1830,19 @@ func (siw *ServerInterfaceWrapper) GetTrackMedia(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// ------------- Optional query parameter "accept" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "accept", r.URL.Query(), &params.Accept, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "accept"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "accept", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetTrackMedia(w, r, id, params)
 	}))
@@ -1888,6 +2072,87 @@ func (siw *ServerInterfaceWrapper) GetTrack(w http.ResponseWriter, r *http.Reque
 	handler.ServeHTTP(w, r)
 }
 
+// GetTrackLyrics operation middleware
+func (siw *ServerInterfaceWrapper) GetTrackLyrics(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaqueTrackId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTrackLyrics(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTrackMediaInfo operation middleware
+func (siw *ServerInterfaceWrapper) GetTrackMediaInfo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OpaqueTrackId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTrackMediaInfoParams
+
+	// ------------- Optional query parameter "quality" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "quality", r.URL.Query(), &params.Quality, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "quality"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "quality", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "accept" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "accept", r.URL.Query(), &params.Accept, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "accept"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "accept", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTrackMediaInfo(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -2103,6 +2368,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/tracks/{id}", wrapper.GetTrack)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/tracks/{id}/media", wrapper.GetTrackMediaInfo)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/tracks/{id}/lyrics", wrapper.GetTrackLyrics)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/media/artwork/{id}", wrapper.GetArtwork)

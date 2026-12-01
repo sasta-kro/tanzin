@@ -28,7 +28,11 @@ type Config struct {
 	// client address.
 	RedeemRateLimitPerMinute     int
 	InvitationRateLimitPerMinute int
-	LogLevel                     string
+	// MaxConcurrentConversions bounds live on-demand audio conversions
+	// globally, starting conservatively per the playback contract. Requests
+	// beyond the bound fail fast with a retryable busy outcome.
+	MaxConcurrentConversions int
+	LogLevel                 string
 }
 
 // Load reads the TANZIN_-prefixed environment variables. CookieSecure defaults
@@ -45,6 +49,7 @@ func Load() (Config, error) {
 		LoginRateLimitPerMinute:      envInt("TANZIN_LOGIN_RATE_LIMIT_PER_MINUTE", 60),
 		RedeemRateLimitPerMinute:     envInt("TANZIN_REDEEM_RATE_LIMIT_PER_MINUTE", 10),
 		InvitationRateLimitPerMinute: envInt("TANZIN_INVITATION_RATE_LIMIT_PER_MINUTE", 30),
+		MaxConcurrentConversions:     envInt("TANZIN_MAX_CONCURRENT_CONVERSIONS", 2),
 		LogLevel:                     env("TANZIN_LOG_LEVEL", "info"),
 	}
 

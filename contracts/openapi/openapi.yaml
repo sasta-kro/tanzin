@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Tanzin API
-  version: 1.0.0-inc04
+  version: 1.0.0-inc05
   description: |
-    Tanzin private music service API, increment 04 scope.
+    Tanzin private music service API, increment 05 scope.
 
     Authentication uses an opaque session cookie issued by POST /api/v1/auth/login.
     Error responses use RFC 9457 Problem Details (application/problem+json).
@@ -54,7 +54,27 @@ info:
     seeking and preloading time. The occurrence identifier makes retries
     idempotent: repeating a report returns the already recorded event and
     never creates a second one. Distinct later listens of the same track are
-    separate occurrences and separate events.
+    separate occurrences and separate events. Retries, seeks and quality
+    changes continue the occurrence of the playing queue entry, so recovery
+    never counts the same listen twice and preloading never counts at all.
+
+    Playback quality. Quality mode is chosen per device and carried on every
+    media request. Original keeps the source bytes untouched when the client
+    can play them. Standard and Data saver cap the delivered bitrate at
+    approximately 128 and 64 kbps. A source that the client can play and that
+    already sits within the selected ceiling is delivered directly with its
+    original checksum and byte range support. Anything else is converted on
+    demand to MP3, the broad-compatibility output profile, and the media info
+    endpoint reports the conversion. Converted responses honor byte ranges
+    only once the engine has cached the completed conversion; a cold
+    conversion streams from the first byte and cannot jump. Conversion
+    capacity is bounded globally; when it is exhausted the media route answers
+    429 with a Retry-After header.
+
+    Lyrics. Lyric text is untrusted content rendered as plain text. A track
+    without lyrics returns an empty line list. Synced lyrics carry a start
+    offset per line against the player clock; the pinned engine exposes no
+    word-level timing, so lines are the smallest synced unit.
 servers:
   - url: http://localhost:18080
     description: Local Compose stack entry point (Nginx)
@@ -65,6 +85,7 @@ tags:
   - name: sessions
   - name: catalog
   - name: media
+  - name: lyrics
   - name: playlists
   - name: likes
   - name: history
@@ -1071,6 +1092,73 @@ paths:
           $ref: '#/components/responses/CatalogNotFound'
         '502':
           $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/tracks/{id}/media:
+    get:
+      operationId: getTrackMediaInfo
+      tags: [media]
+      summary: Delivery decision for a track in a quality mode
+      description: |
+        Reports how GET /api/v1/media/tracks/{id} delivers this track for the
+        same quality and accept parameters: direct source delivery or
+        on-demand conversion. The decision uses the track's source format and
+        bitrate together with the client capability hint, without starting any
+        conversion. Current conversion capacity is included so clients can
+        surface a busy state before starting a converted stream.
+      parameters:
+        - $ref: '#/components/parameters/OpaqueTrackId'
+        - name: quality
+          in: query
+          required: false
+          description: Playback quality mode. Defaults to Original.
+          schema:
+            $ref: '#/components/schemas/QualityMode'
+        - name: accept
+          in: query
+          required: false
+          description: Comma-separated source formats the requesting client can play natively.
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: Delivery decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaDelivery'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/tracks/{id}/lyrics:
+    get:
+      operationId: getTrackLyrics
+      tags: [lyrics]
+      summary: Lyrics for a track
+      description: |
+        Returns the lyric content the music engine holds for a track, as
+        untrusted plain text. Lines of synced lyrics carry a start offset in
+        milliseconds against the playback clock. A track without lyrics
+        returns an empty line list, so the response always describes the
+        lyric state for an existing track; unknown and malformed track
+        identifiers fail identically with 404.
+      parameters:
+        - $ref: '#/components/parameters/OpaqueTrackId'
+      responses:
+        '200':
+          description: Lyric content, possibly empty
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Lyrics'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamUnavailable'
   /api/v1/media/artwork/{id}:
     get:
       operationId: getArtwork
@@ -1109,13 +1197,18 @@ paths:
     get:
       operationId: getTrackMedia
       tags: [media]
-      summary: Stream the original bytes of a track
+      summary: Stream a track in the requested quality mode
       description: |
-        Streams the source audio for a track in Original quality mode. Byte ranges
-        are forwarded to the music engine; a satisfiable range returns 206 with a
-        Content-Range, an unsatisfiable range returns 416. Responses are private
-        and must not be stored by shared caches. This route never carries upstream
-        session cookies.
+        Streams audio for a track. A source the client can play and that sits
+        within the selected ceiling is delivered directly with its original
+        bytes, checksum and byte range support. Anything else is converted on
+        demand to MP3; a cold conversion returns 200 without byte range
+        support and a cached conversion returns 206 for satisfiable ranges.
+        An unsatisfiable range returns 416. Responses are private and must not
+        be stored by shared caches. This route never carries upstream session
+        cookies. Conversion capacity is bounded; when it is exhausted the
+        route answers 429 with a Retry-After header and the request has not
+        started any conversion.
       parameters:
         - name: id
           in: path
@@ -1126,21 +1219,36 @@ paths:
         - name: quality
           in: query
           required: false
-          description: Playback quality mode. Increment 01 supports Original only.
+          description: |
+            Playback quality mode, selected per device. Original keeps the
+            source bytes untouched when the client can play them. Standard and
+            Data saver cap the delivered bitrate at approximately 128 and
+            64 kbps.
+          schema:
+            $ref: '#/components/schemas/QualityMode'
+        - name: accept
+          in: query
+          required: false
+          description: |
+            Comma-separated source formats the requesting client can play
+            natively, e.g. mp3,flac,aac. Values outside the allowed shape are
+            ignored. When the parameter is absent, Original mode streams the
+            source untouched and Standard and Data saver assume an MP3-only
+            baseline. The parameter never changes which track or quality the
+            request is authorized for.
           schema:
             type: string
-            enum: [original]
-            default: original
+            maxLength: 128
       responses:
         '200':
           description: Full audio stream
           headers:
             Content-Type:
-              description: Media type of the source audio, e.g. audio/flac or audio/mpeg.
+              description: Media type of the delivered audio, e.g. audio/flac or audio/mpeg.
               schema:
                 type: string
             Accept-Ranges:
-              description: bytes when the source supports byte ranges.
+              description: bytes when the delivered stream supports byte ranges.
               schema:
                 type: string
           content:
@@ -1172,6 +1280,17 @@ paths:
               description: Unsatisfied range in the form bytes */total.
               schema:
                 type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Conversion capacity exhausted before the stream started
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying the request.
+              schema:
+                type: integer
           content:
             application/problem+json:
               schema:
@@ -1477,6 +1596,85 @@ components:
         durationMs:
           type: integer
           description: Track duration in milliseconds.
+    QualityMode:
+      type: string
+      enum: [original, standard, datasaver]
+      default: original
+      description: |
+        Playback quality mode selected per device. Original keeps the source
+        format and quality. Standard targets approximately 128 kbps and
+        Data saver approximately 64 kbps.
+    MediaDelivery:
+      type: object
+      required: [trackId, quality, delivery, rangeSupport, sourceFormat, conversionsActive, conversionsLimit]
+      properties:
+        trackId:
+          allOf:
+            - $ref: '#/components/schemas/OpaqueId'
+        quality:
+          $ref: '#/components/schemas/QualityMode'
+        delivery:
+          type: string
+          enum: [direct, converted]
+          description: |
+            direct streams the untouched source bytes. converted encodes the
+            source to the compatible output format on demand.
+        rangeSupport:
+          type: string
+          enum: [full, cached]
+          description: |
+            full means byte ranges are honored on every response. cached means
+            ranges are honored only once the engine has cached the completed
+            conversion; a cold converted stream answers 200 from the first
+            byte and cannot jump.
+        sourceFormat:
+          type: string
+          description: Source container format reported by the music engine, e.g. flac.
+        sourceBitRateKbps:
+          type: integer
+          description: Source bitrate in kbps when the engine reports one.
+        outputFormat:
+          type: string
+          description: Output container format, present when delivery is converted.
+        outputBitRateKbps:
+          type: integer
+          description: |
+            Target output bitrate in kbps, present when delivery is converted.
+            Never above the source bitrate, so conversion never raises it.
+        reason:
+          type: string
+          enum: [source-format, quality-ceiling]
+          description: Why the decision converts, present when delivery is converted.
+        conversionsActive:
+          type: integer
+          description: Live conversions running in the service at response time.
+        conversionsLimit:
+          type: integer
+          description: Global bound on live conversions in the service.
+    Lyrics:
+      type: object
+      required: [synced, lines]
+      properties:
+        synced:
+          type: boolean
+          description: True when every line carries a start offset against the playback clock.
+        lines:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/LyricsLine'
+    LyricsLine:
+      type: object
+      required: [text]
+      properties:
+        startMs:
+          type: integer
+          minimum: 0
+          description: Start offset in milliseconds, present only on synced lyrics.
+        text:
+          type: string
+          maxLength: 2000
+          description: Untrusted lyric text rendered as plain text.
     Artist:
       type: object
       required: [id, name]

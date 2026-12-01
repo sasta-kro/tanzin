@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 
 	genapi "tanzin/api/gen/api"
 	"tanzin/api/internal/config"
+	"tanzin/api/internal/media"
 	"tanzin/api/internal/navidrome"
 	"tanzin/api/internal/problem"
 	"tanzin/api/internal/requestid"
@@ -262,15 +264,18 @@ func (p *mediaProxy) replaceWithProblem(resp *http.Response, status int, detail 
 	return nil
 }
 
-// GetTrackMedia implements GET /api/v1/media/tracks/{id} in Original mode.
+// GetTrackMedia implements GET /api/v1/media/tracks/{id}. Direct delivery
+// keeps the source bytes, checksum and range support. Sources the client
+// cannot play or that exceed the selected ceiling convert on demand to the
+// compatible output profile under the global conversion bound.
 func (h *Handler) GetTrackMedia(w http.ResponseWriter, r *http.Request, id string, params genapi.GetTrackMediaParams) {
 	session, ok := h.requireSession(w, r)
 	if !ok {
 		return
 	}
 
-	if params.Quality != nil && *params.Quality != genapi.Original {
-		problem.Write(w, r, http.StatusBadRequest, "Unsupported quality mode.")
+	quality, ok := resolveQuality(w, r, params.Quality)
+	if !ok {
 		return
 	}
 
@@ -281,17 +286,144 @@ func (h *Handler) GetTrackMedia(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 
-	upstreamReq, err := h.nav.NewStreamRequest(r.Context(), session.Username, rawID)
+	decision, _, ok := h.resolveDelivery(w, r, session.Username, rawID, quality, params.Accept)
+	if !ok {
+		return
+	}
+
+	var upstreamReq *http.Request
+	if decision.Direct {
+		upstreamReq, err = h.nav.NewStreamRequest(r.Context(), session.Username, rawID)
+	} else {
+		// The conversion bound fails fast: a busy outcome means no upstream
+		// conversion started and the request can retry shortly.
+		if !h.conversions.TryAcquire() {
+			w.Header().Set("Retry-After", strconv.Itoa(conversionRetryAfterSeconds))
+			problem.Write(w, r, http.StatusTooManyRequests, "Conversion is at its limit. Retry shortly.")
+			return
+		}
+		// The slot covers the whole proxied stream; the deferred release runs
+		// on completion, upstream errors and client cancellation alike.
+		defer h.conversions.Release()
+		upstreamReq, err = h.nav.NewConvertedStreamRequest(r.Context(), session.Username, rawID, decision.OutputFormat, decision.RangeCeilingKbps)
+		h.logger.InfoContext(r.Context(), "media conversion started",
+			slog.String("category", "conversion_started"),
+			slog.String("quality", string(quality)),
+			slog.String("output_format", decision.OutputFormat),
+			slog.Int("output_bitrate_kbps", decision.OutputBitRateKbps),
+			slog.String("request_id", requestid.FromContext(r.Context())))
+	}
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "media request construction failed", slog.Any("error", err))
 		problem.Write(w, r, http.StatusBadGateway, "Music engine stream failed.")
 		return
 	}
 	// Forward the client's byte range; everything else on the upstream
-	// request comes from validated inputs.
+	// request comes from validated inputs. A cold converted stream answers
+	// without range support by engine design; a cached one honors ranges.
 	if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
 		upstreamReq.Header.Set("Range", rangeHeader)
 	}
 
 	h.media.proxy.ServeHTTP(w, r.WithContext(contextWithUpstreamRequest(r.Context(), upstreamReq)))
+}
+
+// conversionRetryAfterSeconds is the retry hint returned when the conversion
+// bound is reached. Conversions of the fixture-sized catalog finish quickly;
+// the hint stays deliberately small.
+const conversionRetryAfterSeconds = 2
+
+// resolveQuality validates the quality mode. An absent parameter means
+// Original, the device default. Unknown values fail with the same problem as
+// other invalid parameters.
+func resolveQuality(w http.ResponseWriter, r *http.Request, quality *genapi.QualityMode) (genapi.QualityMode, bool) {
+	if quality == nil || *quality == "" {
+		return genapi.Original, true
+	}
+	if !quality.Valid() {
+		problem.Write(w, r, http.StatusBadRequest, "Unsupported quality mode.")
+		return "", false
+	}
+	return *quality, true
+}
+
+// resolveDelivery resolves the track against the engine and computes its
+// delivery plan for the requested quality and capability hint. Failures write
+// the problem response themselves.
+func (h *Handler) resolveDelivery(w http.ResponseWriter, r *http.Request, username, rawID string, quality genapi.QualityMode, accept *string) (media.Decision, navidrome.Song, bool) {
+	accepted, known := media.ParseAccept(deref(accept))
+
+	song, err := h.nav.TrackDetail(r.Context(), username, rawID)
+	if err != nil {
+		if subErr := navidrome.ParseSubsonicError(err); subErr != nil && subErr.Code == navidromeSubsonicCodeDataNotFound {
+			problem.Write(w, r, http.StatusNotFound, "Track not found.")
+			return media.Decision{}, navidrome.Song{}, false
+		}
+		h.logger.ErrorContext(r.Context(), "media track resolution failed", slog.Any("error", err))
+		problem.Write(w, r, http.StatusBadGateway, "Music engine request failed.")
+		return media.Decision{}, navidrome.Song{}, false
+	}
+
+	decision := media.Decide(quality, media.Source{Format: song.Format, BitRateKbps: song.BitRateKbps}, accepted, known)
+	return decision, song, true
+}
+
+// GetTrackMediaInfo implements GET /api/v1/tracks/{id}/media. It reports the
+// delivery decision without starting any conversion, plus the current
+// conversion capacity so clients can surface a busy state before loading a
+// converted stream.
+func (h *Handler) GetTrackMediaInfo(w http.ResponseWriter, r *http.Request, id genapi.OpaqueTrackId, params genapi.GetTrackMediaInfoParams) {
+	session, ok := h.requireSession(w, r)
+	if !ok {
+		return
+	}
+
+	quality, ok := resolveQuality(w, r, params.Quality)
+	if !ok {
+		return
+	}
+
+	kind, rawID, err := navidrome.DecodeOpaqueID(string(id))
+	if err != nil || kind != navidrome.KindTrack {
+		problem.Write(w, r, http.StatusNotFound, "Track not found.")
+		return
+	}
+
+	decision, song, ok := h.resolveDelivery(w, r, session.Username, rawID, quality, params.Accept)
+	if !ok {
+		return
+	}
+
+	response := genapi.MediaDelivery{
+		TrackId:           id,
+		Quality:           quality,
+		SourceFormat:      song.Format,
+		ConversionsActive: h.conversions.Active(),
+		ConversionsLimit:  h.conversions.Limit(),
+		Delivery:          genapi.Converted,
+		RangeSupport:      genapi.Cached,
+	}
+	if song.BitRateKbps > 0 {
+		bitRate := song.BitRateKbps
+		response.SourceBitRateKbps = &bitRate
+	}
+	if decision.Direct {
+		response.Delivery = genapi.Direct
+		response.RangeSupport = genapi.Full
+	} else {
+		outputFormat := decision.OutputFormat
+		outputBitRate := decision.OutputBitRateKbps
+		reason := genapi.MediaDeliveryReason(decision.Reason)
+		response.OutputFormat = &outputFormat
+		response.OutputBitRateKbps = &outputBitRate
+		response.Reason = &reason
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func deref(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }

@@ -5,6 +5,8 @@ import {
   getMe,
   getPlaylist,
   getTrack,
+  getTrackLyrics,
+  getTrackMediaInfo,
   listAlbums,
   listArtists,
   listLikedTracks,
@@ -13,6 +15,7 @@ import {
   search,
   type Problem,
 } from './index';
+import type { QualityMode } from '../player/quality';
 
 // Reads a human-facing message from a Problem response without leaking any
 // internal detail beyond what the contract already exposes.
@@ -193,12 +196,51 @@ export const historyPagesQuery = () =>
   });
 
 // Media URLs are session-cookie authorized; the audio element and <img>
-// elements simply point at them.
-export function trackMediaUrl(trackId: string): string {
-  return `/api/v1/media/tracks/${encodeURIComponent(trackId)}`;
+// elements simply point at them. The quality mode and the capability hint
+// travel on every media request; neither can override the authorized track.
+export function trackMediaUrl(trackId: string, quality: QualityMode, accept: string): string {
+  const params = new URLSearchParams({ quality });
+  if (accept.length > 0) {
+    params.set('accept', accept);
+  }
+  return `/api/v1/media/tracks/${encodeURIComponent(trackId)}?${params.toString()}`;
 }
 
 export function artworkUrl(opaqueId: string | undefined, size: number): string | null {
   if (opaqueId == null) return null;
   return `/api/v1/media/artwork/${encodeURIComponent(opaqueId)}?size=${size}`;
 }
+
+// The delivery decision describes how a track streams in a quality mode for
+// this browser: direct source bytes or an on-demand conversion, plus the
+// current conversion capacity. It never starts a conversion itself. Callers
+// that need fresh capacity (the busy check after a stream failure) override
+// staleness locally.
+export const trackDeliveryQuery = (trackId: string, quality: QualityMode, accept: string) =>
+  queryOptions({
+    queryKey: ['media', 'delivery', trackId, quality, accept],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await getTrackMediaInfo({
+        path: { id: trackId },
+        query: { quality, ...(accept.length > 0 ? { accept } : {}) },
+        signal,
+      });
+      if (error != null) throw new Error(apiErrorMessage(error));
+      return data ?? null;
+    },
+    staleTime: 10 * 1000,
+  });
+
+// Lyric content is untrusted text rendered as plain text. A track without
+// lyrics resolves to an empty line list, so the absence of lyrics stays a
+// normal answered state rather than an error.
+export const trackLyricsQuery = (trackId: string) =>
+  queryOptions({
+    queryKey: ['lyrics', trackId],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await getTrackLyrics({ path: { id: trackId }, signal });
+      if (error != null) throw new Error(apiErrorMessage(error));
+      return data ?? null;
+    },
+    staleTime: 5 * 60 * 1000,
+  });

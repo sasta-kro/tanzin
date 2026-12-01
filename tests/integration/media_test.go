@@ -129,7 +129,7 @@ func TestMediaUnknownAndMalformedIDs(t *testing.T) {
 
 	// Unsupported quality mode.
 	trackID := flacTrackID(t)
-	resp, body = authedRequest(t, http.MethodGet, "/api/v1/media/tracks/"+trackID+"?quality=standard", cookie, nil)
+	resp, body = authedRequest(t, http.MethodGet, "/api/v1/media/tracks/"+trackID+"?quality=lossless", cookie, nil)
 	expectStatus(t, resp, http.StatusBadRequest, "unsupported quality", body)
 }
 

@@ -1,7 +1,10 @@
 import { Link } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import type { PlaybackStatus } from '../player/store';
+import { trackDeliveryQuery } from '../api/queries';
+import { supportedSourceFormats } from '../player/capabilities';
 import { Artwork } from './Artwork';
 import { PlayPauseButton, SeekBar, TransportControls, VolumeControl } from './controls';
 import { NextIcon, QueueIcon } from './icons';
@@ -22,17 +25,35 @@ function useNowPlaying() {
   return { entry, status };
 }
 
+// The busy variant needs a fresh capacity reading at failure time, so the
+// delivery query overrides its staleness here. A retry remounts this panel
+// and re-reads the conversion state.
 export function PlaybackError({ className = '' }: { className?: string }) {
   const error = playerStore((state) => state.error);
   const status = playerStore((state) => state.status);
+  const { entry } = useNowPlaying();
+  const quality = playerStore((state) => state.quality);
+  const delivery = useQuery({
+    ...trackDeliveryQuery(entry?.track.id ?? '', quality, supportedSourceFormats()),
+    enabled: status === 'error' && entry != null,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: 1,
+  });
+
   if (status !== 'error' || error == null) return null;
+  const busy =
+    delivery.data != null &&
+    delivery.data.delivery === 'converted' &&
+    delivery.data.conversionsActive >= delivery.data.conversionsLimit;
+  const message = busy ? 'Conversion is busy. Retry shortly.' : error;
   return (
     <div
       className={`panel flex items-center justify-between gap-3 border-clay-400/40 px-3 py-2 text-xs text-paper-dim ${className}`}
       role="status"
       data-testid="playback-error"
     >
-      <span>{error}</span>
+      <span data-testid={busy ? 'playback-error-busy' : 'playback-error-message'}>{message}</span>
       <button type="button" className="btn btn-ghost px-3 py-1 text-xs" onClick={() => player.retry()}>
         Retry
       </button>

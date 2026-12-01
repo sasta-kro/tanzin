@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { emptyQueue, type QueueState } from './queue';
+import { loadQualityPreference, type QualityMode } from './quality';
 
 export type PlaybackStatus = 'idle' | 'loading' | 'buffering' | 'playing' | 'paused' | 'error';
 
@@ -11,6 +12,9 @@ export interface PlayerUiState {
   volume: number;
   muted: boolean;
   error: string | null;
+  // The device quality mode. The controller reads it for every media request
+  // and reloads the playing track when it changes.
+  quality: QualityMode;
 }
 
 // Media facts live here; the controller owns the single audio element and
@@ -24,6 +28,7 @@ export const initialPlayerState: PlayerUiState = {
   volume: 1,
   muted: false,
   error: null,
+  quality: loadQualityPreference(),
 };
 
 export const playerStore = create<PlayerUiState>(() => initialPlayerState);

@@ -6,6 +6,8 @@ import { SeekBar, TransportControls, VolumeControl } from '../components/control
 import { QueueList } from '../components/QueueList';
 import { EmptyState, SectionHeader } from '../components/states';
 import { PlaybackError } from '../components/PlayerBar';
+import { DeliveryStatus } from '../components/DeliveryStatus';
+import { LyricsPanel } from '../components/LyricsPanel';
 
 // Now playing: the full playback surface with the editable queue beneath it.
 export function NowPlayingPage() {
@@ -49,6 +51,7 @@ export function NowPlayingPage() {
                 {entry.track.album === entry.track.title ? 'View album' : entry.track.album ?? 'View album'}
               </Link>
             ) : null}
+            <DeliveryStatus className="mt-2" />
             <div className="mt-6">
               <SeekBar testid="seek-lg" large />
             </div>
@@ -62,6 +65,8 @@ export function NowPlayingPage() {
           </div>
         </section>
       )}
+
+      {entry != null ? <LyricsPanel /> : null}
 
       {queue.entries.length > 0 ? (
         <section aria-labelledby="queue-heading">

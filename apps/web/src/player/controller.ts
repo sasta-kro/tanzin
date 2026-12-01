@@ -1,6 +1,11 @@
 // The single native audio controller. One HTMLAudioElement is created once
 // and survives every route change; views reflect its state through the
 // player store instead of building independent players.
+//
+// A second, detached audio element may buffer exactly one likely next queue
+// entry so advancing to it starts without a new download. The preloader is
+// never a player: it is never played, has no listeners of its own and is
+// bound as the active element only at promotion.
 
 import {
   addLast,
@@ -9,6 +14,7 @@ import {
   currentEntry,
   cycleRepeat,
   moveEntry,
+  nextUid,
   playEntry,
   playNext,
   playTracks,
@@ -17,6 +23,7 @@ import {
   skipPrevious,
   toggleShuffle,
   type QueueEntry,
+  type QueueState,
   type TrackMeta,
 } from './queue';
 import { initialPlayerState, playerStore } from './store';
@@ -28,7 +35,7 @@ import {
 } from './persistence';
 import { syncMediaSession, syncMediaSessionPosition } from './mediaSession';
 import { artworkUrl, trackMediaUrl } from '../api/queries';
-import { recordPlaybackEvent } from '../api';
+import { getTrackMediaInfo, recordPlaybackEvent } from '../api';
 import {
   applyPositionSample,
   createOccurrence,
@@ -38,6 +45,8 @@ import {
   type OccurrenceState,
 } from './playAccumulator';
 import { ReportQueue, type ReportOutcome } from './reportQueue';
+import { supportedSourceFormats } from './capabilities';
+import { saveQualityPreference, type QualityMode } from './quality';
 
 const SAVE_INTERVAL_MS = 5000;
 
@@ -57,8 +66,19 @@ function newOccurrenceId(): string {
   return `${out.slice(0, 8)}-${out.slice(8, 12)}-${out.slice(12, 16)}-${out.slice(16, 20)}-${out.slice(20)}`;
 }
 
+interface LoadOptions {
+  autoplay: boolean;
+  resumeMs?: number;
+  // continue keeps the playing queue entry's listening occurrence across a
+  // retry, a seek-backed recovery or a quality-driven source change, so
+  // recovery never reports the same listen twice. Every new queue entry
+  // starts a fresh occurrence.
+  occurrence?: 'new' | 'continue';
+}
+
 class PlayerController {
   private audio: HTMLAudioElement | null = null;
+  private audioControls: AbortController | null = null;
   private accountId: string | null = null;
   private pendingSeekMs: number | null = null;
   private loadedUid: string | null = null;
@@ -74,6 +94,12 @@ class PlayerController {
   private occurrence: OccurrenceState | null = null;
   private seekingInFlight = false;
   private reports = new ReportQueue((report) => this.sendReport(report));
+  // One-track preloader: a detached, never-played element buffering the
+  // likely next entry. preloadGeneration invalidates in-flight delivery
+  // probes when the candidate or the device state changes.
+  private preloadEl: HTMLAudioElement | null = null;
+  private preloadUid: string | null = null;
+  private preloadGeneration = 0;
 
   // The element is created lazily so imports stay safe in non-browser tests.
   ensureAudio(): HTMLAudioElement {
@@ -82,12 +108,11 @@ class PlayerController {
       throw new Error('player requires a browser document');
     }
     const element = document.createElement('audio');
-    element.dataset.testid = 'audio';
     element.preload = 'metadata';
     element.setAttribute('data-testid', 'audio');
     document.body.appendChild(element);
     this.audio = element;
-    this.attachListeners();
+    this.bindAudio(element);
     this.bindPageLifecycle();
     return element;
   }
@@ -101,76 +126,86 @@ class PlayerController {
     return this.accountId;
   }
 
-  private attachListeners(): void {
-    const audio = this.ensureAudio();
+  // Event handlers capture the element they are bound to and are removed
+  // together with it, so a retired element can never write state again.
+  private bindAudio(element: HTMLAudioElement): void {
+    const controls = new AbortController();
+    this.audioControls = controls;
+    const signal = controls.signal;
 
     // Playing state comes from the playing event, which fires when audio is
     // actually being produced, not from the play() call itself.
-    audio.addEventListener('playing', () => {
+    element.addEventListener('playing', () => {
       playerStore.setState({ status: 'playing', error: null });
       this.syncMediaSession(true);
       // Resumed playback is a delivery opportunity for pending reports.
       void this.reports.flush();
-    });
-    audio.addEventListener('waiting', () => {
+    }, { signal });
+    element.addEventListener('waiting', () => {
       const { status } = playerStore.getState();
       if (status === 'playing' || status === 'buffering') {
         playerStore.setState({ status: 'buffering' });
       }
-    });
-    audio.addEventListener('pause', () => {
+    }, { signal });
+    element.addEventListener('pause', () => {
       const { status } = playerStore.getState();
       if (status !== 'error' && status !== 'idle' && status !== 'loading') {
         playerStore.setState({ status: 'paused' });
       }
       this.syncMediaSession(false);
       this.persistSnapshot();
-    });
-    audio.addEventListener('seeking', () => {
+    }, { signal });
+    element.addEventListener('seeking', () => {
       // A seek must not bridge its jump as listening time, even when the
       // jump is small enough to look like an ordinary delta. The seeking
       // state gates accumulation because a timeupdate can land between
       // the seeking and seeked events.
       this.seekingInFlight = true;
-    });
-    audio.addEventListener('seeked', () => {
+    }, { signal });
+    element.addEventListener('seeked', () => {
       this.seekingInFlight = false;
       if (this.occurrence != null) {
-        this.occurrence = markSeeked(this.occurrence, Math.round(audio.currentTime * 1000));
+        this.occurrence = markSeeked(this.occurrence, Math.round(element.currentTime * 1000));
       }
-    });
-    audio.addEventListener('timeupdate', () => {
-      playerStore.setState({ positionMs: Math.round(audio.currentTime * 1000) });
+    }, { signal });
+    element.addEventListener('timeupdate', () => {
+      playerStore.setState({ positionMs: Math.round(element.currentTime * 1000) });
       this.maybePersistProgress();
-      this.recordListeningProgress(Math.round(audio.currentTime * 1000));
-    });
-    audio.addEventListener('durationchange', () => {
-      playerStore.setState({ durationMs: Math.round(audio.duration * 1000) || 0 });
-    });
-    audio.addEventListener('loadedmetadata', () => {
+      this.recordListeningProgress(Math.round(element.currentTime * 1000));
+    }, { signal });
+    element.addEventListener('durationchange', () => {
+      playerStore.setState({ durationMs: Math.round(element.duration * 1000) || 0 });
+    }, { signal });
+    element.addEventListener('loadedmetadata', () => {
       // Restored sessions resume at the saved position once the element can
       // accept seeks.
-      if (this.pendingSeekMs != null && Number.isFinite(audio.duration)) {
-        audio.currentTime = Math.min(this.pendingSeekMs / 1000, audio.duration);
+      if (this.pendingSeekMs != null && Number.isFinite(element.duration)) {
+        element.currentTime = Math.min(this.pendingSeekMs / 1000, element.duration);
         this.pendingSeekMs = null;
-        playerStore.setState({ positionMs: Math.round(audio.currentTime * 1000) });
+        playerStore.setState({ positionMs: Math.round(element.currentTime * 1000) });
       }
-      playerStore.setState({ durationMs: Math.round(audio.duration * 1000) || 0 });
-    });
-    audio.addEventListener('ended', () => {
+      playerStore.setState({ durationMs: Math.round(element.duration * 1000) || 0 });
+    }, { signal });
+    element.addEventListener('ended', () => {
       this.handleEnded();
-    });
-    audio.addEventListener('error', () => {
-      if (!audio.getAttribute('src')) return;
+    }, { signal });
+    element.addEventListener('error', () => {
+      if (!element.getAttribute('src')) return;
       playerStore.setState({
         status: 'error',
         error: 'Playback failed. The track may be unavailable or the connection interrupted.',
       });
-    });
-    audio.addEventListener('volumechange', () => {
-      playerStore.setState({ volume: audio.volume, muted: audio.muted });
+    }, { signal });
+    element.addEventListener('volumechange', () => {
+      playerStore.setState({ volume: element.volume, muted: element.muted });
       this.persistSnapshot();
-    });
+    }, { signal });
+  }
+
+  // Detaches every listener from the active element before it is retired.
+  private unbindActiveAudio(): void {
+    this.audioControls?.abort();
+    this.audioControls = null;
   }
 
   private bindPageLifecycle(): void {
@@ -255,16 +290,22 @@ class PlayerController {
     this.reports.reset();
   }
 
-  private setQueueState(nextQueue: ReturnType<typeof playerStore.getState>['queue']): void {
+  private setQueueState(nextQueue: QueueState): void {
     playerStore.setState({ queue: nextQueue });
     this.persistSnapshot();
   }
 
-  private load(entry: QueueEntry, options: { autoplay: boolean; resumeMs?: number }): void {
+  private load(entry: QueueEntry, options: LoadOptions): void {
+    // A preloaded buffer for this exact entry is promoted instead of
+    // re-fetched, so the queued bytes are the bytes that play.
+    if (this.preloadUid === entry.uid && this.preloadEl != null) {
+      this.promotePreload(entry, options);
+      return;
+    }
     const audio = this.ensureAudio();
     const generation = ++this.loadGeneration;
     this.loadedUid = entry.uid;
-    this.beginOccurrence(entry);
+    this.beginOrContinueOccurrence(entry, options, options.resumeMs ?? 0);
     this.pendingSeekMs = options.resumeMs ?? null;
     playerStore.setState({
       status: options.autoplay ? 'loading' : 'paused',
@@ -272,7 +313,7 @@ class PlayerController {
       durationMs: entry.track.durationMs,
       error: null,
     });
-    audio.src = trackMediaUrl(entry.track.id);
+    audio.src = this.mediaUrlFor(entry.track.id);
     audio.load();
     if (options.autoplay) {
       void audio.play().catch(() => {
@@ -284,6 +325,140 @@ class PlayerController {
     }
     this.syncMediaSession(options.autoplay);
     this.persistSnapshot(true);
+    this.syncPreload();
+  }
+
+  private beginOrContinueOccurrence(entry: QueueEntry, options: LoadOptions, resumeMs: number): void {
+    if (options.occurrence === 'continue' && this.occurrence != null) {
+      // The same queue entry keeps its occurrence: the position jump of a
+      // retry, recovery or source change must not bridge as listening time.
+      this.occurrence = markSeeked(this.occurrence, resumeMs);
+      return;
+    }
+    this.beginOccurrence(entry);
+  }
+
+  // The media URL for one track carries the device quality mode and this
+  // browser's capability hint. Both come from validated device state; the
+  // server still authorizes track and quality per request.
+  private mediaUrlFor(trackId: string): string {
+    const { quality } = playerStore.getState();
+    return trackMediaUrl(trackId, quality, supportedSourceFormats());
+  }
+
+  // Preloading ----------------------------------------------------------------
+
+  // The likely next entry under the current repeat and play order, or null
+  // when nothing may be preloaded. Repeat one replays the current entry, so
+  // nothing is buffered ahead for it.
+  private preloadCandidateUid(queue: QueueState): string | null {
+    if (queue.repeat === 'one') return null;
+    const candidate = nextUidForPreload(queue);
+    if (candidate == null || candidate === queue.currentUid) return null;
+    return candidate;
+  }
+
+  // Selective one-track preloading. Reduced-data quality, a signed-out
+  // session and converted deliveries all suppress it: preloads never start
+  // live conversions. A superseded candidate cancels the pending probe and
+  // any buffered element.
+  private syncPreload(): void {
+    const state = playerStore.getState();
+    const candidateUid = this.preloadCandidateUid(state.queue);
+    if (candidateUid == null || this.accountId == null || state.quality === 'datasaver') {
+      this.cancelPreload();
+      return;
+    }
+    if (this.preloadUid === candidateUid) return;
+    this.cancelPreload();
+
+    const candidate = state.queue.entries.find((entry) => entry.uid === candidateUid);
+    if (candidate == null) return;
+
+    const generation = ++this.preloadGeneration;
+    const quality = state.quality;
+    const accept = supportedSourceFormats();
+    void this.probeAndBuffer(candidate, quality, accept, generation);
+  }
+
+  private async probeAndBuffer(candidate: QueueEntry, quality: QualityMode, accept: string, generation: number): Promise<void> {
+    // The delivery decision is authoritative and starts no conversion; a
+    // converted next track would burn the conversion budget for nothing.
+    let direct = false;
+    try {
+      const { data, error } = await getTrackMediaInfo({
+        path: { id: candidate.track.id },
+        query: { quality, ...(accept.length > 0 ? { accept } : {}) },
+      });
+      direct = error == null && data?.delivery === 'direct';
+    } catch {
+      direct = false;
+    }
+    if (generation !== this.preloadGeneration || !direct) return;
+    if (typeof document === 'undefined') return;
+
+    const element = document.createElement('audio');
+    element.preload = 'auto';
+    element.setAttribute('data-testid', 'audio-preload');
+    element.src = trackMediaUrl(candidate.track.id, quality, accept);
+    this.preloadEl = element;
+    this.preloadUid = candidate.uid;
+  }
+
+  private cancelPreload(): void {
+    this.preloadGeneration += 1;
+    const element = this.preloadEl;
+    this.preloadEl = null;
+    this.preloadUid = null;
+    if (element != null) {
+      element.removeAttribute('src');
+      element.load();
+    }
+  }
+
+  // Promotes the buffered element to the active player. The outgoing element
+  // is unbound first, so its final events cannot write state, and the
+  // preloaded element keeps its buffered bytes through the swap.
+  private promotePreload(entry: QueueEntry, options: LoadOptions): void {
+    const preloaded = this.preloadEl as HTMLAudioElement;
+    this.preloadEl = null;
+    this.preloadUid = null;
+    this.preloadGeneration += 1;
+
+    const outgoing = this.audio;
+    this.unbindActiveAudio();
+    if (outgoing != null) {
+      outgoing.pause();
+      outgoing.removeAttribute('src');
+      outgoing.load();
+      outgoing.removeAttribute('data-testid');
+      outgoing.remove();
+    }
+
+    const generation = ++this.loadGeneration;
+    this.audio = preloaded;
+    preloaded.setAttribute('data-testid', 'audio');
+    document.body.appendChild(preloaded);
+    this.bindAudio(preloaded);
+
+    this.loadedUid = entry.uid;
+    this.beginOrContinueOccurrence(entry, options, options.resumeMs ?? 0);
+    this.pendingSeekMs = options.resumeMs ?? null;
+    playerStore.setState({
+      status: options.autoplay ? 'loading' : 'paused',
+      positionMs: options.resumeMs ?? 0,
+      durationMs: entry.track.durationMs,
+      error: null,
+    });
+    if (options.autoplay) {
+      void preloaded.play().catch(() => {
+        if (generation !== this.loadGeneration) return;
+        playerStore.setState({ status: 'paused' });
+      });
+    }
+    this.syncMediaSession(options.autoplay);
+    this.persistSnapshot(true);
+    this.syncPreload();
   }
 
   private handleEnded(): void {
@@ -295,6 +470,7 @@ class PlayerController {
       this.clearAudioSource();
       this.syncMediaSession(false);
       this.persistSnapshot(true);
+      this.syncPreload();
       return;
     }
     const entry = currentEntry(result.state);
@@ -358,10 +534,12 @@ class PlayerController {
 
   queueTrackNext(track: TrackMeta): void {
     this.setQueueState(playNext(playerStore.getState().queue, track));
+    this.syncPreload();
   }
 
   queueTrackLast(track: TrackMeta): void {
     this.setQueueState(addLast(playerStore.getState().queue, track));
+    this.syncPreload();
   }
 
   removeQueueEntry(uid: string): void {
@@ -375,10 +553,12 @@ class PlayerController {
       this.syncMediaSession(false);
     }
     this.persistSnapshot();
+    this.syncPreload();
   }
 
   moveQueueEntry(uid: string, direction: 'up' | 'down'): void {
     this.setQueueState(moveEntry(playerStore.getState().queue, uid, direction));
+    this.syncPreload();
   }
 
   clearQueue(): void {
@@ -387,14 +567,40 @@ class PlayerController {
     this.clearAudioSource();
     this.syncMediaSession(false);
     this.persistSnapshot(true);
+    this.syncPreload();
   }
 
   toggleShuffle(): void {
     this.setQueueState(toggleShuffle(playerStore.getState().queue));
+    this.syncPreload();
   }
 
   cycleRepeat(): void {
     this.setQueueState(cycleRepeat(playerStore.getState().queue));
+    this.syncPreload();
+  }
+
+  // Quality -----------------------------------------------------------------
+
+  // Applies a new device quality mode. A loaded track reloads from the new
+  // source at its current position while keeping its listening occurrence:
+  // a source change is a seek boundary, not a new listen. Otherwise the
+  // choice applies to the next load.
+  setQuality(mode: QualityMode): void {
+    saveQualityPreference(mode);
+    const { queue, status, positionMs } = playerStore.getState();
+    playerStore.setState({ quality: mode });
+
+    const entry = currentEntry(queue);
+    if (entry == null || this.loadedUid !== entry.uid) {
+      this.syncPreload();
+      return;
+    }
+    const wasPlaying = status === 'playing' || status === 'buffering';
+    this.load(entry, { autoplay: wasPlaying, resumeMs: positionMs, occurrence: 'continue' });
+    if (!wasPlaying) {
+      playerStore.setState({ status: 'paused' });
+    }
   }
 
   // Transport ---------------------------------------------------------------
@@ -423,6 +629,7 @@ class PlayerController {
     if (entry != null) {
       this.load(entry, { autoplay: true });
     }
+    this.syncPreload();
   }
 
   previous(): void {
@@ -431,15 +638,20 @@ class PlayerController {
     const next = skipPrevious(queue, positionMs);
     playerStore.setState({ queue: next });
     const entry = currentEntry(next);
-    if (entry == null) return;
+    if (entry == null) {
+      this.syncPreload();
+      return;
+    }
     if (entry.uid === this.loadedUid) {
       // Replay of the current entry, or a boundary hold.
       this.ensureAudio().currentTime = 0;
       playerStore.setState({ positionMs: 0 });
       if (playerStore.getState().status !== 'playing') this.playCurrent();
+      this.syncPreload();
       return;
     }
     this.load(entry, { autoplay: true });
+    this.syncPreload();
   }
 
   seekMs(ms: number): void {
@@ -474,7 +686,7 @@ class PlayerController {
     const entry = currentEntry(playerStore.getState().queue);
     if (entry == null) return;
     const { positionMs } = playerStore.getState();
-    this.load(entry, { autoplay: true, resumeMs: positionMs });
+    this.load(entry, { autoplay: true, resumeMs: positionMs, occurrence: 'continue' });
   }
 
   // Session lifecycle -------------------------------------------------------
@@ -507,6 +719,7 @@ class PlayerController {
     if (entry != null) {
       this.load(entry, { autoplay: false, resumeMs: snapshot.positionMs });
     }
+    this.syncPreload();
   }
 
   // Stops playback and wipes account-scoped client state on logout or an
@@ -514,6 +727,7 @@ class PlayerController {
   // next sign-in starts clean. Undelivered play reports are dropped with the
   // account so one listener's listening can never be reported for another.
   resetForAccountChange(outgoingAccountId: string | null): void {
+    this.cancelPreload();
     if (this.audio != null) {
       this.audio.pause();
     }
@@ -528,8 +742,10 @@ class PlayerController {
   }
 
   // An expired session stops playback but keeps the queue visible until the
-  // listener signs back in with the same account.
+  // listener signs back in with the same account. Buffered preload work
+  // stops with the session as well.
   handleSessionLost(): void {
+    this.cancelPreload();
     if (this.audio != null && !this.audio.paused) {
       this.audio.pause();
     }
@@ -605,6 +821,16 @@ class PlayerController {
     const { durationMs, positionMs } = playerStore.getState();
     syncMediaSessionPosition(durationMs / 1000, positionMs / 1000);
   }
+}
+
+// The preload candidate follows the play order; when the queue wraps under
+// repeat-all the first entry is the next one. Repeat one never preloads.
+function nextUidForPreload(queue: QueueState): string | null {
+  if (queue.currentUid == null) return null;
+  const next = nextUid(queue);
+  if (next != null) return next;
+  if (queue.repeat === 'all') return queue.order[0] ?? null;
+  return null;
 }
 
 export const player = new PlayerController();

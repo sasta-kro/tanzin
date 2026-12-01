@@ -12,7 +12,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -260,18 +262,22 @@ func (c *Client) CheckCredentials(ctx context.Context, username, password string
 	return false, err
 }
 
-// Song is a search result entry.
+// Song is a search result entry. Format and BitRateKbps carry the engine's
+// source facts for the delivery decision; both are empty when the engine
+// does not report them.
 type Song struct {
-	ID         string
-	Title      string
-	Artist     string
-	ArtistID   string
-	Album      string
-	AlbumID    string
-	Track      int
-	DiscNumber int
-	Year       int
-	DurationMs int
+	ID          string
+	Title       string
+	Artist      string
+	ArtistID    string
+	Album       string
+	AlbumID     string
+	Track       int
+	DiscNumber  int
+	Year        int
+	DurationMs  int
+	Format      string
+	BitRateKbps int
 }
 
 // Artist is a search result entry.
@@ -306,6 +312,8 @@ type searchSong struct {
 	DiscNumber int     `json:"discNumber"`
 	Year       int     `json:"year"`
 	Duration   float64 `json:"duration"`
+	Suffix     string  `json:"suffix"`
+	BitRate    int     `json:"bitRate"`
 }
 
 type searchArtist struct {
@@ -398,16 +406,18 @@ func (c *Client) Search(ctx context.Context, username, query string, songCount, 
 	songs := make([]Song, 0, len(result.Song))
 	for _, song := range result.Song {
 		songs = append(songs, Song{
-			ID:         song.ID,
-			Title:      song.Title,
-			Artist:     song.Artist,
-			ArtistID:   song.ArtistID,
-			Album:      song.Album,
-			AlbumID:    song.AlbumID,
-			Track:      song.Track,
-			DiscNumber: song.DiscNumber,
-			Year:       song.Year,
-			DurationMs: int(song.Duration*1000 + 0.5),
+			ID:          song.ID,
+			Title:       song.Title,
+			Artist:      song.Artist,
+			ArtistID:    song.ArtistID,
+			Album:       song.Album,
+			AlbumID:     song.AlbumID,
+			Track:       song.Track,
+			DiscNumber:  song.DiscNumber,
+			Year:        song.Year,
+			DurationMs:  int(song.Duration*1000 + 0.5),
+			Format:      song.Suffix,
+			BitRateKbps: song.BitRate,
 		})
 	}
 	artists := make([]Artist, 0, len(result.Artist))
@@ -593,6 +603,112 @@ func (c *Client) TrackDetail(ctx context.Context, username, trackID string) (Son
 	return songFromChild(envelope.searchSong), nil
 }
 
+// Lyrics is the sanitized lyric content of one track. When Synced is true
+// every line carries a valid start offset and lines are ordered by it.
+type Lyrics struct {
+	Synced bool
+	Lines  []LyricsLine
+}
+
+type LyricsLine struct {
+	StartMs int
+	Text    string
+}
+
+// Lyric bounds keep the public response predictable on malformed or hostile
+// engine content. Text is relayed as plain text and must be rendered as text.
+const (
+	lyricMaxLines      = 500
+	lyricMaxLineLength = 2000
+)
+
+type lyricsListEnvelope struct {
+	StructuredLyrics []structuredLyrics `json:"structuredLyrics"`
+}
+
+type structuredLyrics struct {
+	Synced bool           `json:"synced"`
+	Offset int            `json:"offset"`
+	Lang   string         `json:"lang"`
+	Line   []lyricsOnLine `json:"line"`
+}
+
+type lyricsOnLine struct {
+	Start *int   `json:"start"`
+	Value string `json:"value"`
+}
+
+// Lyrics returns the lyric content the engine holds for a validated track.
+// The engine answers missing lyrics with an empty list rather than an error.
+func (c *Client) Lyrics(ctx context.Context, username, trackID string) (Lyrics, error) {
+	var envelope lyricsListEnvelope
+	params := url.Values{}
+	params.Set("id", trackID)
+	if err := c.fetchInto(ctx, "getLyricsBySongId", params, username, "lyricsList", &envelope); err != nil {
+		return Lyrics{}, err
+	}
+	return buildLyrics(envelope), nil
+}
+
+// buildLyrics picks the best lyric entry and normalizes it. The engine
+// returns structured lyrics unsanitized: malformed timestamps surface as
+// out-of-order or absurd offsets, and lines may miss their start value. The
+// normalized form keeps every non-empty line, serves an entry with any
+// missing start as unsynced, clamps negative offsets and orders synced lines
+// by start.
+func buildLyrics(envelope lyricsListEnvelope) Lyrics {
+	best := -1
+	for index, entry := range envelope.StructuredLyrics {
+		if entry.Synced {
+			best = index
+			break
+		}
+		if best == -1 {
+			best = index
+		}
+	}
+	if best == -1 {
+		return Lyrics{Synced: false, Lines: []LyricsLine{}}
+	}
+	entry := envelope.StructuredLyrics[best]
+
+	lines := make([]LyricsLine, 0, len(entry.Line))
+	synced := entry.Synced
+	for _, raw := range entry.Line {
+		text := strings.TrimSpace(raw.Value)
+		if text == "" {
+			continue
+		}
+		if len(text) > lyricMaxLineLength {
+			text = text[:lyricMaxLineLength]
+		}
+		if raw.Start == nil {
+			// One unstampable line breaks the sync invariant for the whole
+			// entry: serving it unsynced keeps the content usable.
+			synced = false
+			lines = append(lines, LyricsLine{Text: text})
+			continue
+		}
+		start := *raw.Start + entry.Offset
+		if start < 0 {
+			start = 0
+		}
+		lines = append(lines, LyricsLine{StartMs: start, Text: text})
+	}
+	if len(lines) > lyricMaxLines {
+		lines = lines[:lyricMaxLines]
+	}
+	if synced && len(lines) > 0 {
+		sort.SliceStable(lines, func(i, j int) bool { return lines[i].StartMs < lines[j].StartMs })
+	} else {
+		synced = false
+		for index := range lines {
+			lines[index].StartMs = 0
+		}
+	}
+	return Lyrics{Synced: synced, Lines: lines}
+}
+
 func catalogAlbumToAlbum(entry catalogAlbum) CatalogAlbum {
 	return CatalogAlbum{
 		Album: Album{
@@ -609,16 +725,18 @@ func catalogAlbumToAlbum(entry catalogAlbum) CatalogAlbum {
 
 func songFromChild(child searchSong) Song {
 	return Song{
-		ID:         child.ID,
-		Title:      child.Title,
-		Artist:     child.Artist,
-		ArtistID:   child.ArtistID,
-		Album:      child.Album,
-		AlbumID:    child.AlbumID,
-		Track:      child.Track,
-		DiscNumber: child.DiscNumber,
-		Year:       child.Year,
-		DurationMs: int(child.Duration*1000 + 0.5),
+		ID:          child.ID,
+		Title:       child.Title,
+		Artist:      child.Artist,
+		ArtistID:    child.ArtistID,
+		Album:       child.Album,
+		AlbumID:     child.AlbumID,
+		Track:       child.Track,
+		DiscNumber:  child.DiscNumber,
+		Year:        child.Year,
+		DurationMs:  int(child.Duration*1000 + 0.5),
+		Format:      child.Suffix,
+		BitRateKbps: child.BitRate,
 	}
 }
 
@@ -646,6 +764,18 @@ func (c *Client) NewStreamRequest(ctx context.Context, username, trackID string)
 	// silently re-encode a stream Tanzin intends to pass through untouched.
 	query.Set("id", trackID)
 	query.Set("format", "raw")
+	return c.newRequest(ctx, "stream", query, username)
+}
+
+// NewConvertedStreamRequest builds the upstream request for an on-demand
+// conversion of a validated track. Both the output codec and the bitrate
+// ceiling are computed from validated inputs inside Tanzin; a client can
+// never override them, only the quality mode it is authorized to request.
+func (c *Client) NewConvertedStreamRequest(ctx context.Context, username, trackID, format string, maxBitRate int) (*http.Request, error) {
+	query := url.Values{}
+	query.Set("id", trackID)
+	query.Set("format", format)
+	query.Set("maxBitRate", strconv.Itoa(maxBitRate))
 	return c.newRequest(ctx, "stream", query, username)
 }
 

@@ -434,3 +434,29 @@ input[type="range"].rail::-moz-range-thumb {
     animation: none;
   }
 }
+
+/* --------------------------------------------------------------------------
+ * Lyrics
+ * ------------------------------------------------------------------------ */
+
+.lyrics-line {
+  transition: color 200ms ease, opacity 200ms ease;
+}
+
+.lyrics-line-active {
+  color: var(--ink);
+  opacity: 1;
+}
+
+.lyrics-line-idle {
+  color: var(--ink);
+  opacity: 0.55;
+}
+
+.lyrics-scroll {
+  /* The lyric lines anchor their offsetTop to this scroll container. */
+  position: relative;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
