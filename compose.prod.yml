@@ -191,8 +191,12 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:2026.11.0
     # The tunnel token never enters the environment or the command line: it
-    # is read from the mounted secret file.
-    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "--token-file", "/run/secrets/tunnel_token", "run"]
+    # is read from the mounted secret file. Flag placement matters:
+    # --metrics and --no-autoupdate belong to the parent `tunnel` command,
+    # --token-file to the `run` subcommand; either flag on the other level
+    # aborts with "flag provided but not defined" and the stack stays
+    # private (fail closed).
+    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run", "--token-file", "/run/secrets/tunnel_token"]
     secrets:
       - tunnel_token
     networks:
@@ -216,11 +220,12 @@ services:
   prometheus:
     image: prom/prometheus:v3.5.4
     command:
+      # No --web.enable-lifecycle: reload-via-HTTP stays off by default, and
+      # this Prometheus build rejects boolean flags written as =false.
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
       - "--storage.tsdb.retention.time=${TANZIN_METRICS_RETENTION:-15d}"
       - "--storage.tsdb.retention.size=${TANZIN_METRICS_RETENTION_SIZE:-2GB}"
-      - "--web.enable-lifecycle=false"
     volumes:
       - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./infra/observability/alerts.yml:/etc/prometheus/alerts.yml:ro

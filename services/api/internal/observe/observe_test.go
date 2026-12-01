@@ -128,6 +128,31 @@ func TestInitTracingDisabled(t *testing.T) {
 	}
 }
 
+// An enabled endpoint must install the provider without a resource merge
+// error. Regression: merging schema-pinned service attributes onto the SDK
+// default resource failed startup with "conflicting Schema URL" the moment
+// the SDK's bundled semconv moved past the pinned one (semconv 1.34.0
+// against sdk 1.47's 1.43.0 default), so the first live run with
+// TANZIN_OTEL_EXPORTER_OTLP_ENDPOINT set crashed at boot. The collector
+// need not exist: exporter construction does not dial, which keeps this
+// test hermetic.
+func TestInitTracingEnabledBuildsProvider(t *testing.T) {
+	shutdown, err := InitTracing(context.Background(), TracingOptions{
+		Endpoint:       "http://127.0.0.1:4318",
+		SampleRatio:    1.0,
+		ServiceName:    "tanzin-api-test",
+		ServiceVersion: "test",
+	})
+	if err != nil {
+		t.Fatalf("InitTracing with an endpoint failed: %v", err)
+	}
+	// The exporter may hold a background worker; a short-lived context
+	// bounds the flush attempt against the unreachable collector.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = shutdown(ctx) // an unreachable collector must not fail this test
+}
+
 // RecordRouteOnSpan must not panic without an active span provider.
 func TestRecordRouteOnSpanNoop(t *testing.T) {
 	RecordRouteOnSpan(context.Background(), http.MethodGet, "/api/v1/x")

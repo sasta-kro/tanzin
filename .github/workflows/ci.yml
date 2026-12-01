@@ -144,6 +144,13 @@ jobs:
           docker run --rm -v "$PWD/infra/observability/alerts.yml:/alerts.yml:ro" \
             --entrypoint /bin/promtool prom/prometheus:v3.5.4 \
             check rules --lint=all /alerts.yml
+      - name: Grafana dashboards are valid JSON
+        run: |
+          # Provisioning skips an unparseable dashboard silently, so the
+          # files are validated before they ever reach a Grafana instance.
+          for f in infra/observability/grafana/dashboards/*.json; do
+            python3 -m json.tool "$f" >/dev/null || { echo "::error::$f is not valid JSON" >&2; exit 1; }
+          done
 
   images:
     runs-on: ubuntu-latest

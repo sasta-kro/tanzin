@@ -8,7 +8,7 @@
 # Backups land under TANZIN_DATA_ROOT/backups as timestamped directories.
 # Caches, metrics and media are never copied. A backup stored only on the
 # same disk as the database protects nothing: copy at least the newest
-# directory off the guest after every run (see the operator notes).
+# directory off the guest after every run (see docs/OPERATOR-NOTES.md).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -72,13 +72,20 @@ echo "==> counts manifest"
 USERS=$($COMPOSE exec -T postgres psql -U tanzin -d tanzin -Atc 'select count(*) from users')
 SESSIONS=$($COMPOSE exec -T postgres psql -U tanzin -d tanzin -Atc 'select count(*) from sessions')
 PLAY_EVENTS=$($COMPOSE exec -T postgres psql -U tanzin -d tanzin -Atc 'select count(*) from play_events')
-PLAYLISTS=$($COMPOSE exec -T navidrome sh -c "sqlite3 /data/navidrome.db 'select count(*) from playlist'" 2>/dev/null || echo "?")
-STARRED=$($COMPOSE exec -T navidrome sh -c "sqlite3 /data/navidrome.db 'select count(*) from starred'" 2>/dev/null || echo "?")
+# Engine counts are best effort: a failed query records null (still valid
+# JSON) and prod-restore.sh skips a null field instead of comparing garbage.
+engine_count() {
+    local value
+    value=$($COMPOSE exec -T navidrome sh -c "sqlite3 /data/navidrome.db 'select count(*) from $1'" 2>/dev/null || true)
+    if [[ "$value" =~ ^[0-9]+$ ]]; then echo "$value"; else echo null; fi
+}
+PLAYLISTS=$(engine_count playlist)
+STARRED=$(engine_count starred)
 cat > "$OUT_DIR/counts.json" <<EOF
 {
   "created_at_utc": "$STAMP",
   "postgres": {"users": $USERS, "sessions": $SESSIONS, "play_events": $PLAY_EVENTS},
-  "navidrome": {"playlists": ${PLAYLISTS:-0}, "starred": ${STARRED:-0}}
+  "navidrome": {"playlists": $PLAYLISTS, "starred": $STARRED}
 }
 EOF
 cat "$OUT_DIR/counts.json"
@@ -92,7 +99,21 @@ if [ "$INCLUDE_SECRETS" -eq 1 ]; then
 fi
 
 echo "==> integrity manifest"
-( cd "$OUT_DIR" && shasum -a 256 * > SHA256SUMS 2>/dev/null || (cd "$OUT_DIR" && sha256sum * > SHA256SUMS) )
+# Hash an explicit file list into a temporary name, then rename. A plain
+# `sha256sum *` cannot be used: when shasum is unavailable (typical Linux
+# guest) its failed redirect has already created an empty SHA256SUMS, the
+# fallback glob then includes the manifest itself, and the recorded
+# self-hash can never verify.
+MANIFEST_FILES=(postgres.dump navidrome.db counts.json)
+if [ "$INCLUDE_SECRETS" -eq 1 ]; then
+    MANIFEST_FILES+=(secrets.tar.gz environment.env)
+fi
+if command -v shasum >/dev/null 2>&1; then
+    ( cd "$OUT_DIR" && shasum -a 256 "${MANIFEST_FILES[@]}" > SHA256SUMS.tmp )
+else
+    ( cd "$OUT_DIR" && sha256sum "${MANIFEST_FILES[@]}" > SHA256SUMS.tmp )
+fi
+mv -f "$OUT_DIR/SHA256SUMS.tmp" "$OUT_DIR/SHA256SUMS"
 chmod 600 "$OUT_DIR"/*
 
 echo "==> pruning (keeping newest $KEEP)"

@@ -2,7 +2,7 @@
 # Restore rehearsal and recovery for the Tanzin production stack.
 #
 #   scripts/prod-restore.sh --backup-dir DIR --data-root DIR --secrets-dir DIR
-#                           [--project-name NAME] [--keep-on-failure]
+#                           [--project-name NAME] [--rehearsal] [--keep-on-failure]
 #
 # Safety properties, verified by the rehearsal:
 #   - the target data root must not back any running container (docker
@@ -15,6 +15,9 @@
 #     development stacks are untouched
 #   - the restored databases are compared against the backup's counts
 #     manifest and a nonzero exit reports any drift
+#   - on failure NOTHING is deleted by default, so a real recovery keeps
+#     its evidence and restored secret material; automatic teardown of the
+#     disposable target requires the explicit --rehearsal flag
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,6 +26,7 @@ DATA_ROOT=""
 SECRETS_DIR=""
 PROJECT_NAME="tanzin-restore-$$"
 KEEP_ON_FAILURE=0
+REHEARSAL=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -31,12 +35,13 @@ while [ $# -gt 0 ]; do
         --secrets-dir) SECRETS_DIR="${2:?}"; shift 2 ;;
         --project-name) PROJECT_NAME="${2:?}"; shift 2 ;;
         --keep-on-failure) KEEP_ON_FAILURE=1; shift ;;
+        --rehearsal) REHEARSAL=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 
 if [ -z "$BACKUP_DIR" ] || [ -z "$DATA_ROOT" ] || [ -z "$SECRETS_DIR" ]; then
-    echo "usage: $0 --backup-dir DIR --data-root DIR --secrets-dir DIR [--project-name NAME] [--keep-on-failure]" >&2
+    echo "usage: $0 --backup-dir DIR --data-root DIR --secrets-dir DIR [--project-name NAME] [--rehearsal] [--keep-on-failure]" >&2
     exit 2
 fi
 
@@ -48,12 +53,27 @@ for required in postgres.dump navidrome.db counts.json; do
 done
 
 cleanup() {
-    if [ "${RESTORE_FAILED:-0}" -eq 1 ] && [ "$KEEP_ON_FAILURE" -eq 0 ]; then
-        echo "==> restore failed: removing the disposable target and stack"
-        docker compose -p "$PROJECT_NAME" -f "$ROOT/compose.prod.yml" down -v --remove-orphans >/dev/null 2>&1 || true
+    if [ "${RESTORE_FAILED:-0}" -eq 1 ] && [ "$REHEARSAL" -eq 1 ] && [ "$KEEP_ON_FAILURE" -eq 0 ]; then
+        echo "==> restore failed: removing the disposable rehearsal target and stack (--rehearsal)"
+        # The production compose file carries required variables, so `down`
+        # must resolve it with the same env file the stack was started
+        # with, or it fails before touching anything.
+        if [ -n "${ENV_FILE:-}" ] && [ -f "$ENV_FILE" ]; then
+            docker compose -p "$PROJECT_NAME" -f "$ROOT/compose.prod.yml" --env-file "$ENV_FILE" \
+                down -v --remove-orphans >/dev/null 2>&1 || true
+        fi
+        # Belt and braces: force-remove anything the project left behind
+        # BEFORE deleting the target its postgres might still be writing.
+        docker ps -aq --filter "label=com.docker.compose.project=$PROJECT_NAME" | while read -r cid; do
+            [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1 || true
+        done
         rm -rf "$DATA_ROOT" "$SECRETS_DIR"
     else
-        echo "==> leaving the disposable stack and target for inspection (project: $PROJECT_NAME)"
+        echo "==> leaving the stack and target in place for inspection (project: $PROJECT_NAME)"
+        if [ "${RESTORE_FAILED:-0}" -eq 1 ]; then
+            echo "    nothing was auto-removed: teardown is opt-in via --rehearsal"
+            echo "    remove manually: docker compose -p $PROJECT_NAME -f $ROOT/compose.prod.yml --env-file <env file> down -v --remove-orphans"
+        fi
     fi
 }
 trap cleanup EXIT
@@ -103,7 +123,14 @@ echo "    dump structure verified"
 echo "==> preparing the disposable target"
 install -d -m 700 "$DATA_ROOT/postgres"
 install -d -m 750 "$DATA_ROOT/navidrome-data" "$DATA_ROOT/observability" "$DATA_ROOT/backups"
-chown -R 65534:65534 "$DATA_ROOT/navidrome-data" "$DATA_ROOT/observability"
+# Ownership by explicit uid needs root. On other hosts (Docker Desktop
+# rehearsals, non-root operators) the chown is skipped with a note, matching
+# prod-bootstrap.sh: container startup maps ownership there.
+if [ "$(id -u)" -eq 0 ]; then
+    chown -R 65534:65534 "$DATA_ROOT/navidrome-data" "$DATA_ROOT/observability"
+else
+    echo "    chown to 65534 skipped (not root; container startup handles ownership)"
+fi
 install -d -m 700 "$SECRETS_DIR"
 
 if [ -f "$BACKUP_DIR/secrets.tar.gz" ]; then
@@ -146,7 +173,11 @@ docker compose -p "$PROJECT_NAME" -f "$ROOT/compose.prod.yml" --env-file "$ENV_F
 
 echo "==> restoring Navidrome state"
 install -m 644 "$BACKUP_DIR/navidrome.db" "$DATA_ROOT/navidrome-data/navidrome.db"
-chown 65534:65534 "$DATA_ROOT/navidrome-data/navidrome.db"
+if [ "$(id -u)" -eq 0 ]; then
+    chown 65534:65534 "$DATA_ROOT/navidrome-data/navidrome.db"
+else
+    echo "    chown of navidrome.db skipped (not root)"
+fi
 
 echo "==> verifying restored counts against the manifest"
 count_field() {
@@ -173,10 +204,28 @@ check_count users "$GOT_USERS" "$EXPECTED_USERS"
 check_count sessions "$GOT_SESSIONS" "$EXPECTED_SESSIONS"
 check_count play_events "$GOT_EVENTS" "$EXPECTED_EVENTS"
 
-EXPECTED_PLAYLISTS=$(count_field navidrome playlists)
-GOT_PLAYLISTS=$(docker run --rm -v "$DATA_ROOT/navidrome-data:/data:ro" deluan/navidrome:0.65.0 \
-    sh -c "sqlite3 /data/navidrome.db 'select count(*) from playlist'" 2>/dev/null || echo "?")
-check_count playlists "$GOT_PLAYLISTS" "$EXPECTED_PLAYLISTS"
+# Engine-side counts: a field recorded as null in the backup (its query
+# failed during prod-backup.sh) is skipped rather than compared as garbage.
+# The count runs in a fresh navidrome container with the entrypoint
+# overridden to sh: the image entrypoint is the navidrome binary itself,
+# so a plain `docker run image sh -c ...` is parsed as a navidrome
+# subcommand and fails without ever reaching sqlite3. The database is
+# copied to the container's writable layer first: it carries the WAL
+# journal mode, and SQLite cannot open a WAL database on a read-only
+# mount because it must create the -shm/-wal sidecars even to read.
+check_engine_count() {
+    local name="$1" table="$2" want got
+    want=$(count_field navidrome "$name")
+    if [ "$want" = "None" ]; then
+        echo "    $name: not recorded in the backup manifest, skipping"
+        return
+    fi
+    got=$(docker run --rm --entrypoint sh -v "$DATA_ROOT/navidrome-data:/data:ro" deluan/navidrome:0.65.0 \
+        -c "cp /data/navidrome.db /tmp/check.db && sqlite3 /tmp/check.db 'select count(*) from $table'" 2>/dev/null || echo "?")
+    check_count "$name" "$got" "$want"
+}
+check_engine_count playlists playlist
+check_engine_count starred starred
 
 if [ "$DRIFT" -eq 1 ]; then
     echo "restore verification FAILED" >&2
@@ -185,4 +234,4 @@ if [ "$DRIFT" -eq 1 ]; then
 fi
 
 echo "restore complete and verified."
-echo "disposable project: $PROJECT_NAME (tear down with: docker compose -p $PROJECT_NAME -f $ROOT/compose.prod.yml down -v --remove-orphans)"
+echo "disposable project: $PROJECT_NAME (tear down with: docker compose -p $PROJECT_NAME -f $ROOT/compose.prod.yml --env-file $ENV_FILE down -v --remove-orphans)"

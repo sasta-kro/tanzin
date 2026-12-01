@@ -55,7 +55,7 @@
       "type": "table",
       "title": "Firing alerts",
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
-      "targets": [{ "expr": "ALERTS{alertstate=\"firing\"}", "format\": "table", "instant": true, "refId": "A" }]
+      "targets": [{ "expr": "ALERTS{alertstate=\"firing\"}", "format": "table", "instant": true, "refId": "A" }]
     }
   ]
 }

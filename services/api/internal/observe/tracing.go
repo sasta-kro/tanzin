@@ -66,10 +66,16 @@ func InitTracing(ctx context.Context, opts TracingOptions) (func(context.Context
 	if serviceName == "" {
 		serviceName = "tanzin-api"
 	}
+	// The service attributes are merged schema-less on purpose: the SDK's
+	// default resource carries the semconv schema URL of the SDK version,
+	// and resource.Merge refuses to combine two DIFFERENT schema URLs. A
+	// pinned SchemaURL here would crash startup on the next SDK bump whose
+	// default schema moves (it did with semconv 1.34.0 against sdk 1.47's
+	// 1.43.0 default). Schema-less attributes merge cleanly and keep the
+	// default resource's schema.
 	resource, err := sdkresource.Merge(
 		sdkresource.Default(),
-		sdkresource.NewWithAttributes(
-			semconv.SchemaURL,
+		sdkresource.NewSchemaless(
 			semconv.ServiceName(serviceName),
 			semconv.ServiceVersion(opts.ServiceVersion),
 		),
