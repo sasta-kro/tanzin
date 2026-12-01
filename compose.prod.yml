@@ -1,0 +1,358 @@
+# Tanzin production Compose for the Fedora Server guest (Linux AMD64).
+#
+# Deployment shape (spec section 10.1):
+#   Internet -> Cloudflare Tunnel (cloudflared) -> nginx -> web build + API
+#   Private: postgres, navidrome, prometheus, grafana, node-exporter, jaeger.
+#
+# Everything host-specific comes from the environment file (see
+# .env.production.example): TANZIN_DATA_ROOT (persistent layout under /srv/tanzin
+# on the guest) and TANZIN_SECRETS_DIR (operator-provisioned secret files).
+# Required variables use :? so a missing value fails the resolution outright:
+# the stack refuses to start half-configured.
+#
+# SELinux: the Tanzin-owned bind mounts below are relabeled with :z because
+# Docker manages their content. The music library mount intentionally does
+# NOT relabel: the operator prelabels it once with semanage/restorecon (see
+# the operator notes) so a container restart never rewrites labels across a
+# whole disk. The preflight script checks the context.
+
+name: tanzin-prod
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-deploy-defaults: &deploy-defaults
+  restart_policy:
+    condition: unless-stopped
+
+services:
+  nginx:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: tanzin-prod-nginx:latest
+    volumes:
+      - ./infra/nginx/nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      edge:
+        ipv4_address: 172.30.0.10
+    depends_on:
+      api:
+        condition: service_healthy
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      <<: *deploy-defaults
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 96M
+    logging: *default-logging
+
+  api:
+    build:
+      context: ./services/api
+      args:
+        # Baked into the binary so traces and /metrics identify the release.
+        TANZIN_SERVICE_VERSION: ${TANZIN_RELEASE_VERSION:-dev}
+    image: tanzin-prod-api:latest
+    environment:
+      TANZIN_LISTEN_ADDR: ":8080"
+      # The URL carries the database password and comes from the mounted
+      # secret file instead of the process environment.
+      TANZIN_DATABASE_URL_FILE: "/run/secrets/tanzin_database_url"
+      TANZIN_NAVIDROME_BASE_URL: "http://navidrome:4533"
+      TANZIN_NAVIDROME_USER_HEADER: "Remote-User"
+      TANZIN_NAVIDROME_CLIENT_NAME: "tanzin-api"
+      TANZIN_SESSION_TTL: "${TANZIN_SESSION_TTL:-720h}"
+      TANZIN_COOKIE_NAME: "tanzin_session"
+      # Behind Cloudflare Tunnel the session cookie must never leave HTTPS.
+      TANZIN_COOKIE_SECURE: "true"
+      TANZIN_ALLOWED_ORIGINS: "${TANZIN_PUBLIC_ORIGIN:?set TANZIN_PUBLIC_ORIGIN, e.g. https://tanzin.sasta.dev}"
+      TANZIN_TRUSTED_PROXY_CIDRS: "172.30.0.10/32"
+      TANZIN_LOGIN_RATE_LIMIT_PER_MINUTE: "30"
+      TANZIN_REDEEM_RATE_LIMIT_PER_MINUTE: "10"
+      TANZIN_INVITATION_RATE_LIMIT_PER_MINUTE: "30"
+      TANZIN_TELEMETRY_RATE_LIMIT_PER_MINUTE: "30"
+      TANZIN_MAX_CONCURRENT_CONVERSIONS: "2"
+      TANZIN_LOG_LEVEL: "info"
+      TANZIN_SERVICE_VERSION: "${TANZIN_RELEASE_VERSION:-dev}"
+      # Tracing stays disabled until the operator points it at the optional
+      # Jaeger profile (see .env.production.example).
+      TANZIN_OTEL_EXPORTER_OTLP_ENDPOINT: "${TANZIN_OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+      TANZIN_TRACES_SAMPLE_RATIO: "${TANZIN_TRACES_SAMPLE_RATIO:-0.1}"
+    secrets:
+      - tanzin_database_url
+    networks:
+      edge:
+        ipv4_address: 172.30.0.11
+      core:
+        ipv4_address: 172.31.0.10
+      monitoring:
+        ipv4_address: 172.32.0.10
+    depends_on:
+      postgres:
+        condition: service_healthy
+      navidrome:
+        condition: service_healthy
+    cap_drop:
+      - ALL
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    deploy:
+      <<: *deploy-defaults
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 256M
+    logging: *default-logging
+
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: tanzin
+      POSTGRES_DB: tanzin
+      POSTGRES_PASSWORD_FILE: "/run/secrets/postgres_password"
+    secrets:
+      - postgres_password
+    volumes:
+      - ${TANZIN_DATA_ROOT:?set TANZIN_DATA_ROOT, the persistent data root}/postgres:/var/lib/postgresql/data:z
+    networks:
+      core:
+        ipv4_address: 172.31.0.20
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tanzin -d tanzin"]
+      interval: 30s
+      timeout: 5s
+      retries: 12
+    deploy:
+      <<: *deploy-defaults
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 384M
+    logging: *default-logging
+
+  navidrome:
+    image: deluan/navidrome:0.65.0
+    user: "65534:65534"
+    env_file:
+      # Contains ND_ settings including the password encryption key; the
+      # bootstrap script writes it into the secrets directory with mode 600.
+      - ${TANZIN_SECRETS_DIR:?set TANZIN_SECRETS_DIR}/navidrome.env
+    environment:
+      # Prometheus metrics on a non-default path, matching the scrape job in
+      # infra/observability/prometheus.yml. The monitoring network boundary
+      # is the real control; the path only stops casual scanning.
+      ND_PROMETHEUS_ENABLED: "true"
+      ND_PROMETHEUS_METRICSPATH: "/tanzin-engine-metrics"
+    volumes:
+      - ${TANZIN_DATA_ROOT:?}/navidrome-data:/data:z
+      # Read-only music supply. The operator prelabels this mount for
+      # SELinux; preflight verifies the context and that it is not empty.
+      - ${TANZIN_MUSIC_DIR:?set TANZIN_MUSIC_DIR, the read-only music library path}:/music:ro
+    networks:
+      core:
+        ipv4_address: 172.31.0.30
+      monitoring:
+        ipv4_address: 172.32.0.30
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4533/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    deploy:
+      <<: *deploy-defaults
+      resources:
+        # Transcoding headroom for the bounded concurrent conversions.
+        limits:
+          cpus: "1.50"
+          memory: 768M
+    logging: *default-logging
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.0
+    # The tunnel token never enters the environment or the command line: it
+    # is read from the mounted secret file.
+    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "--token-file", "/run/secrets/tunnel_token", "run"]
+    secrets:
+      - tunnel_token
+    networks:
+      edge:
+        ipv4_address: 172.30.0.20
+      monitoring:
+        ipv4_address: 172.32.0.20
+    healthcheck:
+      test: ["CMD", "cloudflared", "--version"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    deploy:
+      <<: *deploy-defaults
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+    logging: *default-logging
+
+  prometheus:
+    image: prom/prometheus:v3.5.4
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=${TANZIN_METRICS_RETENTION:-15d}"
+      - "--storage.tsdb.retention.size=${TANZIN_METRICS_RETENTION_SIZE:-2GB}"
+      - "--web.enable-lifecycle=false"
+    volumes:
+      - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ${TANZIN_DATA_ROOT:?}/observability/prometheus:/prometheus:z
+    networks:
+      monitoring:
+        ipv4_address: 172.32.0.40
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+    deploy:
+      <<: *deploy-defaults
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana-oss:13.0.2
+    environment:
+      GF_SECURITY_ADMIN_USER: "${TANZIN_GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD__FILE: "/run/secrets/grafana_admin_password"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_ROOT_URL: "${TANZIN_GRAFANA_ROOT_URL:-http://localhost:3000}"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_GRAFANA_UPDATES: "false"
+    secrets:
+      - grafana_admin_password
+    volumes:
+      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ${TANZIN_DATA_ROOT:?}/observability/grafana:/var/lib/grafana:z
+    networks:
+      monitoring:
+        ipv4_address: 172.32.0.50
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+    deploy:
+      <<: *deploy-defaults
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    logging: *default-logging
+
+  node-exporter:
+    image: prom/node-exporter:v1.12.1
+    command:
+      - "--path.rootfs=/host"
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+)($|/)"
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+    networks:
+      monitoring:
+        ipv4_address: 172.32.0.60
+    cap_drop:
+      - ALL
+    deploy:
+      <<: *deploy-defaults
+      resources:
+        limits:
+          cpus: "0.20"
+          memory: 64M
+    logging: *default-logging
+
+  # Optional trace backend. Enable with: --profile traces and set
+  # TANZIN_OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
+  jaeger:
+    image: jaegertracing/all-in-one:1.76.0
+    profiles: ["traces"]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      # Bounded in-memory storage: sampling keeps volume low, and a restart
+      # losing recent traces is acceptable for this deployment.
+      SPAN_STORAGE_TYPE: "memory"
+      MEMORY_MAX_TRACES: "20000"
+    networks:
+      monitoring:
+        ipv4_address: 172.32.0.70
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:14269/health?fail=true"]
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+    deploy:
+      <<: *deploy-defaults
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+    logging: *default-logging
+
+secrets:
+  tanzin_database_url:
+    file: ${TANZIN_SECRETS_DIR:?set TANZIN_SECRETS_DIR}/tanzin_database_url
+  postgres_password:
+    file: ${TANZIN_SECRETS_DIR:?}/postgres_password
+  grafana_admin_password:
+    file: ${TANZIN_SECRETS_DIR:?}/grafana_admin_password
+  tunnel_token:
+    file: ${TANZIN_SECRETS_DIR:?}/tunnel_token
+
+networks:
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  core:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
+  monitoring:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.32.0.0/24

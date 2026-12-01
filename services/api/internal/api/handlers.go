@@ -78,14 +78,17 @@ func (h *Handler) requireSameOrigin(w http.ResponseWriter, r *http.Request) bool
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	clientAddr := httpx.ClientAddrFromContext(r.Context())
 	if allowed, retryAfter := h.limiter.Allow(clientAddr); !allowed {
+		h.metrics.AddLoginOutcome("rate_limited")
 		w.Header().Set("Retry-After", formatSeconds(retryAfter))
 		problem.Write(w, r, http.StatusTooManyRequests, "Too many login attempts. Try again later.")
 		return
 	}
 	if !h.requireSameOrigin(w, r) {
+		h.metrics.AddLoginOutcome("rejected")
 		return
 	}
 	if !isJSONContentType(r.Header.Get("Content-Type")) {
+		h.metrics.AddLoginOutcome("rejected")
 		problem.Write(w, r, http.StatusUnsupportedMediaType, "Content-Type must be application/json.")
 		return
 	}
@@ -93,16 +96,19 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var body genapi.LoginJSONRequestBody
 	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		h.metrics.AddLoginOutcome("rejected")
 		problem.Write(w, r, http.StatusBadRequest, "Invalid request body.")
 		return
 	}
 	// Length bounds are measured in Unicode characters, matching the OpenAPI
 	// maxLength semantics and account creation.
 	if runes := utf8.RuneCountInString(body.Username); runes < 1 || runes > 64 {
+		h.metrics.AddLoginOutcome("rejected")
 		problem.Write(w, r, http.StatusBadRequest, "Invalid username length.")
 		return
 	}
 	if runes := utf8.RuneCountInString(body.Password); runes < 1 || runes > 128 {
+		h.metrics.AddLoginOutcome("rejected")
 		problem.Write(w, r, http.StatusBadRequest, "Invalid password length.")
 		return
 	}
@@ -114,25 +120,30 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	user, err := h.store.GetUserByNavidromeUsername(r.Context(), body.Username)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			h.metrics.AddLoginOutcome("rejected")
 			h.authFailed(w, r)
 			return
 		}
+		h.metrics.AddLoginOutcome("error")
 		h.logger.ErrorContext(r.Context(), "user lookup failed", slog.Any("error", err))
 		problem.Write(w, r, http.StatusInternalServerError, "Login failed.")
 		return
 	}
 	if user.Status != "active" {
+		h.metrics.AddLoginOutcome("rejected")
 		h.authFailed(w, r)
 		return
 	}
 
 	ok, err := h.checker.CheckCredentials(r.Context(), user.NavidromeUsername, body.Password)
 	if err != nil {
+		h.metrics.AddLoginOutcome("error")
 		h.logger.ErrorContext(r.Context(), "credential check failed", slog.Any("error", err))
 		problem.Write(w, r, http.StatusBadGateway, "Authentication service is unavailable.")
 		return
 	}
 	if !ok {
+		h.metrics.AddLoginOutcome("rejected")
 		h.authFailed(w, r)
 		return
 	}
@@ -143,15 +154,18 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	token, err := h.store.CreateSessionForState(r.Context(), user.ID, user.CredentialEpoch)
 	if err != nil {
 		if errors.Is(err, auth.ErrStaleAccountState) {
+			h.metrics.AddLoginOutcome("rejected")
 			h.authFailed(w, r)
 			return
 		}
+		h.metrics.AddLoginOutcome("error")
 		h.logger.ErrorContext(r.Context(), "session creation failed", slog.Any("error", err))
 		problem.Write(w, r, http.StatusInternalServerError, "Login failed.")
 		return
 	}
 	// Expired sessions older than the sweep grace are dropped opportunistically.
 	h.store.Sweep(r.Context())
+	h.metrics.AddLoginOutcome("ok")
 
 	auth.SetSessionCookie(w, h.cfg.CookieName, token, h.store.TTL(), h.cfg.CookieSecure)
 	writeJSON(w, http.StatusOK, genapi.LoginResponse{User: toAPIUser(user.ID, user.NavidromeUsername, user.DisplayName, user.Role)})

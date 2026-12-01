@@ -304,6 +304,8 @@ func (h *Handler) GetTrackMedia(w http.ResponseWriter, r *http.Request, id strin
 		if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
 			upstreamReq.Header.Set("Range", rangeHeader)
 		}
+		h.metrics.StreamStart("audio")
+		defer h.metrics.StreamEnd("audio")
 		h.media.proxy.ServeHTTP(w, r.WithContext(contextWithUpstreamRequest(r.Context(), upstreamReq)))
 		return
 	}
@@ -327,10 +329,13 @@ func (h *Handler) streamConversion(w http.ResponseWriter, r *http.Request, usern
 	// The conversion bound fails fast: a busy outcome means no upstream
 	// conversion started and the request can retry shortly.
 	if !h.conversions.TryAcquire() {
+		h.metrics.ConversionRejected()
 		w.Header().Set("Retry-After", strconv.Itoa(conversionRetryAfterSeconds))
 		problem.Write(w, r, http.StatusTooManyRequests, "Conversion is at its limit. Retry shortly.")
 		return
 	}
+	h.metrics.StreamStart("converted")
+	defer h.metrics.StreamEnd("converted")
 	requestID := requestid.FromContext(r.Context())
 	h.logger.InfoContext(r.Context(), "media conversion started",
 		slog.String("category", "conversion_started"),
@@ -564,7 +569,7 @@ func (h *Handler) GetTrackMediaInfo(w http.ResponseWriter, r *http.Request, id g
 		SourceFormat:      song.Format,
 		ConversionsActive: h.conversions.Active(),
 		ConversionsLimit:  h.conversions.Limit(),
-		Delivery:          genapi.Converted,
+		Delivery:          genapi.MediaDeliveryDeliveryConverted,
 		RangeSupport:      genapi.Cached,
 	}
 	if song.BitRateKbps > 0 {
@@ -572,7 +577,7 @@ func (h *Handler) GetTrackMediaInfo(w http.ResponseWriter, r *http.Request, id g
 		response.SourceBitRateKbps = &bitRate
 	}
 	if decision.Direct {
-		response.Delivery = genapi.Direct
+		response.Delivery = genapi.MediaDeliveryDeliveryDirect
 		response.RangeSupport = genapi.Full
 	} else {
 		outputFormat := decision.OutputFormat

@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/otel/trace"
 
+	"tanzin/api/internal/observe"
 	"tanzin/api/internal/requestid"
 )
 
@@ -68,7 +70,10 @@ func (w *statusWriter) Unwrap() http.ResponseWriter {
 
 // Middleware bundles the shared cross-cutting middleware.
 type Middleware struct {
-	Logger            *slog.Logger
+	Logger *slog.Logger
+	// Metrics receives one observation per handled request. A nil value
+	// leaves request counting disabled, which tests use.
+	Metrics           *observe.Metrics
 	TrustedProxyCIDRs []netip.Prefix
 }
 
@@ -89,6 +94,11 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 		clientAddr := m.ClientAddr(r)
 		r = r.WithContext(context.WithValue(r.Context(), clientAddrKey{}, clientAddr))
 		defer func() {
+			route := routeOrPath(r)
+			// Metrics use the bounded route label: unmatched raw paths, which
+			// could carry arbitrary identifiers, collapse to a fixed value.
+			m.Metrics.ObserveRequest(observe.RouteLabel(route), r.Method, sw.status, time.Since(start))
+			observe.RecordRouteOnSpan(r.Context(), r.Method, route)
 			logFields := []any{
 				"msg", "request",
 				"request_id", id,
@@ -97,11 +107,14 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 				// concrete identifiers in URLs, such as session or invitation
 				// identifiers, stay out of the logs while routes remain
 				// distinguishable. Unmatched paths keep their raw form.
-				"path", routeOrPath(r),
+				"path", route,
 				"status", sw.status,
 				"bytes", sw.bytes,
 				"duration_ms", time.Since(start).Milliseconds(),
 				"client_addr", clientAddr,
+			}
+			if spanContext := trace.SpanContextFromContext(r.Context()); spanContext.IsValid() {
+				logFields = append(logFields, "trace_id", spanContext.TraceID().String())
 			}
 			if writeErr := sw.writeErr.Load(); writeErr != nil {
 				// A body write failure with an already-sent status means the

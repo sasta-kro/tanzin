@@ -34,7 +34,25 @@ type Config struct {
 	// encoder after a listener disconnects. Requests beyond the bound fail
 	// fast with a retryable busy outcome.
 	MaxConcurrentConversions int
-	LogLevel                 string
+	// TelemetryRateLimitPerMinute bounds browser playback telemetry reports
+	// per client address so a misbehaving tab cannot inflate metrics.
+	TelemetryRateLimitPerMinute int
+	LogLevel                    string
+	// DatabaseURLFile, when set, names a file whose first line is the
+	// PostgreSQL URL. It supports secret-file injection (Docker secrets)
+	// without embedding credentials in the process environment.
+	DatabaseURLFile string
+	// OTLPEndpoint is the OTLP over HTTP trace collector address. Tracing
+	// stays disabled while it is empty.
+	OTLPEndpoint string
+	// OTLPInsecure selects plaintext OTLP for private-network collectors.
+	OTLPInsecure bool
+	// TracesSampleRatio bounds locally-initiated trace sampling. Externally
+	// sampled trace contexts are always honored.
+	TracesSampleRatio float64
+	// ServiceVersion labels traces and build identity. The release build
+	// injects it; the default covers unpackaged runs.
+	ServiceVersion string
 }
 
 // Load reads the TANZIN_-prefixed environment variables. CookieSecure defaults
@@ -43,6 +61,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		ListenAddr:                   env("TANZIN_LISTEN_ADDR", ":8080"),
 		DatabaseURL:                  os.Getenv("TANZIN_DATABASE_URL"),
+		DatabaseURLFile:              env("TANZIN_DATABASE_URL_FILE", ""),
 		NavidromeBaseURL:             os.Getenv("TANZIN_NAVIDROME_BASE_URL"),
 		NavidromeUserHeader:          env("TANZIN_NAVIDROME_USER_HEADER", "Remote-User"),
 		NavidromeClientName:          env("TANZIN_NAVIDROME_CLIENT_NAME", "tanzin-api"),
@@ -52,15 +71,34 @@ func Load() (Config, error) {
 		RedeemRateLimitPerMinute:     envInt("TANZIN_REDEEM_RATE_LIMIT_PER_MINUTE", 10),
 		InvitationRateLimitPerMinute: envInt("TANZIN_INVITATION_RATE_LIMIT_PER_MINUTE", 30),
 		MaxConcurrentConversions:     envInt("TANZIN_MAX_CONCURRENT_CONVERSIONS", 1),
+		TelemetryRateLimitPerMinute:  envInt("TANZIN_TELEMETRY_RATE_LIMIT_PER_MINUTE", 30),
 		LogLevel:                     env("TANZIN_LOG_LEVEL", "info"),
+		OTLPEndpoint:                 env("TANZIN_OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+		OTLPInsecure:                 envBool("TANZIN_OTEL_EXPORTER_OTLP_INSECURE", true),
+		ServiceVersion:               env("TANZIN_SERVICE_VERSION", "dev"),
 	}
 
 	var err error
 	if cfg.SessionTTL, err = time.ParseDuration(env("TANZIN_SESSION_TTL", "720h")); err != nil {
 		return cfg, fmt.Errorf("TANZIN_SESSION_TTL: %w", err)
 	}
+	if cfg.DatabaseURL == "" && cfg.DatabaseURLFile == "" {
+		return cfg, fmt.Errorf("TANZIN_DATABASE_URL or TANZIN_DATABASE_URL_FILE is required")
+	}
 	if cfg.DatabaseURL == "" {
-		return cfg, fmt.Errorf("TANZIN_DATABASE_URL is required")
+		contents, err := os.ReadFile(cfg.DatabaseURLFile)
+		if err != nil {
+			return cfg, fmt.Errorf("TANZIN_DATABASE_URL_FILE: %w", err)
+		}
+		first, _, _ := strings.Cut(string(contents), "\n")
+		url := strings.TrimSpace(first)
+		if url == "" {
+			return cfg, fmt.Errorf("TANZIN_DATABASE_URL_FILE is empty")
+		}
+		cfg.DatabaseURL = url
+	}
+	if cfg.TracesSampleRatio, err = strconv.ParseFloat(env("TANZIN_TRACES_SAMPLE_RATIO", "0"), 64); err != nil || cfg.TracesSampleRatio < 0 || cfg.TracesSampleRatio > 1 {
+		return cfg, fmt.Errorf("TANZIN_TRACES_SAMPLE_RATIO must be a ratio between 0 and 1")
 	}
 	if cfg.NavidromeBaseURL == "" {
 		return cfg, fmt.Errorf("TANZIN_NAVIDROME_BASE_URL is required")

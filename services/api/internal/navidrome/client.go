@@ -92,7 +92,12 @@ type Client struct {
 	http       *http.Client
 }
 
-func NewClient(baseURL, userHeader, clientName string) (*Client, error) {
+// TransportWrapper decorates the shared upstream transport. The deployment
+// wiring uses it to attach OpenTelemetry propagation without the engine
+// adapter depending on the telemetry SDK.
+type TransportWrapper func(http.RoundTripper) http.RoundTripper
+
+func NewClient(baseURL, userHeader, clientName string, wrappers ...TransportWrapper) (*Client, error) {
 	parsed, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("navidrome base url: %w", err)
@@ -110,18 +115,28 @@ func NewClient(baseURL, userHeader, clientName string) (*Client, error) {
 		IdleConnTimeout:       90 * time.Second,
 		MaxIdleConnsPerHost:   16,
 	}
+	var roundTripper http.RoundTripper = transport
+	for _, wrap := range wrappers {
+		if wrap != nil {
+			roundTripper = wrap(roundTripper)
+		}
+	}
 	return &Client{
 		baseURL:    parsed,
 		userHeader: userHeader,
 		clientName: clientName,
 		transport:  transport,
-		http:       &http.Client{Transport: transport},
+		http:       &http.Client{Transport: roundTripper},
 	}, nil
 }
 
 // Transport returns the private transport shared with the media proxy so
 // both paths apply identical connection budgets.
 func (c *Client) Transport() *http.Transport { return c.transport }
+
+// RoundTripTransport returns the fully wrapped transport, including any
+// telemetry decoration, for callers that execute upstream requests directly.
+func (c *Client) RoundTripTransport() http.RoundTripper { return c.http.Transport }
 
 // sanitizeTransportError maps a transport failure to a category without
 // retaining the request URL, its query string or any credential material.

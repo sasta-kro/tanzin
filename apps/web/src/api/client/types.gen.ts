@@ -337,6 +337,45 @@ export type LikeList = {
     tracks: Array<Track>;
 };
 
+/**
+ * One aggregate batch of coarse browser playback signals. Values carry
+ * no identifiers: quality, delivery kind, connection class and error
+ * category are closed enums, counts and durations are bounded integers.
+ * The server clamps or drops out-of-range values instead of failing, so
+ * telemetry can never break playback or inflate metric cardinality.
+ *
+ */
+export type PlaybackTelemetryReport = {
+    quality: QualityMode;
+    /**
+     * Delivery kind of the most recent stream the batch covers.
+     */
+    delivery?: 'direct' | 'converted';
+    /**
+     * Coarse effective connection class reported by the browser, when available.
+     */
+    connectionKind?: 'slow-2g' | '2g' | '3g' | '4g' | 'unknown';
+    /**
+     * Play action to audible playback of the most recent start, in milliseconds.
+     */
+    startupMs?: number;
+    /**
+     * Buffering stalls observed since the previous report.
+     */
+    stalls?: number;
+    /**
+     * Total buffering time observed since the previous report, in milliseconds.
+     */
+    stallMs?: number;
+    /**
+     * Playback error counts by bounded category since the previous report.
+     */
+    errors?: Array<{
+        category: 'network' | 'decode' | 'unsupported' | 'source' | 'aborted';
+        count: number;
+    }>;
+};
+
 export type PlaybackEventRequest = {
     /**
      * The Tanzin account the occurrence belongs to, as the reporting
@@ -791,6 +830,39 @@ export type RecordPlaybackEventResponses = {
 };
 
 export type RecordPlaybackEventResponse = RecordPlaybackEventResponses[keyof RecordPlaybackEventResponses];
+
+export type ReportPlaybackTelemetryData = {
+    body: PlaybackTelemetryReport;
+    path?: never;
+    query?: never;
+    url: '/api/v1/telemetry/playback';
+};
+
+export type ReportPlaybackTelemetryErrors = {
+    /**
+     * Not authenticated, credentials rejected, or account unknown, pending or disabled
+     */
+    401: Problem;
+    /**
+     * Request from an origin outside the configured origins, or with no Origin header
+     */
+    403: Problem;
+    /**
+     * Rate limit exceeded for the client address
+     */
+    429: Problem;
+};
+
+export type ReportPlaybackTelemetryError = ReportPlaybackTelemetryErrors[keyof ReportPlaybackTelemetryErrors];
+
+export type ReportPlaybackTelemetryResponses = {
+    /**
+     * Report processed or deliberately discarded
+     */
+    204: void;
+};
+
+export type ReportPlaybackTelemetryResponse = ReportPlaybackTelemetryResponses[keyof ReportPlaybackTelemetryResponses];
 
 export type ListPlaylistsData = {
     body?: never;
