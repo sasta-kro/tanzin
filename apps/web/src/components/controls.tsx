@@ -17,7 +17,7 @@ import {
 
 export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?: 'md' | 'lg' }) {
   const { t } = useTranslation();
-  const status = playerStore((state) => statusOf(state));
+  const status = playerStore((state) => state.status);
   const hasQueue = playerStore((state) => state.queue.entries.length > 0);
   // The shared audio is produced in another linked tab: the control offers
   // a genuine Play that moves the audio here, even while the mirrored
@@ -41,10 +41,6 @@ export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?
       {showsPause ? <PauseIcon size={glyph} /> : <PlayIcon size={glyph} />}
     </button>
   );
-}
-
-function statusOf(state: { status: string }): string {
-  return state.status;
 }
 
 // Seek rail with local scrub preview; commits on release so dragging does

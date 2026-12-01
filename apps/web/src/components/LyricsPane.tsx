@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { playerStore } from '../player/store';
+import { currentEntry } from '../player/queue';
 import { Artwork } from './Artwork';
 import { LyricsBody } from './LyricsPanel';
 import { CloseIcon } from './icons';
@@ -11,7 +12,7 @@ import { CloseIcon } from './icons';
 export function LyricsPane({ width, onClose }: { width: number; onClose: () => void }) {
   const { t } = useTranslation();
   const queue = playerStore((state) => state.queue);
-  const entry = queue.entries.find((candidate) => candidate.uid === queue.currentUid);
+  const entry = currentEntry(queue);
   if (entry == null) return null;
 
   return (

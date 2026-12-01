@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import type { PlaybackStatus } from '../player/store';
+import { currentEntry } from '../player/queue';
 import { trackDeliveryQuery } from '../api/queries';
 import { supportedSourceFormats } from '../player/capabilities';
 import { Artwork } from './Artwork';
@@ -23,7 +24,7 @@ const STATUS_KEYS: Record<PlaybackStatus, string> = {
 function useNowPlaying() {
   const queue = playerStore((state) => state.queue);
   const status = playerStore((state) => state.status);
-  const entry = queue.entries.find((candidate) => candidate.uid === queue.currentUid);
+  const entry = currentEntry(queue);
   return { entry, status };
 }
 

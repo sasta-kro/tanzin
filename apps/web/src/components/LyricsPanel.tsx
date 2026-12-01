@@ -2,8 +2,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { playerStore } from '../player/store';
+import { currentEntry } from '../player/queue';
 import { trackLyricsQuery } from '../api/queries';
 import { activeLyricLineIndex, isSyncedLyrics, type LyricLineView } from '../player/lyrics';
+import { prefersReducedMotion } from '../lib/motion';
 
 const FOLLOW_PAUSE_MS = 4000;
 
@@ -15,11 +17,6 @@ function lineIsOutOfView(container: HTMLElement, line: HTMLElement): boolean {
   const box = container.getBoundingClientRect();
   const rect = line.getBoundingClientRect();
   return rect.bottom < box.top + 8 || rect.top > box.bottom - 8;
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 // Brings the timed line to about the second visible row of the viewport so
@@ -214,7 +211,7 @@ export function LyricsBody({
 export function LyricsPanel({ className = '' }: { className?: string }) {
   const { t } = useTranslation();
   const queue = playerStore((state) => state.queue);
-  const entry = queue.entries.find((candidate) => candidate.uid === queue.currentUid);
+  const entry = currentEntry(queue);
 
   if (entry == null) return null;
   return (

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { playerStore } from '../player/store';
+import { currentEntry } from '../player/queue';
 import { trackDeliveryQuery } from '../api/queries';
 import { supportedSourceFormats } from '../player/capabilities';
 
@@ -11,7 +12,7 @@ import { supportedSourceFormats } from '../player/capabilities';
 export function DeliveryStatus({ className = '' }: { className?: string }) {
   const { t } = useTranslation();
   const queue = playerStore((state) => state.queue);
-  const entry = queue.entries.find((candidate) => candidate.uid === queue.currentUid);
+  const entry = currentEntry(queue);
   const quality = playerStore((state) => state.quality);
   const delivery = useQuery({
     ...trackDeliveryQuery(entry?.track.id ?? '', quality, supportedSourceFormats()),
