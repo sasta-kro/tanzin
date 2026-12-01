@@ -318,7 +318,6 @@ export class TabPlaybackLink {
 
   start(accountId: string, host: LinkHost): void {
     this.stop();
-    this.session += 1;
     this.host = host;
     this.accountId = accountId;
     this.linkMode = 'unresolved';
@@ -351,6 +350,7 @@ export class TabPlaybackLink {
     const lifecycle = {
       hide: () => {
         this.host?.pageHidden();
+        this.cancelTakeover();
         this.postMessage({ kind: 'bye', protocol: LINK_PROTOCOL, tabId: this.tabId });
       },
       show: () => {
@@ -373,7 +373,6 @@ export class TabPlaybackLink {
   }
 
   private teardown(): void {
-    this.session += 1;
     if (this.pageLifecycle != null && typeof window !== 'undefined') {
       window.removeEventListener('pagehide', this.pageLifecycle.hide);
       window.removeEventListener('pageshow', this.pageLifecycle.show);
@@ -387,13 +386,7 @@ export class TabPlaybackLink {
       clearInterval(this.sweepTimer);
       this.sweepTimer = null;
     }
-    if (this.takeoverTimer != null) {
-      clearTimeout(this.takeoverTimer);
-      this.takeoverTimer = null;
-    }
-    const pending = this.pendingTakeover;
-    this.pendingTakeover = null;
-    pending?.resolve(null);
+    this.cancelTakeover();
     this.releaseAudio();
     if (this.channel != null && this.channelListener != null) {
       this.unsubscribe(this.channel, this.channelListener);
@@ -411,6 +404,18 @@ export class TabPlaybackLink {
     this.peers.clear();
     this.adopted = null;
     this.emitPeers();
+  }
+
+  private cancelTakeover(): void {
+    this.session += 1;
+    if (this.takeoverTimer != null) {
+      clearTimeout(this.takeoverTimer);
+      this.takeoverTimer = null;
+    }
+    const pending = this.pendingTakeover;
+    this.pendingTakeover = null;
+    this.takeoverInFlight = null;
+    pending?.resolve(null);
   }
 
   // BroadcastChannel subscription is isolated so a test double can deliver
@@ -528,9 +533,12 @@ export class TabPlaybackLink {
     if (!this.requiresAudioOwnership()) {
       return { granted: true, transfer: null };
     }
-    this.takeoverInFlight ??= this.runTakeover().finally(() => {
-      this.takeoverInFlight = null;
-    });
+    if (this.takeoverInFlight == null) {
+      const takeover = this.runTakeover().finally(() => {
+        if (this.takeoverInFlight === takeover) this.takeoverInFlight = null;
+      });
+      this.takeoverInFlight = takeover;
+    }
     return this.takeoverInFlight;
   }
 

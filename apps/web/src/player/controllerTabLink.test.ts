@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlayerController } from './controller';
 import { initialPlayerState, playerStore } from './store';
-import { TabPlaybackLink, type LinkHost, type LinkPrimitives, type LockRequest } from './tabLink';
+import { AUDIO_LOCK_PREFIX, TabPlaybackLink, type LinkHost, type LinkPrimitives, type LockRequest } from './tabLink';
 import { createOccurrence, type OccurrenceState } from './playAccumulator';
 import { playerStorageKey, saveSnapshot, type PlayerSnapshot } from './persistence';
 import { playTracks, type TrackMeta } from './queue';
@@ -96,6 +96,10 @@ class FakeChannel {
 
 class FakeLockManager {
   private heldNames = new Set<string>();
+
+  hasLockFor(accountId: string): boolean {
+    return this.heldNames.has(AUDIO_LOCK_PREFIX + accountId);
+  }
 
   request: LockRequest = (name, options, callback) => {
     if (this.heldNames.has(name)) {
@@ -519,6 +523,7 @@ describe('linked playback controller', () => {
     await flushAsync();
     expect(playerStore.getState().link.prompt).toBe(false);
     expect(media.playCalls).toBe(1);
+    expect(locks.hasLockFor(ACCOUNT)).toBe(true);
   });
 
   it('keeps a queued intent silent when peers are found and drops it on joining', async () => {
@@ -548,7 +553,7 @@ describe('linked playback controller', () => {
     expect(playerStore.getState().status).not.toBe('playing');
   });
 
-  it('runs a queued intent when the listener chooses separate playback', async () => {
+  it('requires a fresh Play action after the listener chooses separate playback', async () => {
     const hub = new FakeHub();
     const locks = new FakeLockManager();
     const peer = peerFixture(hub, locks);
@@ -567,6 +572,8 @@ describe('linked playback controller', () => {
     controller.chooseSeparatePlayback();
     await flushAsync();
     expect(playerStore.getState().link.mode).toBe('separate');
+    expect(media.playCalls).toBe(0);
+    controller.togglePlayPause();
     expect(media.playCalls).toBe(1);
   });
 
