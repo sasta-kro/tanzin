@@ -225,7 +225,7 @@ function PlaylistFinder({ playlists, children }: { playlists: PlaylistSummary[];
           <input
             ref={inputRef}
             id="playlist-finder-input"
-            className="field-input flex-1"
+            className="field-input min-w-0 flex-1"
             type="text"
             autoComplete="off"
             data-testid="playlist-finder-input"
@@ -233,6 +233,7 @@ function PlaylistFinder({ playlists, children }: { playlists: PlaylistSummary[];
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === 'Escape') clear();
               if (event.key === 'Enter') openFirstMatch();
             }}
@@ -242,7 +243,7 @@ function PlaylistFinder({ playlists, children }: { playlists: PlaylistSummary[];
             className="btn btn-ghost shrink-0 px-3 py-1.5"
             aria-label={t('libraryPage.playlistFinderClear')}
             data-testid="playlist-finder-clear"
-            disabled={query.trim().length === 0}
+            disabled={query.length === 0}
             onClick={clear}
           >
             <CloseIcon size={14} />
@@ -251,14 +252,14 @@ function PlaylistFinder({ playlists, children }: { playlists: PlaylistSummary[];
         {searching ? (
           matches.length === 0 ? (
             <div className="mt-3 space-y-1" data-testid="playlist-finder-empty">
-              <p className="text-sm text-paper-dim">
+              <p className="text-sm text-paper-dim [overflow-wrap:anywhere]" role="status">
                 {t('libraryPage.playlistFinderNoMatches', { query: query.trim() })}
               </p>
               <p className="text-xs text-paper-faint">{t('libraryPage.playlistFinderNoMatchesHint')}</p>
             </div>
           ) : (
             <div className="mt-3" data-testid="playlist-finder-results">
-              <p className="text-xs text-paper-dim">{t('libraryPage.matchedPlaylists', { count: matches.length })}</p>
+              <p className="text-xs text-paper-dim" role="status">{t('libraryPage.matchedPlaylists', { count: matches.length })}</p>
               <ul className="mt-1 space-y-1">
                 {matches.map(({ playlist, ancestors }) => (
                   <li key={playlist.id}>

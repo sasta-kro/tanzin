@@ -128,6 +128,12 @@ describe('matchPlaylistsByName', () => {
     expect(padded?.map((match) => match.playlist.id)).toEqual(['a']);
   });
 
+  it('matches canonically equivalent Unicode names', () => {
+    const playlists = [named('a', 'Café')];
+    const matches = matchPlaylistsByName(playlists, 'CAFE\u0301');
+    expect(matches?.map((match) => match.playlist.id)).toEqual(['a']);
+  });
+
   it('carries the root-first ancestor chain for a nested match', () => {
     const playlists = [
       named('root', 'Others'),

@@ -95,12 +95,12 @@ export interface PlaylistNameMatch {
 // the ancestor chain without dropping the match, matching the hierarchy's
 // root fallback for stale links.
 export function matchPlaylistsByName(playlists: PlaylistSummary[], query: string): PlaylistNameMatch[] | null {
-  const needle = query.trim().toLowerCase();
+  const needle = query.trim().normalize('NFC').toLowerCase();
   if (needle.length === 0) return null;
   const byId = new Map(playlists.map((playlist) => [playlist.id, playlist]));
   const matches: PlaylistNameMatch[] = [];
   for (const playlist of playlists) {
-    if (!playlist.name.toLowerCase().includes(needle)) continue;
+    if (!playlist.name.normalize('NFC').toLowerCase().includes(needle)) continue;
     matches.push({ playlist, ancestors: ancestorChain(playlist, byId) });
   }
   return matches;
@@ -116,10 +116,10 @@ function ancestorChain(playlist: PlaylistSummary, byId: Map<string, PlaylistSumm
     const parent = byId.get(parentId);
     if (parent == null) break;
     visited.add(parent.id);
-    chain.unshift(parent);
+    chain.push(parent);
     parentId = parent.parentId;
   }
-  return chain;
+  return chain.reverse();
 }
 
 // The playlists the parent picker may offer: every playlist except the one

@@ -127,7 +127,7 @@ export function PlaylistSummaryRow({
     >
       {showIcon ? <PlaylistIcon size={13} className="self-center text-paper-faint" /> : null}
       <span className="truncate font-medium">{playlist.name}</span>
-      {context != null ? <span className="text-xs text-paper-faint">{context}</span> : null}
+      {context != null ? <span className="min-w-0 text-xs text-paper-faint [overflow-wrap:anywhere]">{context}</span> : null}
       <span className="text-xs text-paper-faint">{t('playlist.tracks', { count: playlist.trackCount })}</span>
       {tags.length > 0 ? <span className="text-xs text-paper-faint">{tags.join(', ')}</span> : null}
     </Link>
