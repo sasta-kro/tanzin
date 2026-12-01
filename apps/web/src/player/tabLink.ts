@@ -99,7 +99,6 @@ export type LinkMessage =
       occurrence: OccurrenceState | null;
       snapshot: PlayerSnapshot | null;
     }
-  | { kind: 'request-pause'; protocol: number; tabId: string }
   | { kind: 'bye'; protocol: number; tabId: string };
 
 function isFiniteCount(value: unknown): value is number {
@@ -116,7 +115,6 @@ export function parseLinkMessage(data: unknown, accountId: string): LinkMessage 
   if (typeof candidate.tabId !== 'string' || candidate.tabId.length === 0) return null;
   switch (candidate.kind) {
     case 'hello':
-    case 'request-pause':
     case 'bye':
       return { kind: candidate.kind, protocol: LINK_PROTOCOL, tabId: candidate.tabId };
     case 'here': {
@@ -279,8 +277,13 @@ export interface LinkHost {
   audioRequested(requestId: string, fromTabId: string): void;
   // The owner confirmed the stop for this tab's pending takeover.
   takeoverStopped(transfer: AudioTransfer): void;
-  // A linked tab without audio asks the audio owner to pause.
-  pauseRequested(fromTabId: string): void;
+  // The page is hiding (navigation, close or back-forward cache). The
+  // controller pauses its audio and releases ownership synchronously,
+  // because no handler is guaranteed to run after this point.
+  pageHidden(): void;
+  // The page returned from the back-forward cache and must reconcile its
+  // mirrored state with a group that moved on without it.
+  pageShown(): void;
 }
 
 export class TabPlaybackLink {
@@ -297,10 +300,15 @@ export class TabPlaybackLink {
   private pendingTakeover: { requestId: string; resolve: (transfer: AudioTransfer | null) => void } | null = null;
   private takeoverTimer: ReturnType<typeof setTimeout> | null = null;
   private takeoverInFlight: Promise<TakeoverResult> | null = null;
-  // The freshest shared snapshot heard from a linked peer, so a tab that
-  // chooses the shared player can adopt it without a round trip.
-  private adopted: { snapshot: PlayerSnapshot; positionMs: number } | null = null;
+  // The shared state a joining tab should adopt: the freshest snapshot of
+  // the tab actually producing the shared audio, preferred over a quiet
+  // follower's mirrored copy. Progress heartbeats keep its position fresh.
+  private adopted: { tabId: string; snapshot: PlayerSnapshot; positionMs: number; playing: boolean } | null = null;
   private pageLifecycle: { hide: () => void; show: () => void } | null = null;
+  // Bumped on every start and teardown. Lock requests and handoffs capture
+  // the value at issue time and become no-ops when the session moved on,
+  // so a stopped link can never acquire or hold a lock for a dead group.
+  private session = 0;
 
   constructor(private readonly primitives: LinkPrimitives) {
     this.tabId = primitives.newId();
@@ -310,6 +318,7 @@ export class TabPlaybackLink {
 
   start(accountId: string, host: LinkHost): void {
     this.stop();
+    this.session += 1;
     this.host = host;
     this.accountId = accountId;
     this.linkMode = 'unresolved';
@@ -333,14 +342,21 @@ export class TabPlaybackLink {
     this.bindPageLifecycle();
   }
 
-  // A tab being closed or frozen cannot answer later requests, so it says
-  // goodbye while it still can; a tab restored from the back-forward cache
-  // announces itself again.
+  // A tab being closed or frozen cannot answer later requests, so it stops
+  // its audio, releases ownership and says goodbye while it still can; a
+  // tab restored from the back-forward cache reconciles and announces
+  // itself again.
   private bindPageLifecycle(): void {
     if (typeof window === 'undefined') return;
     const lifecycle = {
-      hide: () => this.postMessage({ kind: 'bye', protocol: LINK_PROTOCOL, tabId: this.tabId }),
-      show: () => this.postMessage({ kind: 'hello', protocol: LINK_PROTOCOL, tabId: this.tabId }),
+      hide: () => {
+        this.host?.pageHidden();
+        this.postMessage({ kind: 'bye', protocol: LINK_PROTOCOL, tabId: this.tabId });
+      },
+      show: () => {
+        this.host?.pageShown();
+        this.postMessage({ kind: 'hello', protocol: LINK_PROTOCOL, tabId: this.tabId });
+      },
     };
     this.pageLifecycle = lifecycle;
     window.addEventListener('pagehide', lifecycle.hide);
@@ -357,6 +373,7 @@ export class TabPlaybackLink {
   }
 
   private teardown(): void {
+    this.session += 1;
     if (this.pageLifecycle != null && typeof window !== 'undefined') {
       window.removeEventListener('pagehide', this.pageLifecycle.hide);
       window.removeEventListener('pageshow', this.pageLifecycle.show);
@@ -464,7 +481,8 @@ export class TabPlaybackLink {
   }
 
   latestSharedSnapshot(): { snapshot: PlayerSnapshot; positionMs: number } | null {
-    return this.adopted;
+    if (this.adopted == null) return null;
+    return { snapshot: this.adopted.snapshot, positionMs: this.adopted.positionMs };
   }
 
   // Audio ownership ----------------------------------------------------------
@@ -473,10 +491,17 @@ export class TabPlaybackLink {
     const requestLock = this.primitives.requestLock;
     if (requestLock == null) return true;
     if (this.releaseAudioLock != null) return true;
+    const session = this.session;
     const lockName = AUDIO_LOCK_PREFIX + (this.accountId ?? '');
     return new Promise<boolean>((resolve) => {
       void requestLock(lockName, { ifAvailable: true }, (lock) => {
         if (lock == null) {
+          resolve(false);
+          return;
+        }
+        if (session !== this.session || this.channel == null) {
+          // The session ended while the request was queued: holding a lock
+          // for a dead group would block every other tab for nothing.
           resolve(false);
           return;
         }
@@ -510,9 +535,12 @@ export class TabPlaybackLink {
   }
 
   private async runTakeover(): Promise<TakeoverResult> {
+    const session = this.session;
     if (await this.tryHoldAudio()) return { granted: true, transfer: null };
+    if (session !== this.session) return { granted: false, transfer: null };
     const requestId = this.primitives.newId();
     const transfer = await this.awaitAudioStopped(requestId);
+    if (session !== this.session) return { granted: false, transfer: null };
     if (transfer == null) {
       // The owner may have paused and released while the request was in
       // flight, leaving nobody to answer: one direct attempt recovers
@@ -549,11 +577,6 @@ export class TabPlaybackLink {
       occurrence,
       snapshot,
     });
-  }
-
-  sendPauseRequest(): void {
-    if (!this.canPublish()) return;
-    this.postMessage({ kind: 'request-pause', protocol: LINK_PROTOCOL, tabId: this.tabId });
   }
 
   // Publishing ---------------------------------------------------------------
@@ -597,12 +620,12 @@ export class TabPlaybackLink {
         this.answerHello();
         return;
       case 'here':
-        this.recordPeer(message.tabId, message.mode, message.playing, message.positionMs, message.snapshot);
+        this.recordPeer(message.tabId, message.mode, message.playing, message.positionMs, message.snapshot, 'here');
         return;
       case 'state':
         // Only linked tabs publish state, so the sender is a linked peer
         // even from this separate tab's point of view.
-        this.recordPeer(message.tabId, 'linked', message.playing, message.positionMs, message.snapshot);
+        this.recordPeer(message.tabId, 'linked', message.playing, message.positionMs, message.snapshot, message.reason);
         if (this.canPublish()) {
           host.sharedStateChanged(message.snapshot, message.positionMs, message.tabId, message.reason, message.playing);
         }
@@ -613,6 +636,19 @@ export class TabPlaybackLink {
         if (this.canPublish() && this.holdsAudio()) host.audioRequested(message.requestId, message.tabId);
         return;
       case 'audio-stopped': {
+        // Every tab hears the owner's stop, not just the requester: the
+        // sender is known to be quiet now, so its peer entry must not keep
+        // claiming playing audio until the stale sweep.
+        const stopped = this.peers.get(message.tabId);
+        if (stopped != null) {
+          this.peers.set(message.tabId, {
+            ...stopped,
+            playing: false,
+            positionMs: message.positionMs,
+            updatedAt: this.primitives.now(),
+          });
+          this.emitPeers();
+        }
         const pending = this.pendingTakeover;
         if (pending != null && pending.requestId === message.requestId) {
           if (this.takeoverTimer != null) {
@@ -633,9 +669,6 @@ export class TabPlaybackLink {
         }
         return;
       }
-      case 'request-pause':
-        if (this.canPublish()) host.pauseRequested(message.tabId);
-        return;
       case 'bye':
         this.peers.delete(message.tabId);
         this.emitPeers();
@@ -656,28 +689,69 @@ export class TabPlaybackLink {
     });
   }
 
+  // Records one peer observation. Progress heartbeats carry no snapshot,
+  // so the last known metadata and queue facts survive them while the live
+  // position stays fresh; adoption prefers the tab actually producing the
+  // shared audio over a quiet follower's mirrored copy.
   private recordPeer(
     tabId: string,
     mode: LinkMode,
     playing: boolean,
     positionMs: number,
     snapshot: PlayerSnapshot | null,
+    reason: 'here' | SharedStateReason,
   ): void {
-    const entry = snapshot == null ? null : snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid);
+    const previous = this.peers.get(tabId);
+    const entry = snapshot == null
+      ? undefined
+      : snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid);
     this.peers.set(tabId, {
       tabId,
       mode: mode === 'separate' ? 'separate' : 'linked',
       playing,
-      hasQueue: snapshot != null && snapshot.entries.length > 0,
-      trackTitle: entry?.track.title ?? null,
-      trackArtist: entry?.track.artist ?? null,
-      positionMs: snapshot != null ? positionMs : null,
+      hasQueue: snapshot != null ? snapshot.entries.length > 0 : previous?.hasQueue ?? false,
+      trackTitle: entry?.track.title ?? previous?.trackTitle ?? null,
+      trackArtist: entry?.track.artist ?? previous?.trackArtist ?? null,
+      positionMs,
       updatedAt: this.primitives.now(),
     });
-    if (mode !== 'separate' && snapshot != null) {
-      this.adopted = { snapshot, positionMs };
+    if (mode !== 'separate') {
+      this.updateAdopted(tabId, playing, positionMs, snapshot, reason);
     }
     this.emitPeers();
+  }
+
+  private updateAdopted(
+    tabId: string,
+    playing: boolean,
+    positionMs: number,
+    snapshot: PlayerSnapshot | null,
+    reason: 'here' | SharedStateReason,
+  ): void {
+    if (reason === 'progress') {
+      // The playing owner's heartbeat: no snapshot, but the authoritative
+      // live position for the already-adopted state.
+      if (this.adopted != null && this.adopted.tabId === tabId) {
+        this.adopted = { ...this.adopted, positionMs, playing };
+      }
+      return;
+    }
+    if (snapshot == null) {
+      // A linked peer published an empty shared queue: nothing remains to
+      // adopt, and a joining tab must not restore a stale one. Presence
+      // answers with no queue say nothing about the shared state.
+      if (reason !== 'here') this.adopted = null;
+      return;
+    }
+    const current = this.adopted;
+    const supersedes =
+      current == null ||
+      current.tabId === tabId ||
+      playing ||
+      !current.playing;
+    if (supersedes) {
+      this.adopted = { tabId, snapshot, positionMs, playing };
+    }
   }
 
   private sweepStalePlayingPeers(): void {

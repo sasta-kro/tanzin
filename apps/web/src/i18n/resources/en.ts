@@ -283,11 +283,9 @@ export const en = {
     peerStatePaused: 'Paused in another tab at {{position}}.',
     peerNoQueue: 'No track is queued in the other tab.',
     useSame: 'Use same player',
-    useSameHint:
-      'Share one queue and playback position. Audio keeps coming from one tab at a time, and pressing Play here moves the audio to this tab.',
+    useSameHint: 'Audio plays from one tab at a time.',
     playSeparate: 'Play separately',
-    playSeparateHint:
-      'Keep a separate queue and playback position in this tab. Other tabs stay unchanged.',
+    playSeparateHint: 'Give this tab its own queue and playback.',
     unavailable:
       'This browser cannot hand audio over between tabs safely. Linked playback is unavailable here.',
     playHere: 'Play in this tab',

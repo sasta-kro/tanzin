@@ -151,13 +151,20 @@ function peerFixture(hub: FakeHub, locks: FakeLockManager) {
     newId: () => `peer-${(counter += 1)}`,
   };
   const recorded = {
-    pauseRequested: 0,
+    audioRequests: [] as string[],
     sharedPlaying: [] as boolean[],
   };
   let selfSnapshot: PlayerSnapshot | null = null;
   let selfPlaying = false;
   let stopResponse: { positionMs: number; occurrence: OccurrenceState | null } | null = null;
+  let deferredStop = false;
+  let deferredRequestId: string | null = null;
   const link = new TabPlaybackLink(primitives);
+  const answerStop = (requestId: string): void => {
+    link.releaseAudio();
+    const response = stopResponse ?? { positionMs: 0, occurrence: null };
+    link.respondAudioStopped(requestId, response.positionMs, response.occurrence, selfSnapshot);
+  };
   const host: LinkHost = {
     discoverySettled: () => {},
     peersChanged: () => {},
@@ -166,16 +173,18 @@ function peerFixture(hub: FakeHub, locks: FakeLockManager) {
       recorded.sharedPlaying.push(playing);
     },
     audioRequested: (requestId) => {
+      recorded.audioRequests.push(requestId);
+      if (deferredStop) {
+        deferredRequestId = requestId;
+        return;
+      }
       // Owner protocol: stop and release first, then confirm with the
       // scripted transfer payload.
-      link.releaseAudio();
-      const response = stopResponse ?? { positionMs: 0, occurrence: null };
-      link.respondAudioStopped(requestId, response.positionMs, response.occurrence, selfSnapshot);
+      answerStop(requestId);
     },
     takeoverStopped: () => {},
-    pauseRequested: () => {
-      recorded.pauseRequested += 1;
-    },
+    pageHidden: () => {},
+    pageShown: () => {},
   };
   return {
     link,
@@ -187,9 +196,18 @@ function peerFixture(hub: FakeHub, locks: FakeLockManager) {
     scriptStop(response: { positionMs: number; occurrence: OccurrenceState | null }): void {
       stopResponse = response;
     },
-    start(): void {
+    deferStop(): void {
+      deferredStop = true;
+    },
+    deliverStop(): void {
+      const requestId = deferredRequestId;
+      deferredRequestId = null;
+      if (requestId != null) answerStop(requestId);
+    },
+    start(mode: 'linked' | 'separate' = 'linked'): void {
       link.start(ACCOUNT, host);
-      link.chooseLinked();
+      if (mode === 'separate') link.chooseSeparate();
+      else link.chooseLinked();
     },
   };
 }
@@ -345,11 +363,14 @@ describe('linked playback controller', () => {
     expect(controller.occurrenceForInspection()).toBeNull();
   });
 
-  it('steers pause to the remote owner instead of pausing locally', async () => {
+  it('moves the audio from an actively playing owner when the follower presses Play', async () => {
     const hub = new FakeHub();
     const locks = new FakeLockManager();
     const peer = peerFixture(hub, locks);
-    peer.setSelf(snapshotFor(12000), true);
+    // One stable snapshot object: the peer republishes its own queue, so
+    // the entry identities survive across messages like in a real tab.
+    const peerSnapshot = snapshotFor(15000, [tideglass, harbors]);
+    peer.setSelf(peerSnapshot, true);
     peer.start();
     expect(await peer.link.tryHoldAudio()).toBe(true);
 
@@ -360,14 +381,62 @@ describe('linked playback controller', () => {
     controller.chooseSharedPlayback();
 
     // The owner's live state mirrors into the quiet follower.
-    peer.link.publishMutation(snapshotFor(15000, [tideglass, harbors]), 15000, true, 'state');
+    peer.link.publishMutation(peerSnapshot, 15000, true, 'state');
     expect(playerStore.getState().status).toBe('playing');
     expect(playerStore.getState().link.remoteAudio).toBe(true);
     expect(playerStore.getState().queue.entries).toHaveLength(2);
 
+    peer.scriptStop({
+      positionMs: 45000,
+      occurrence: createOccurrence('occ-3', tideglass.id, tideglass.durationMs),
+    });
+
+    // Play in the follower transfers the audio from the playing owner.
     controller.togglePlayPause();
-    expect(peer.recorded.pauseRequested).toBe(1);
-    expect(media.pauseCalls).toBe(0);
+    await flushAsync();
+
+    expect(peer.recorded.audioRequests).toHaveLength(1);
+    expect(media.playCalls).toBe(1);
+    expect(playerStore.getState().positionMs).toBe(45000);
+    expect(controller.occurrenceForInspection()?.occurrenceId).toBe('occ-3');
+    expect(playerStore.getState().link.handoff).toBe('idle');
+
+    // A late pause from the former owner must not reset the new owner's
+    // position or status.
+    peer.link.publishMutation(peerSnapshot, 15000, false, 'state');
+    expect(playerStore.getState().positionMs).toBe(45000);
+    expect(playerStore.getState().status).toBe('playing');
+  });
+
+  it('runs one shared handoff when Play is pressed repeatedly', async () => {
+    const hub = new FakeHub();
+    const locks = new FakeLockManager();
+    const peer = peerFixture(hub, locks);
+    const peerSnapshot = snapshotFor(9000);
+    peer.setSelf(peerSnapshot, true);
+    peer.start();
+    expect(await peer.link.tryHoldAudio()).toBe(true);
+    peer.scriptStop({ positionMs: 9000, occurrence: null });
+    peer.deferStop();
+
+    const controller = makeController(hub, locks);
+    controller.restoreForAccount(ACCOUNT);
+    const media = stubbedMedia(controller);
+    await settleDiscovery();
+    controller.chooseSharedPlayback();
+    peer.link.publishMutation(peerSnapshot, 9000, true, 'state');
+
+    controller.togglePlayPause();
+    controller.togglePlayPause();
+    // Let the request reach the owner before it answers.
+    await flushAsync();
+    peer.deliverStop();
+    await flushAsync();
+
+    // Both presses share one in-flight handshake and one play.
+    expect(peer.recorded.audioRequests).toHaveLength(1);
+    expect(media.playCalls).toBe(1);
+    expect(playerStore.getState().link.handoff).toBe('idle');
   });
 
   it('keeps a separate tab off the shared messages and device snapshot', async () => {
@@ -429,5 +498,215 @@ describe('linked playback controller', () => {
     const channel = controller.getAudioForInspection();
     void channel;
     expect(hub).toBeDefined();
+  });
+
+  it('blocks audible actions until discovery settles, then runs them for a solo tab', async () => {
+    const hub = new FakeHub();
+    const locks = new FakeLockManager();
+    saveSnapshot(ACCOUNT, snapshotFor(5000));
+    const controller = makeController(hub, locks);
+    controller.restoreForAccount(ACCOUNT);
+    const media = stubbedMedia(controller);
+
+    // Pressing Play inside the discovery window starts nothing.
+    controller.togglePlayPause();
+    await flushAsync();
+    expect(media.playCalls).toBe(0);
+    expect(playerStore.getState().status).not.toBe('playing');
+
+    // Solo discovery settles to the shared player and the intent runs.
+    await settleDiscovery();
+    await flushAsync();
+    expect(playerStore.getState().link.prompt).toBe(false);
+    expect(media.playCalls).toBe(1);
+  });
+
+  it('keeps a queued intent silent when peers are found and drops it on joining', async () => {
+    const hub = new FakeHub();
+    const locks = new FakeLockManager();
+    const peer = peerFixture(hub, locks);
+    peer.setSelf(snapshotFor(9000));
+    peer.start();
+
+    saveSnapshot(ACCOUNT, snapshotFor(1000));
+    const controller = makeController(hub, locks);
+    controller.restoreForAccount(ACCOUNT);
+    const media = stubbedMedia(controller);
+
+    controller.togglePlayPause();
+    await settleDiscovery();
+    await flushAsync();
+
+    expect(playerStore.getState().link.prompt).toBe(true);
+    expect(playerStore.getState().link.mode).toBe('unresolved');
+    expect(media.playCalls).toBe(0);
+
+    // Joining the shared player never starts audio.
+    controller.chooseSharedPlayback();
+    await flushAsync();
+    expect(media.playCalls).toBe(0);
+    expect(playerStore.getState().status).not.toBe('playing');
+  });
+
+  it('runs a queued intent when the listener chooses separate playback', async () => {
+    const hub = new FakeHub();
+    const locks = new FakeLockManager();
+    const peer = peerFixture(hub, locks);
+    peer.setSelf(snapshotFor(9000));
+    peer.start();
+
+    saveSnapshot(ACCOUNT, snapshotFor(1000));
+    const controller = makeController(hub, locks);
+    controller.restoreForAccount(ACCOUNT);
+    const media = stubbedMedia(controller);
+
+    controller.togglePlayPause();
+    await settleDiscovery();
+    expect(media.playCalls).toBe(0);
+
+    controller.chooseSeparatePlayback();
+    await flushAsync();
+    expect(playerStore.getState().link.mode).toBe('separate');
+    expect(media.playCalls).toBe(1);
+  });
+
+  it('never counts a playing separate peer as remote audio or steering', async () => {
+    const hub = new FakeHub();
+    const locks = new FakeLockManager();
+    const peer = peerFixture(hub, locks);
+    peer.setSelf(snapshotFor(20000), true);
+    peer.start('separate');
+
+    saveSnapshot(ACCOUNT, snapshotFor(1000, [tideglass, harbors]));
+    const controller = makeController(hub, locks);
+    controller.restoreForAccount(ACCOUNT);
+    const media = stubbedMedia(controller);
+    await settleDiscovery();
+
+    // The separate peer's playback is presence, not shared audio.
+    expect(playerStore.getState().link.prompt).toBe(true);
+    controller.chooseSharedPlayback();
+    expect(playerStore.getState().link.remoteAudio).toBe(false);
+    expect(playerStore.getState().status).not.toBe('playing');
+
+    // Play needs no handoff and steering stays local.
+    controller.togglePlayPause();
+    await flushAsync();
+    expect(media.playCalls).toBe(1);
+    const sharedBefore = peer.recorded.sharedPlaying.length;
+    controller.next();
+    await flushAsync();
+    expect(media.playCalls).toBe(2);
+    expect(peer.recorded.sharedPlaying.length).toBe(sharedBefore);
+  });
+
+  it('ignores a quiet follower element pause and stale position samples', async () => {
+    const hub = new FakeHub();
+    const locks = new FakeLockManager();
+    const peer = peerFixture(hub, locks);
+    peer.setSelf(snapshotFor(12000), true);
+    peer.start();
+    expect(await peer.link.tryHoldAudio()).toBe(true);
+
+    saveSnapshot(ACCOUNT, snapshotFor(5000));
+    const controller = makeController(hub, locks);
+    controller.restoreForAccount(ACCOUNT);
+    const media = stubbedMedia(controller);
+    await settleDiscovery();
+    controller.chooseSharedPlayback();
+    peer.link.publishMutation(snapshotFor(12000), 12000, true, 'state');
+    expect(playerStore.getState().status).toBe('playing');
+    expect(playerStore.getState().link.remoteAudio).toBe(true);
+
+    const element = controller.getAudioForInspection();
+    if (element == null) throw new Error('audio element missing');
+    Object.defineProperty(element, 'currentTime', { get: () => 30, configurable: true });
+    const sharedBefore = peer.recorded.sharedPlaying.length;
+
+    // Stale element events from the follower's idle element: no position
+    // overwrite, no shared publish, no phantom listening history.
+    element.dispatchEvent(new Event('timeupdate'));
+    element.dispatchEvent(new Event('pause'));
+    await flushAsync();
+
+    expect(playerStore.getState().positionMs).toBe(12000);
+    expect(peer.recorded.sharedPlaying.length).toBe(sharedBefore);
+    expect(peer.link.holdsAudio()).toBe(true);
+    expect(controller.occurrenceForInspection()?.accumulatedMs).toBe(0);
+    expect(media.playCalls).toBe(0);
+  });
+
+  it('pauses and releases the lock on pagehide and reconciles on pageshow', async () => {
+    const hub = new FakeHub();
+    const locks = new FakeLockManager();
+    const peer = peerFixture(hub, locks);
+    peer.setSelf(snapshotFor(8000));
+    peer.start();
+
+    saveSnapshot(ACCOUNT, snapshotFor(1000));
+    const controller = makeController(hub, locks);
+    controller.restoreForAccount(ACCOUNT);
+    const media = stubbedMedia(controller);
+    await settleDiscovery();
+    controller.chooseSharedPlayback();
+    controller.togglePlayPause();
+    await flushAsync();
+    expect(media.playCalls).toBe(1);
+    expect(playerStore.getState().status).toBe('playing');
+
+    window.dispatchEvent(new Event('pagehide'));
+    expect(playerStore.getState().status).toBe('paused');
+    expect(media.pauseCalls).toBeGreaterThanOrEqual(1);
+    // The lock release settles asynchronously, like a real Web Lock.
+    await flushAsync();
+    // The lock is free: another linked tab can take over immediately.
+    expect(await peer.link.tryHoldAudio()).toBe(true);
+
+    // Another tab takes over while this one is in the back-forward cache.
+    peer.setSelf(snapshotFor(9000), true);
+    peer.link.publishMutation(snapshotFor(9000), 9000, true, 'state');
+    expect(playerStore.getState().status).toBe('playing');
+
+    window.dispatchEvent(new Event('pageshow'));
+    // Restored tab reconciles to a paused follower with audio elsewhere.
+    expect(playerStore.getState().status).toBe('paused');
+    expect(playerStore.getState().link.remoteAudio).toBe(true);
+    expect(media.playCalls).toBe(1);
+  });
+
+  it('drops a queued handoff action when the account changes underneath it', async () => {
+    const hub = new FakeHub();
+    const locks = new FakeLockManager();
+    saveSnapshot(ACCOUNT, snapshotFor(5000));
+    const controller = makeController(hub, locks);
+    controller.restoreForAccount(ACCOUNT);
+    const media = stubbedMedia(controller);
+    await settleDiscovery();
+    expect(playerStore.getState().link.mode).toBe('linked');
+
+    // A foreign holder nobody can talk to owns the audio lock.
+    void locks.request('tanzin.tab-audio.' + ACCOUNT, { ifAvailable: true }, () => new Promise<void>(() => {}));
+
+    controller.togglePlayPause();
+    await flushAsync();
+    expect(playerStore.getState().link.handoff).toBe('pending');
+
+    // The session ends while the takeover waits for an answer.
+    controller.resetForAccountChange(ACCOUNT);
+    await vi.advanceTimersByTimeAsync(5100);
+    await flushAsync();
+
+    expect(media.playCalls).toBe(0);
+    expect(playerStore.getState().link.active).toBe(false);
+    expect(playerStore.getState().status).not.toBe('playing');
+
+    // A new account binds and plays normally; the stale intent is gone.
+    saveSnapshot('acct-2', snapshotFor(2000));
+    controller.restoreForAccount('acct-2');
+    await settleDiscovery();
+    controller.togglePlayPause();
+    await flushAsync();
+    expect(media.playCalls).toBe(1);
+    expect(controller.occurrenceForInspection()?.trackId).toBe(tideglass.id);
   });
 });

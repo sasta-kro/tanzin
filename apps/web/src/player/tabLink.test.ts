@@ -146,7 +146,8 @@ function fakeHost(selfSnapshot: PlayerSnapshot | null = null, selfPlaying = fals
     shared: Array<[PlayerSnapshot | null, number, string]>;
     audioRequests: string[];
     takeover: AudioTransfer[];
-    pauseRequests: number;
+    hiddenCount: number;
+    shownCount: number;
     setSelf(snapshot: PlayerSnapshot | null, playing?: boolean): void;
   } = {
     discovery: [],
@@ -154,7 +155,8 @@ function fakeHost(selfSnapshot: PlayerSnapshot | null = null, selfPlaying = fals
     shared: [],
     audioRequests: [],
     takeover: [],
-    pauseRequests: 0,
+    hiddenCount: 0,
+    shownCount: 0,
     setSelf(snapshot, playing = false) {
       selfSnapshot = snapshot;
       selfPlaying = playing;
@@ -165,8 +167,11 @@ function fakeHost(selfSnapshot: PlayerSnapshot | null = null, selfPlaying = fals
     sharedStateChanged: (snapshot, positionMs, fromTabId) => host.shared.push([snapshot, positionMs, fromTabId]),
     audioRequested: (requestId) => host.audioRequests.push(requestId),
     takeoverStopped: (transfer) => host.takeover.push(transfer),
-    pauseRequested: () => {
-      host.pauseRequests += 1;
+    pageHidden: () => {
+      host.hiddenCount += 1;
+    },
+    pageShown: () => {
+      host.shownCount += 1;
     },
   };
   return host;
@@ -337,13 +342,99 @@ describe('tab playback discovery', () => {
     expect(hostB.peers.at(-1)).toHaveLength(1);
 
     window.dispatchEvent(new Event('pagehide'));
+    expect(hostA.hiddenCount).toBe(1);
     expect(hostB.peers.at(-1)).toEqual([]);
 
     window.dispatchEvent(new Event('pageshow'));
+    expect(hostA.shownCount).toBe(1);
     await vi.advanceTimersByTimeAsync(0);
     expect(hostB.peers.at(-1)).toHaveLength(1);
 
     a.stop();
+  });
+});
+
+// A lock manager that queues the callback instead of running it, standing
+// in for a browser that has not scheduled the lock grant yet.
+class DeferredLockManager {
+  private heldNames = new Set<string>();
+  private queued: Array<() => void> = [];
+
+  request: LockRequest = (name, options, callback) => {
+    if (this.heldNames.has(name)) {
+      if (options.ifAvailable) return Promise.resolve(callback(null));
+      return new Promise<void>(() => {});
+    }
+    return new Promise<void>((resolveRequest) => {
+      this.queued.push(() => {
+        this.heldNames.add(name);
+        const inner = callback({});
+        void Promise.resolve(inner).then(() => {
+          this.heldNames.delete(name);
+          resolveRequest();
+        });
+      });
+    });
+  };
+
+  flush(): void {
+    for (const run of this.queued.splice(0)) run();
+  }
+
+  heldCount(): number {
+    return this.heldNames.size;
+  }
+}
+
+describe('session invalidation', () => {
+  it('never holds a lock whose request was queued before the session ended', async () => {
+    const hub = new FakeHub();
+    const locks = new DeferredLockManager();
+    const link = new TabPlaybackLink({
+      openChannel: (name) => hub.open(name),
+      requestLock: locks.request,
+      now: () => Date.now(),
+      newId: () => 'late',
+    });
+    const host = fakeHost();
+    link.start(ACCOUNT, host);
+    link.chooseLinked();
+
+    const attempt = link.tryHoldAudio();
+    // The account leaves before the browser schedules the grant.
+    link.stop();
+    locks.flush();
+    await flushAsync();
+
+    expect(await attempt).toBe(false);
+    expect(link.holdsAudio()).toBe(false);
+    // The grant was released immediately instead of lingering.
+    expect(locks.heldCount()).toBe(0);
+  });
+
+  it('resolves an in-flight takeover as lost when the session ends', async () => {
+    const { a, b } = linkPair();
+    const hostA = fakeHost();
+    const hostB = fakeHost();
+    a.start(ACCOUNT, hostA);
+    b.start(ACCOUNT, hostB);
+    a.chooseLinked();
+    b.chooseLinked();
+    await settleDiscovery();
+    expect(await a.tryHoldAudio()).toBe(true);
+
+    const takeover = b.takeoverAudio();
+    await flushAsync();
+    expect(hostA.audioRequests).toHaveLength(1);
+    b.stop();
+    a.releaseAudio();
+    await flushAsync();
+    // A late confirmation after the stop must not grant anything.
+    a.respondAudioStopped(hostA.audioRequests[0], 1000, null, null);
+
+    const result = await takeover;
+    expect(result.granted).toBe(false);
+    expect(b.holdsAudio()).toBe(false);
   });
 });
 
@@ -482,7 +573,7 @@ describe('shared state exchange', () => {
     expect(hostA.shared.length).toBe(before);
   });
 
-  it('forwards pause requests from followers to the group', async () => {
+  it('keeps peer metadata and the live position across progress heartbeats', async () => {
     const { a, b } = linkPair();
     const hostA = fakeHost();
     const hostB = fakeHost();
@@ -491,8 +582,58 @@ describe('shared state exchange', () => {
     a.chooseLinked();
     b.chooseLinked();
     await settleDiscovery();
-    b.sendPauseRequest();
-    expect(hostA.pauseRequests).toBe(1);
+
+    a.publishMutation(snapshotFor(12000), 12000, true, 'state');
+    expect(await a.tryHoldAudio()).toBe(true);
+    a.publishProgress(20000, true);
+    const peer = hostB.peers.at(-1)?.[0];
+    expect(peer?.trackTitle).toBe('Tideglass');
+    expect(peer?.trackArtist).toBe('Kesh Harbor');
+    expect(peer?.hasQueue).toBe(true);
+    expect(peer?.positionMs).toBe(20000);
+    expect(peer?.playing).toBe(true);
+  });
+
+  it('prefers the playing owner snapshot over a quiet follower for adoption', async () => {
+    const { a, b, c } = linkPair();
+    const hostA = fakeHost();
+    const hostB = fakeHost();
+    const hostC = fakeHost();
+    a.start(ACCOUNT, hostA);
+    b.start(ACCOUNT, hostB);
+    c.start(ACCOUNT, hostC);
+    a.chooseLinked();
+    b.chooseLinked();
+    c.chooseLinked();
+    await settleDiscovery();
+
+    a.publishMutation(snapshotFor(10000), 10000, true, 'state');
+    // A quiet follower mirrors the queue and publishes its own view.
+    c.publishMutation(snapshotFor(4000), 4000, false, 'state');
+    let adopted = b.latestSharedSnapshot();
+    expect(adopted?.positionMs).toBe(10000);
+
+    // The owner's heartbeat keeps the adopted position fresh.
+    expect(await a.tryHoldAudio()).toBe(true);
+    a.publishProgress(15000, true);
+    adopted = b.latestSharedSnapshot();
+    expect(adopted?.positionMs).toBe(15000);
+  });
+
+  it('clears the adopted queue on an authoritative shared clear', async () => {
+    const { a, b } = linkPair();
+    const hostA = fakeHost();
+    const hostB = fakeHost();
+    a.start(ACCOUNT, hostA);
+    b.start(ACCOUNT, hostB);
+    a.chooseLinked();
+    b.chooseLinked();
+    await settleDiscovery();
+
+    a.publishMutation(snapshotFor(8000), 8000, false, 'state');
+    expect(b.latestSharedSnapshot()).not.toBeNull();
+    a.publishMutation(null, 0, false, 'state');
+    expect(b.latestSharedSnapshot()).toBeNull();
   });
 });
 

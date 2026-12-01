@@ -7,8 +7,8 @@ import { formatMs } from '../lib/format';
 
 // The playback choice for a newly opened same-account tab. The prompt is
 // modal and keyboard-operable: focus starts on the primary action, Tab
-// wraps inside the dialog and the choice is explicit, so a new tab never
-// keeps shared audio by accident.
+// wraps inside the dialog, and focus returns to the main region once the
+// choice is made, so a new tab never keeps shared audio by accident.
 export function TabPlaybackDialog() {
   const { t } = useTranslation();
   const peers = playerStore((state) => state.link.peers);
@@ -18,6 +18,15 @@ export function TabPlaybackDialog() {
 
   useEffect(() => {
     primaryRef.current?.focus();
+    return () => {
+      // The choice unmounts the dialog: hand focus back to the main
+      // region so keyboard users land somewhere useful, not on the body.
+      const main = document.querySelector('main');
+      if (main instanceof HTMLElement && !main.contains(document.activeElement)) {
+        main.setAttribute('tabindex', '-1');
+        main.focus({ preventScroll: true });
+      }
+    };
   }, []);
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -38,6 +47,8 @@ export function TabPlaybackDialog() {
 
   const peer = preferPeer(peers);
   const headingId = 'tab-playback-heading';
+  const useSameHintId = 'tab-playback-use-same-hint';
+  const playSeparateHintId = 'tab-playback-play-separate-hint';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -75,43 +86,53 @@ export function TabPlaybackDialog() {
           )}
         </div>
         {safeHandoff ? (
-          <dl className="mt-4 space-y-3 text-sm">
+          <div className="mt-4 space-y-3 text-sm">
             <div>
-              <dt className="font-semibold text-paper">{t('tabPlayback.useSame')}</dt>
-              <dd className="text-paper-dim">{t('tabPlayback.useSameHint')}</dd>
+              <button
+                ref={primaryRef}
+                type="button"
+                className="btn btn-brass w-full sm:w-auto"
+                data-testid="tab-playback-use-same"
+                aria-describedby={useSameHintId}
+                onClick={() => player.chooseSharedPlayback()}
+              >
+                {t('tabPlayback.useSame')}
+              </button>
+              <p id={useSameHintId} className="mt-1 text-paper-dim">
+                {t('tabPlayback.useSameHint')}
+              </p>
             </div>
             <div>
-              <dt className="font-semibold text-paper">{t('tabPlayback.playSeparate')}</dt>
-              <dd className="text-paper-dim">{t('tabPlayback.playSeparateHint')}</dd>
+              <button
+                type="button"
+                className="btn btn-ghost w-full sm:w-auto"
+                data-testid="tab-playback-separate"
+                aria-describedby={playSeparateHintId}
+                onClick={() => player.chooseSeparatePlayback()}
+              >
+                {t('tabPlayback.playSeparate')}
+              </button>
+              <p id={playSeparateHintId} className="mt-1 text-paper-dim">
+                {t('tabPlayback.playSeparateHint')}
+              </p>
             </div>
-          </dl>
+          </div>
         ) : (
-          <p className="mt-4 text-sm text-paper-dim" data-testid="tab-playback-unavailable">
-            {t('tabPlayback.unavailable')}
-          </p>
-        )}
-        <div className="mt-5 flex flex-col gap-2 sm:flex-row-reverse">
-          {safeHandoff ? (
+          <div className="mt-4 text-sm">
+            <p className="text-paper-dim" data-testid="tab-playback-unavailable">
+              {t('tabPlayback.unavailable')}
+            </p>
             <button
               ref={primaryRef}
               type="button"
-              className="btn btn-brass"
-              data-testid="tab-playback-use-same"
-              onClick={() => player.chooseSharedPlayback()}
+              className="btn btn-ghost mt-4 w-full sm:w-auto"
+              data-testid="tab-playback-separate"
+              onClick={() => player.chooseSeparatePlayback()}
             >
-              {t('tabPlayback.useSame')}
+              {t('tabPlayback.playSeparate')}
             </button>
-          ) : null}
-          <button
-            ref={safeHandoff ? undefined : primaryRef}
-            type="button"
-            className="btn btn-ghost"
-            data-testid="tab-playback-separate"
-            onClick={() => player.chooseSeparatePlayback()}
-          >
-            {t('tabPlayback.playSeparate')}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

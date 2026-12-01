@@ -117,6 +117,16 @@ class PlayerController {
   // superseded request (autoplay rejections, sign-out races) are recognized
   // as stale and dropped instead of clobbering newer playback state.
   private loadGeneration = 0;
+  // Bumped whenever the account session restarts (restore, sign-out,
+  // session loss), so queued audio actions captured under one identity are
+  // dropped instead of acting for another account.
+  private sessionEpoch = 0;
+  // An audio-producing action waiting for a choice or a handoff. The
+  // latest intent wins; a superseded session drops it.
+  private pendingOwnedAction: { epoch: number; action: () => void } | null = null;
+  // The audio was handed to another tab: the element's own pause event is
+  // the handoff's echo, not a group mutation, and must not publish.
+  private relinquishedAtHandoff = false;
   // The listening occurrence being accumulated. Occurrences that qualify
   // move into the report queue, which survives track changes until
   // delivered and binds every report to the originating Tanzin account.
@@ -215,6 +225,9 @@ class PlayerController {
       }
     }, { signal });
     element.addEventListener('timeupdate', () => {
+      // A quiet linked follower's idle element is not the position source:
+      // its stale samples must not overwrite the mirrored shared position.
+      if (this.link.canPublish() && !this.link.holdsAudio()) return;
       playerStore.setState({ positionMs: Math.round(element.currentTime * 1000) });
       this.maybePersistProgress();
       this.recordListeningProgress(Math.round(element.currentTime * 1000));
@@ -242,6 +255,12 @@ class PlayerController {
       // Stable code, not prose: the error surface translates it so a
       // language change also updates a persisted error message.
       playerStore.setState({ status: 'error', error: 'playbackFailedDetail' });
+      // A tab that cannot produce audio does not keep the group's audio
+      // ownership hostage: release it so another linked tab can take over.
+      if (this.link.canPublish() && this.link.holdsAudio()) {
+        this.link.releaseAudio();
+        this.publishSharedState('state');
+      }
     }, { signal });
     element.addEventListener('volumechange', () => {
       playerStore.setState({ volume: element.volume, muted: element.muted });
@@ -280,6 +299,9 @@ class PlayerController {
   private recordListeningProgress(positionMs: number): void {
     const occurrence = this.occurrence;
     if (occurrence == null) return;
+    // Listening time accrues only on audio this tab is entitled to produce.
+    // A quiet follower's idle element must never manufacture history.
+    if (this.link.requiresAudioOwnership() && !this.link.holdsAudio()) return;
     // Accumulation requires audio that is actually producing sound and no
     // seek in flight: the seeking gate covers the ordering where a
     // timeupdate lands between the seeking and seeked events.
@@ -385,9 +407,11 @@ class PlayerController {
   }
 
   private beginOrContinueOccurrence(entry: QueueEntry, options: LoadOptions, resumeMs: number): void {
-    if (options.occurrence === 'continue' && this.occurrence != null) {
-      // The same queue entry keeps its occurrence: the position jump of a
-      // retry, recovery or source change must not bridge as listening time.
+    if (options.occurrence === 'continue' && this.occurrence != null && this.occurrence.trackId === entry.track.id) {
+      // The same track keeps its occurrence across a retry, recovery,
+      // source change or linked handoff: the position jump must not bridge
+      // as listening time. A stale occurrence for another track starts
+      // fresh instead of counting phantom history.
       this.occurrence = markSeeked(this.occurrence, resumeMs);
       return;
     }
@@ -588,6 +612,9 @@ class PlayerController {
   }
 
   private autoplayAuthorized(): boolean {
+    // No audio before the playback choice: while discovery is running or
+    // the prompt is open, a load stays silent.
+    if (this.link.mode() === 'unresolved' && this.link.isActive()) return false;
     return !this.link.requiresAudioOwnership() || this.link.holdsAudio();
   }
 
@@ -706,6 +733,10 @@ class PlayerController {
 
   // Transport ---------------------------------------------------------------
 
+  // Play and Pause for the current entry. The tab that owns the shared
+  // audio pauses locally; a linked follower hearing the shared audio
+  // elsewhere always runs the takeover, so pressing Play moves the audio
+  // to this tab no matter what the mirrored status says.
   togglePlayPause(): void {
     const { status, queue, link } = playerStore.getState();
     if (queue.entries.length === 0) return;
@@ -713,12 +744,7 @@ class PlayerController {
       this.retry();
       return;
     }
-    if (status === 'playing') {
-      if (link.remoteAudio && !this.link.holdsAudio()) {
-        // The shared audio lives in another tab: pause it there.
-        this.link.sendPauseRequest();
-        return;
-      }
+    if (status === 'playing' && !link.remoteAudio) {
       this.ensureAudio().pause();
       return;
     }
@@ -866,6 +892,9 @@ class PlayerController {
   // tabs starts here as well, so a fresh document learns whether another
   // tab is already open before anything plays.
   restoreForAccount(accountId: string): void {
+    this.sessionEpoch += 1;
+    this.pendingOwnedAction = null;
+    this.relinquishedAtHandoff = false;
     this.accountId = accountId;
     const snapshot = loadSnapshot(accountId);
     if (snapshot == null) {
@@ -918,7 +947,8 @@ class PlayerController {
         this.applySharedState(snapshot, positionMs, fromTabId, reason, playing),
       audioRequested: (requestId) => this.handleAudioRequested(requestId),
       takeoverStopped: (transfer) => this.applyAudioTransfer(transfer),
-      pauseRequested: () => this.handleRemotePauseRequest(),
+      pageHidden: () => this.handlePageHidden(),
+      pageShown: () => this.handlePageShown(),
     });
   }
 
@@ -928,13 +958,26 @@ class PlayerController {
     if (!hasPeers) {
       this.link.chooseLinked();
       this.setLinkState({ mode: 'linked', prompt: false });
+      // An audio intent that waited for discovery can run now: the tab is
+      // alone, so nothing needs a handoff.
+      this.runPendingOwnedAction();
       return;
     }
     this.setLinkState({ mode: 'unresolved', prompt: true });
   }
 
+  // Peer presence changed. Only a linked peer that is actually producing
+  // audio counts as remote audio: separate tabs play their own sound and
+  // never steer the shared player or the follower's transport.
   private handleLinkPeers(peers: PeerPlaybackSummary[]): void {
-    this.setLinkState({ peers, remoteAudio: peers.some((peer) => peer.playing) });
+    const previous = playerStore.getState().link.remoteAudio;
+    const remoteAudio = !this.link.holdsAudio() && peers.some((peer) => peer.mode === 'linked' && peer.playing);
+    this.setLinkState({ peers, remoteAudio });
+    if (previous && !remoteAudio && !this.link.holdsAudio()) {
+      // The shared audio stopped elsewhere (group stop, owner closed or
+      // went stale): this follower settles on a paused resume point.
+      this.mirrorRemoteStatus(false);
+    }
   }
 
   private linkSelfStatus(): LinkSelfStatus {
@@ -961,9 +1004,11 @@ class PlayerController {
   }
 
   // The listener chose the shared player: adopt the linked group's freshest
-  // state and announce this tab. Joining never starts audio.
+  // state and announce this tab. Joining never starts audio, so any intent
+  // that waited for the choice is dropped rather than fired.
   chooseSharedPlayback(): void {
     if (this.link.mode() !== 'unresolved') return;
+    this.pendingOwnedAction = null;
     this.link.chooseLinked();
     const adopted = this.link.latestSharedSnapshot();
     if (adopted != null) {
@@ -980,11 +1025,13 @@ class PlayerController {
 
   // The listener chose independent playback: this tab stops receiving and
   // publishing shared changes and keeps its own resume state out of the
-  // device snapshot other tabs restore from.
+  // device snapshot other tabs restore from. An audio intent that waited
+  // for the choice belongs to this tab now, so it runs.
   chooseSeparatePlayback(): void {
     if (this.link.mode() !== 'unresolved') return;
     this.link.chooseSeparate();
     this.setLinkState({ mode: 'separate', prompt: false, remoteAudio: false });
+    this.runPendingOwnedAction();
   }
 
   // True while a linked peer actively produces the shared audio: transport
@@ -996,18 +1043,28 @@ class PlayerController {
 
   // Runs an audio-producing action with linked ownership. A follower first
   // takes the audio over from the current owner; a timed-out or lost
-  // takeover leaves the tab quiet with a retry path. While the playback
-  // choice is pending the tab stays silent, so keyboard shortcuts behind
-  // the dialog never start audio; a solo tab before discovery settles has
-  // no prompt open and plays normally.
+  // takeover leaves the tab quiet with a retry path. While discovery runs
+  // or the playback choice is pending the tab stays silent, so keyboard
+  // shortcuts behind the dialog never start audio; the intent waits for
+  // the choice and the latest one wins. A session change drops it, so a
+  // queued action can never act for another account.
   private runWhenAudioOwned(action: () => void): void {
-    if (this.link.mode() === 'unresolved' && playerStore.getState().link.prompt) return;
+    const epoch = this.sessionEpoch;
+    if (this.link.mode() === 'unresolved' && this.link.isActive()) {
+      this.pendingOwnedAction = { epoch, action };
+      return;
+    }
     if (!this.link.requiresAudioOwnership() || this.link.holdsAudio()) {
       action();
       return;
     }
     this.setLinkState({ handoff: 'pending' });
+    this.pendingOwnedAction = { epoch, action };
     void this.link.takeoverAudio().then((result) => {
+      if (epoch !== this.sessionEpoch || this.link.mode() !== 'linked' || !this.link.isActive()) {
+        this.setLinkState({ handoff: 'idle' });
+        return;
+      }
       if (!result.granted) {
         this.setLinkState({ handoff: 'failed' });
         const { status } = playerStore.getState();
@@ -1017,8 +1074,19 @@ class PlayerController {
         return;
       }
       this.setLinkState({ handoff: 'idle' });
-      action();
+      const pending = this.pendingOwnedAction;
+      this.pendingOwnedAction = null;
+      if (pending != null && pending.epoch === epoch) pending.action();
     });
+  }
+
+  // Runs an intent that waited for the playback choice, unless the session
+  // it belonged to is gone.
+  private runPendingOwnedAction(): void {
+    const pending = this.pendingOwnedAction;
+    this.pendingOwnedAction = null;
+    if (pending == null || pending.epoch !== this.sessionEpoch) return;
+    pending.action();
   }
 
   // Publishing ---------------------------------------------------------------
@@ -1045,10 +1113,18 @@ class PlayerController {
 
   // Element-driven link bookkeeping -------------------------------------------
 
-  // The element stopped producing audio: this tab no longer owns the shared
-  // audio and the group learns the paused position.
+  // The element stopped producing audio. Only the tab that owned the shared
+  // audio reacts: it releases ownership and the group learns the paused
+  // position. A pause that is the echo of an explicit handoff is already
+  // covered by the transfer, and a quiet follower's idle element is not
+  // the audio source at all, so neither publishes.
   private onAudioPaused(): void {
     if (!this.link.canPublish()) return;
+    if (this.relinquishedAtHandoff) {
+      this.relinquishedAtHandoff = false;
+      return;
+    }
+    if (!this.link.holdsAudio()) return;
     this.link.releaseAudio();
     this.publishSharedState('state');
   }
@@ -1079,13 +1155,20 @@ class PlayerController {
       this.syncPreload();
       return;
     }
-    this.mirrorSharedSnapshot(snapshot, positionMs);
     if (this.link.holdsAudio()) {
+      // The audio owner is the position and status source. A peer's
+      // snapshot can change the queue, but its informational position
+      // never yanks the live element, and only an explicit seek order
+      // moves it. A late mutation from a former owner therefore cannot
+      // reset this tab's playback.
+      const ownPositionMs = playerStore.getState().positionMs;
+      this.mirrorSharedSnapshot(snapshot, reason === 'seek' ? positionMs : ownPositionMs);
       this.adaptAudioToShared(snapshot, positionMs, reason, playing);
-    } else {
-      this.mirrorRemoteStatus(playing);
-      this.syncPreload();
+      return;
     }
+    this.mirrorSharedSnapshot(snapshot, positionMs);
+    this.mirrorRemoteStatus(playing);
+    this.syncPreload();
   }
 
   private mirrorSharedSnapshot(snapshot: PlayerSnapshot, positionMs: number): void {
@@ -1138,7 +1221,9 @@ class PlayerController {
 
   // Another linked tab pressed Play: stop this tab's audio first, hand over
   // the listening occurrence at the exact stop position, then confirm. The
-  // former owner is quiet before the new owner starts.
+  // former owner is quiet before the new owner starts. The element's own
+  // pause event afterwards is the handoff's echo and must not publish a
+  // stale position over the new owner's state.
   private handleAudioRequested(requestId: string): void {
     const audio = this.audio;
     const positionMs = audio != null && Number.isFinite(audio.currentTime)
@@ -1150,6 +1235,7 @@ class PlayerController {
       audio.pause();
     }
     this.link.releaseAudio();
+    this.relinquishedAtHandoff = true;
     this.link.respondAudioStopped(requestId, positionMs, occurrence, this.snapshot());
   }
 
@@ -1169,10 +1255,36 @@ class PlayerController {
     }
   }
 
-  private handleRemotePauseRequest(): void {
+  // The page is hiding for navigation, close or the back-forward cache. No
+  // handler is guaranteed to run afterwards, so the audio pauses
+  // synchronously and ownership releases before the farewell: a frozen or
+  // discarded tab must not keep a zombie lock over the group's audio.
+  private handlePageHidden(): void {
     const audio = this.audio;
-    if (this.link.holdsAudio() && audio != null && !audio.paused) {
+    if (audio != null && !audio.paused) {
       audio.pause();
+    }
+    const { status } = playerStore.getState();
+    if (status === 'playing' || status === 'buffering' || status === 'loading') {
+      playerStore.setState({ status: 'paused' });
+    }
+    if (this.link.holdsAudio()) {
+      this.link.releaseAudio();
+      this.publishSharedState('state');
+    }
+    this.relinquishedAtHandoff = false;
+  }
+
+  // The page returned from the back-forward cache. The lock it released on
+  // hide may belong to another tab now, so the mirrored status settles
+  // from what this tab can actually produce.
+  private handlePageShown(): void {
+    const audio = this.audio;
+    const producing = audio != null && !audio.paused;
+    if (producing || this.link.holdsAudio()) return;
+    const { status } = playerStore.getState();
+    if (status === 'playing' || status === 'buffering' || status === 'loading') {
+      playerStore.setState({ status: 'paused' });
     }
   }
 
@@ -1184,6 +1296,9 @@ class PlayerController {
     // Detach from the old account's group first: the audio lock is
     // released and the peers stop hearing from this tab before its session
     // state disappears.
+    this.sessionEpoch += 1;
+    this.pendingOwnedAction = null;
+    this.relinquishedAtHandoff = false;
     this.link.stop();
     this.cancelPreload();
     if (this.audio != null) {
@@ -1204,6 +1319,9 @@ class PlayerController {
   // stops with the session as well, and the old group no longer receives
   // messages or owns the shared audio from this tab.
   handleSessionLost(): void {
+    this.sessionEpoch += 1;
+    this.pendingOwnedAction = null;
+    this.relinquishedAtHandoff = false;
     this.link.stop();
     this.cancelPreload();
     if (this.audio != null && !this.audio.paused) {
@@ -1245,8 +1363,13 @@ class PlayerController {
   persistSnapshot(force = false): void {
     if (this.accountId == null) return;
     // A separate tab keeps its own resume state and must never overwrite
-    // the device snapshot the linked group restores from.
+    // the device snapshot the linked group restores from. A tab whose
+    // playback choice is still pending, or a quiet follower mirroring a
+    // playing owner, would persist a stale resume point over the
+    // authoritative one.
     if (this.link.mode() === 'separate') return;
+    if (this.link.mode() === 'unresolved' && this.link.isActive()) return;
+    if (playerStore.getState().link.remoteAudio && !this.link.holdsAudio()) return;
     const now = Date.now();
     if (!force && now - this.lastSaveAt < SAVE_INTERVAL_MS) return;
     this.lastSaveAt = now;
