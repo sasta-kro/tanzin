@@ -128,23 +128,13 @@ func (h *Handler) ListPlaylists(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	owned, err := h.ownedPlaylistSummaries(r.Context(), session.Username)
-	if err != nil {
-		h.writePlaylistUpstreamFailure(w, r, err)
+	view, ok := h.loadAccountPlaylistView(w, r, session)
+	if !ok {
 		return
 	}
-	org, err := h.loadPlaylistOrganization(r.Context(), session.UserID)
-	if err != nil {
-		h.writeOrganizationReadFailure(w, r, err)
-		return
-	}
-	known := make(map[string]bool, len(owned))
-	for _, playlist := range owned {
-		known[playlist.ID] = true
-	}
-	summaries := make([]genapi.PlaylistSummary, 0, len(owned))
-	for _, playlist := range owned {
-		summaries = append(summaries, toAPIPlaylistSummaryWithOrganization(playlist, org, known))
+	summaries := make([]genapi.PlaylistSummary, 0, len(view.owned))
+	for _, playlist := range view.owned {
+		summaries = append(summaries, toAPIPlaylistSummaryWithOrganization(playlist, view.org, view.known))
 	}
 	writeJSON(w, http.StatusOK, genapi.PlaylistList{Playlists: summaries})
 }

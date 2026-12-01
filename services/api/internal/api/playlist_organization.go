@@ -89,6 +89,38 @@ func (h *Handler) loadPlaylistOrganization(ctx context.Context, userID string) (
 	return org, nil
 }
 
+// accountPlaylistView is the account-scoped organization context behind
+// every organization-aware read: the owned engine playlists in library
+// order, the account's organization metadata, and the identifier set of the
+// owned playlists that decides whether a stored parent still resolves.
+type accountPlaylistView struct {
+	owned []navidrome.Playlist
+	org   playlistOrganization
+	known map[string]bool
+}
+
+// loadAccountPlaylistView reads the owned playlist list and the account's
+// organization metadata behind one boundary. The read order and the public
+// failure mapping stay fixed: an engine failure reads as the library's
+// upstream failure, a metadata failure as the organization read failure.
+func (h *Handler) loadAccountPlaylistView(w http.ResponseWriter, r *http.Request, session auth.Session) (accountPlaylistView, bool) {
+	owned, err := h.ownedPlaylistSummaries(r.Context(), session.Username)
+	if err != nil {
+		h.writePlaylistUpstreamFailure(w, r, err)
+		return accountPlaylistView{}, false
+	}
+	org, err := h.loadPlaylistOrganization(r.Context(), session.UserID)
+	if err != nil {
+		h.writeOrganizationReadFailure(w, r, err)
+		return accountPlaylistView{}, false
+	}
+	known := make(map[string]bool, len(owned))
+	for _, playlist := range owned {
+		known[playlist.ID] = true
+	}
+	return accountPlaylistView{owned: owned, org: org, known: known}, true
+}
+
 // effectiveParent returns the raw parent identifier when it names a known
 // owned playlist, and nil otherwise.
 func (o playlistOrganization) effectiveParent(playlistID string, known map[string]bool) *string {
@@ -257,31 +289,21 @@ func (h *Handler) UpdatePlaylistOrganization(w http.ResponseWriter, r *http.Requ
 // the effective parent, the stored tags and the direct sub-playlists in
 // library order.
 func (h *Handler) playlistDetailWithOrganization(w http.ResponseWriter, r *http.Request, session auth.Session, detail navidrome.PlaylistEntries) (genapi.PlaylistDetail, bool) {
-	owned, err := h.ownedPlaylistSummaries(r.Context(), session.Username)
-	if err != nil {
-		h.writePlaylistUpstreamFailure(w, r, err)
+	view, ok := h.loadAccountPlaylistView(w, r, session)
+	if !ok {
 		return genapi.PlaylistDetail{}, false
-	}
-	org, err := h.loadPlaylistOrganization(r.Context(), session.UserID)
-	if err != nil {
-		h.writeOrganizationReadFailure(w, r, err)
-		return genapi.PlaylistDetail{}, false
-	}
-	known := make(map[string]bool, len(owned))
-	for _, playlist := range owned {
-		known[playlist.ID] = true
 	}
 	enriched := toAPIPlaylistDetail(detail)
-	if parent := org.effectiveParent(detail.ID, known); parent != nil {
+	if parent := view.org.effectiveParent(detail.ID, view.known); parent != nil {
 		parentID := toAPIOpaqueID(navidrome.KindPlaylist, *parent)
 		enriched.ParentId = &parentID
 	}
-	tags := org.tagDisplays(detail.ID)
+	tags := view.org.tagDisplays(detail.ID)
 	enriched.Tags = &tags
 	children := make([]genapi.PlaylistSummary, 0)
-	for _, playlist := range owned {
-		if parent := org.effectiveParent(playlist.ID, known); parent != nil && *parent == detail.ID && playlist.ID != detail.ID {
-			children = append(children, toAPIPlaylistSummaryWithOrganization(playlist, org, known))
+	for _, playlist := range view.owned {
+		if parent := view.org.effectiveParent(playlist.ID, view.known); parent != nil && *parent == detail.ID && playlist.ID != detail.ID {
+			children = append(children, toAPIPlaylistSummaryWithOrganization(playlist, view.org, view.known))
 		}
 	}
 	enriched.Children = &children
@@ -323,19 +345,9 @@ func (h *Handler) FilterPlaylistsByTag(w http.ResponseWriter, r *http.Request) {
 	}
 	matchAll := body.Match != nil && *body.Match == genapi.PlaylistTagFilterRequestMatchAll
 
-	owned, err := h.ownedPlaylistSummaries(r.Context(), session.Username)
-	if err != nil {
-		h.writePlaylistUpstreamFailure(w, r, err)
+	view, ok := h.loadAccountPlaylistView(w, r, session)
+	if !ok {
 		return
-	}
-	org, err := h.loadPlaylistOrganization(r.Context(), session.UserID)
-	if err != nil {
-		h.writeOrganizationReadFailure(w, r, err)
-		return
-	}
-	known := make(map[string]bool, len(owned))
-	for _, playlist := range owned {
-		known[playlist.ID] = true
 	}
 	foldedSelection := make([]string, 0, len(normalized))
 	displays := make([]string, 0, len(normalized))
@@ -348,14 +360,14 @@ func (h *Handler) FilterPlaylistsByTag(w http.ResponseWriter, r *http.Request) {
 	tracks := make([]genapi.Track, 0, combinedTracksLimit)
 	seenTracks := make(map[string]bool, combinedTracksLimit)
 	truncated := false
-	for _, playlist := range owned {
-		if !org.matchesSelection(playlist.ID, foldedSelection, matchAll) {
+	for _, playlist := range view.owned {
+		if !view.org.matchesSelection(playlist.ID, foldedSelection, matchAll) {
 			continue
 		}
 		if truncated {
 			// The bound was reached: the remaining matches are listed
 			// without another engine read.
-			matching = append(matching, toAPIPlaylistSummaryWithOrganization(playlist, org, known))
+			matching = append(matching, toAPIPlaylistSummaryWithOrganization(playlist, view.org, view.known))
 			continue
 		}
 		detail, err := h.nav.PlaylistDetail(r.Context(), session.Username, playlist.ID)
@@ -369,7 +381,7 @@ func (h *Handler) FilterPlaylistsByTag(w http.ResponseWriter, r *http.Request) {
 		if detail.Owner != session.Username {
 			continue
 		}
-		matching = append(matching, toAPIPlaylistSummaryWithOrganization(playlist, org, known))
+		matching = append(matching, toAPIPlaylistSummaryWithOrganization(playlist, view.org, view.known))
 		for _, song := range detail.Entries {
 			if seenTracks[song.ID] {
 				continue
