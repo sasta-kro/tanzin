@@ -28,7 +28,7 @@ test('Rose dark is the default and appearance persists through playback and relo
   await expect(page.locator('audio')).toHaveAttribute('data-marker', 'tanzin-persistent');
   await expectAudioPlaying(page);
 
-  await page.getByTestId('compact-player').getByRole('link').click();
+  await page.getByTestId('compact-open-queue').click();
   await expect(page.getByRole('heading', { name: 'Now playing' })).toBeVisible();
   await expect(page.getByTestId('player-bar')).toHaveCount(0);
   await expect(page.getByTestId('seek-lg')).toBeVisible();

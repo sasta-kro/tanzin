@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { Link } from '@tanstack/react-router';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { formatMs } from '../lib/format';
@@ -44,7 +45,13 @@ export function QueueList() {
                 className={`truncate text-sm font-semibold ${isCurrent ? 'text-brass-300' : 'text-paper'}`}
                 data-testid="queue-row-title"
               >
-                {entry.track.title}
+                <Link
+                  to="/tracks/$trackId"
+                  params={{ trackId: entry.track.id }}
+                  className="hover:underline"
+                >
+                  {entry.track.title}
+                </Link>
               </p>
               <p className="truncate text-xs text-paper-dim">
                 {entry.track.artist}

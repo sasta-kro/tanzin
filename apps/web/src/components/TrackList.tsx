@@ -7,6 +7,7 @@ import { trackFromApi } from '../player/queue';
 import type { Track } from '../api/client/types.gen';
 import { formatMs } from '../lib/format';
 import { PlayingIndicator } from './controls';
+import { Tooltip } from './Tooltip';
 import { TrackLikeButton } from './TrackLikeButton';
 import { PlayNextIcon, PlayIcon, PlusIcon } from './icons';
 
@@ -21,6 +22,9 @@ interface TrackListProps {
   rowActions?: (track: Track, index: number) => ReactNode;
 }
 
+// Shared track row. The title navigates to the song page while the row
+// keeps its own Play control and artist or album destinations, so opening
+// a song page never disturbs playback.
 export function TrackList({ tracks, context, showAlbumColumn = false, showIndex = true, rowActions }: TrackListProps) {
   const { t } = useTranslation();
   const currentUid = playerStore((state) => state.queue.currentUid);
@@ -48,22 +52,33 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
                 {isCurrent ? <PlayingIndicator /> : track.trackNumber ?? index + 1}
               </span>
             ) : null}
-            <button
-              type="button"
-              className="icon-btn opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100"
-              aria-label={t('tracks.playTrack', { title: track.title })}
-              onClick={() => {
-                if (context != null) {
-                  player.playTrackList(metas, index);
-                } else {
-                  player.playTrackList([meta], 0);
-                }
-              }}
-            >
-              <PlayIcon size={16} />
-            </button>
+            <Tooltip label={t('tracks.playTrack', { title: track.title })}>
+              <button
+                type="button"
+                className="icon-btn opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100"
+                aria-label={t('tracks.playTrack', { title: track.title })}
+                onClick={() => {
+                  if (context != null) {
+                    player.playTrackList(metas, index);
+                  } else {
+                    player.playTrackList([meta], 0);
+                  }
+                }}
+              >
+                <PlayIcon size={16} />
+              </button>
+            </Tooltip>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[0.9375rem] font-semibold text-paper">{track.title}</p>
+              <p className="truncate text-[0.9375rem] font-semibold text-paper">
+                <Link
+                  to="/tracks/$trackId"
+                  params={{ trackId: track.id }}
+                  className="hover:text-brass-300 hover:underline"
+                  data-testid="track-row-title"
+                >
+                  {track.title}
+                </Link>
+              </p>
               <p className="truncate text-[0.8125rem] text-paper-dim">
                 {track.artistId != null ? (
                   <Link
@@ -91,24 +106,26 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
             ) : null}
             <div className="flex items-center gap-1">
               <TrackLikeButton track={track} />
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t('tracks.playNext', { title: track.title })}
-                title={t('tracks.playNextTitle')}
-                onClick={() => player.queueTrackNext(meta)}
-              >
-                <PlayNextIcon size={16} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t('tracks.addToQueue', { title: track.title })}
-                title={t('tracks.addToQueueTitle')}
-                onClick={() => player.queueTrackLast(meta)}
-              >
-                <PlusIcon size={16} />
-              </button>
+              <Tooltip label={t('tracks.playNextTitle')}>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t('tracks.playNext', { title: track.title })}
+                  onClick={() => player.queueTrackNext(meta)}
+                >
+                  <PlayNextIcon size={20} />
+                </button>
+              </Tooltip>
+              <Tooltip label={t('tracks.addToQueueTitle')}>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t('tracks.addToQueue', { title: track.title })}
+                  onClick={() => player.queueTrackLast(meta)}
+                >
+                  <PlusIcon size={20} />
+                </button>
+              </Tooltip>
               {rowActions?.(track, index)}
             </div>
             <span className="timecode w-12 text-right">{formatMs(track.durationMs)}</span>

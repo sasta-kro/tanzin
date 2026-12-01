@@ -1,4 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { historyPagesQuery } from '../api/queries';
 import { EmptyState, ErrorState, SectionHeader, SkeletonRows } from '../components/states';
@@ -61,7 +62,15 @@ export function HistoryPage() {
                   {formatDay(event.occurredAt, locale)}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-paper">{event.track.title}</p>
+                  <p className="truncate text-sm font-semibold text-paper">
+                    <Link
+                      to="/tracks/$trackId"
+                      params={{ trackId: event.track.id }}
+                      className="hover:text-brass-300 hover:underline"
+                    >
+                      {event.track.title}
+                    </Link>
+                  </p>
                   <p className="truncate text-xs text-paper-dim">
                     {t('playlist.fromAlbum', { artist: event.track.artist, album: event.track.album })}
                   </p>

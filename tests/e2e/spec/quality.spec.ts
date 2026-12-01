@@ -247,7 +247,7 @@ test.describe('quality, lyrics and playback recovery', () => {
     await expectAudioPlaying(page);
     // The compact player stays present at phone width while browsing.
     await expect(page.getByTestId('compact-player')).toBeVisible();
-    await page.getByTestId('compact-player').getByRole('link').click();
+    await page.getByTestId('compact-open-queue').click();
     await page.getByTestId('now-playing-hero').waitFor();
     await page.getByTestId('lyrics-panel').waitFor();
     await expect(page.getByTestId('lyrics-active')).toBeVisible();

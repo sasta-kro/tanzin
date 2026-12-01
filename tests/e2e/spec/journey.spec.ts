@@ -244,8 +244,9 @@ test('narrow layout keeps the compact player, queue view and keyboard controls u
   await expect(page.getByTestId('compact-player')).toBeVisible();
   await expect(bottomNav(page, 'nav-search')).toBeVisible();
 
-  // The compact player opens the full now-playing view with seek and queue.
-  await page.getByTestId('compact-player').click();
+  // The compact player's queue control opens the full now-playing view with
+  // seek and queue; the artwork and title lead to the song page instead.
+  await page.getByTestId('compact-open-queue').click();
   await expect(page).toHaveURL(/\/queue/);
   await expect(page.getByTestId('now-playing-hero')).toBeVisible();
   await expect(page.getByTestId('seek-lg')).toBeVisible();
