@@ -102,7 +102,7 @@ existing_secret() {
 # needs escaping; an operator-chosen replacement may contain reserved
 # characters, which urlencode below handles.
 if existing_secret postgres_password; then
-    POSTGRES_PASSWORD="$(head -n 1 "$SECRETS_DIR/postgres_password" | tr -d '[:space:]')"
+    POSTGRES_PASSWORD="$(head -n 1 "$SECRETS_DIR/postgres_password")"
     echo "    postgres_password exists, keeping it (remove that one file to rotate)"
 else
     POSTGRES_PASSWORD="$(openssl rand -hex 32)"
@@ -111,15 +111,7 @@ fi
 
 # percent-encode a value for embedding in the URL userinfo slot.
 urlencode() {
-    local string="$1" out="" c i
-    for ((i = 0; i < ${#string}; i++)); do
-        c="${string:i:1}"
-        case "$c" in
-            [a-zA-Z0-9.~_-]) out+="$c" ;;
-            *) printf -v c '%%%02X' "'$c"; out+="$c" ;;
-        esac
-    done
-    printf '%s' "$out"
+    printf '%s' "$1" | python3 -c 'import sys; from urllib.parse import quote_from_bytes; print(quote_from_bytes(sys.stdin.buffer.read(), safe=""))'
 }
 
 # The URL always embeds the password actually in force, so recreating the
@@ -127,8 +119,9 @@ urlencode() {
 if existing_secret tanzin_database_url; then
     echo "    tanzin_database_url exists, keeping it (remove that one file to rebuild from the current password)"
 else
+    ENCODED_PASSWORD=$(urlencode "$POSTGRES_PASSWORD")
     write_secret tanzin_database_url \
-        "postgres://tanzin:$(urlencode "$POSTGRES_PASSWORD")@postgres:5432/tanzin?sslmode=disable"$'\n' \
+        "postgres://tanzin:${ENCODED_PASSWORD}@postgres:5432/tanzin?sslmode=disable"$'\n' \
         "$API_UID"
 fi
 

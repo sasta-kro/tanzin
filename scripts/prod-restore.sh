@@ -16,8 +16,8 @@
 #     PostgreSQL runs from a minimal standalone Compose file with no
 #     network at all (network_mode: none), so the fixed production subnets
 #     can never collide with a running stack
-#   - the target data root and secrets dir must each be empty or
-#     nonexistent, must not overlap each other, and must not overlap the
+#   - the target data root and secrets dir must be new directories with
+#     existing parents, must not overlap each other, and must not overlap the
 #     mount of any running container in either direction (ancestor or
 #     descendant), compared by path component after physical resolution
 #   - the restored databases are compared against the backup's counts AND
@@ -36,6 +36,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/prod-backup-integrity.sh"
 BACKUP_DIR=""
 DATA_ROOT=""
 SECRETS_DIR=""
@@ -97,39 +98,11 @@ RESTORE_COMPOSE_FILE=""
 
 # ---------- validation of the recovery inputs, before any write ----------
 
-EXPECTED_ARTIFACTS=(postgres.dump navidrome.db counts.json secrets.tar.gz environment.env)
-EXPECTED_SECRETS=(postgres_password tanzin_database_url navidrome.env grafana_admin_password tunnel_token)
-
-echo "==> validating the backup inputs"
-for required in "${EXPECTED_ARTIFACTS[@]}" SHA256SUMS; do
-    if [ ! -f "$BACKUP_DIR/$required" ]; then
-        echo "FAIL: $BACKUP_DIR is missing $required" >&2
-        echo "      backups produced by prod-backup.sh always carry it; refuse to restore an incomplete backup" >&2
-        exit 2
-    fi
-done
-
-echo "==> verifying the checksum manifest covers exactly the expected files"
-# Every required artifact must appear exactly once, no duplicates, no
-# unexpected names, and every line must be a well-formed 64-hex digest: a
-# manifest that does not describe its own directory completely, or one with
-# no parseable checksum line, cannot prove the archive intact.
-MANIFEST_NAMES=$(awk 'NF {print $2}' "$BACKUP_DIR/SHA256SUMS" | sort)
-WANT_NAMES=$(printf '%s\n' "${EXPECTED_ARTIFACTS[@]}" | sort)
-if [ "$MANIFEST_NAMES" != "$WANT_NAMES" ] \
-    || [ "$(printf '%s\n' "${EXPECTED_ARTIFACTS[@]}" | sort -u | wc -l | tr -d ' ')" != "5" ] \
-    || [ "$(wc -l < "$BACKUP_DIR/SHA256SUMS" | tr -d ' ')" != "5" ]; then
-    echo "FAIL: SHA256SUMS does not list exactly ${EXPECTED_ARTIFACTS[*]}" >&2
+echo "==> verifying the backup and all expected artifacts"
+if ! verify_backup_integrity "$BACKUP_DIR"; then
+    echo "FAIL: incomplete backup, malformed SHA256SUMS or checksum mismatch" >&2
     exit 2
 fi
-awk 'NF != 2 || length($1) != 64 || $1 !~ /^[0-9a-f]+$/ { exit 1 }' "$BACKUP_DIR/SHA256SUMS" || {
-    echo "FAIL: SHA256SUMS contains a malformed checksum line" >&2
-    exit 2
-}
-
-echo "==> verifying archive integrity"
-( cd "$BACKUP_DIR" && shasum -a 256 -c SHA256SUMS --quiet 2>/dev/null ) \
-    || ( cd "$BACKUP_DIR" && sha256sum -c SHA256SUMS --quiet )
 echo "    checksums verified"
 
 echo "==> verifying the dump is readable before writing anything"
@@ -182,54 +155,26 @@ fi
 echo "    engine database readable"
 
 echo "==> verifying the recovery archive contains exactly the expected regular files"
-# Listing shape: one top-level directory plus dir/name entries. Anything
-# else (extra files, directories, symlinks, hardlinks, absolute or
-# traversing paths) is refused: the archive is extracted into the secrets
-# target, so it must never be able to place or follow anything unexpected.
-TAR_LISTING=$(docker run --rm --network none -v "$BACKUP_DIR/secrets.tar.gz:/arc.tar.gz:ro" postgres:17.12-alpine \
-    tar -tvf /arc.tar.gz 2>/dev/null) || {
-    echo "FAIL: secrets.tar.gz is not a readable archive; refusing to touch the target" >&2
-    exit 2
-}
-ARCHIVE_DIR=$(printf '%s\n' "$TAR_LISTING" | awk 'NR==1 {name=$NF; sub(/\/$/, "", name); print name}')
-# The listing travels through a file path, never stdin: the program itself
-# is supplied through the heredoc, which is python's stdin as well.
-LISTING_FILE=$(mktemp "${TMPDIR:-/tmp}/restore-archive-listing.XXXXXX")
-printf '%s\n' "$TAR_LISTING" > "$LISTING_FILE"
-if ! python3 - "$ARCHIVE_DIR" "$LISTING_FILE" "${EXPECTED_SECRETS[@]}" <<'PYEOF'
+if ! python3 - "$BACKUP_DIR/secrets.tar.gz" "${BACKUP_SECRET_FILES[@]}" <<'PYEOF'
 import sys
-archive_dir, listing_path = sys.argv[1], sys.argv[2]
-expected = set(sys.argv[3:])
-seen = set()
-for line in open(listing_path):
-    line = line.rstrip("\n")
-    if not line:
-        continue
-    fields = line.split()
-    perms, name = fields[0], fields[-1]
-    if name == archive_dir or name == archive_dir + "/":
-        continue
-    if perms[0] != "-":
-        raise SystemExit(f"non-regular archive entry: {name}")
-    prefix = archive_dir + "/"
-    if not name.startswith(prefix):
-        raise SystemExit(f"entry outside the archive directory: {name}")
-    base = name[len(prefix):]
-    if base.startswith("/") or ".." in base.split("/") or "/" in base:
-        raise SystemExit(f"unexpected archive entry shape: {name}")
-    if base not in expected:
-        raise SystemExit(f"unexpected archive entry: {base}")
-    seen.add(base)
-missing = expected - seen
-if missing:
-    raise SystemExit(f"missing expected secret files: {sorted(missing)}")
+import tarfile
+
+with tarfile.open(sys.argv[1], "r:gz") as archive:
+    parent = archive.next()
+    if not parent or not parent.isdir() or "/" in parent.name or parent.name in ("", ".", ".."):
+        raise SystemExit("Expected one top-level secrets directory")
+    remaining = {f"{parent.name}/{name}" for name in sys.argv[2:]}
+    for member in iter(archive.next, None):
+        if not member.isfile() or member.name not in remaining:
+            raise SystemExit("Unexpected or duplicate archive entry")
+        remaining.remove(member.name)
+    if remaining:
+        raise SystemExit("Missing expected secret files")
 PYEOF
 then
-    rm -f "$LISTING_FILE"
     echo "FAIL: secrets.tar.gz does not contain exactly the expected regular secret files" >&2
     exit 2
 fi
-rm -f "$LISTING_FILE"
 echo "    recovery material archive verified"
 
 # ---------- target and project guards, still before any write ----------
@@ -292,11 +237,11 @@ for container in $RUNNING_CONTAINERS; do
     done <<< "$MOUNT_SOURCES"
 done
 
-if [ -e "$DATA_ROOT" ] && [ -n "$(ls -A "$DATA_ROOT" 2>/dev/null)" ]; then
-    echo "FAIL: target $DATA_ROOT exists and is not empty; a restore never merges into existing state" >&2
+if [ -e "$DATA_ROOT" ] || [ -L "$DATA_ROOT" ]; then
+    echo "FAIL: target $DATA_ROOT exists; pass a fresh path" >&2
     exit 2
 fi
-if [ -e "$SECRETS_DIR" ]; then
+if [ -e "$SECRETS_DIR" ] || [ -L "$SECRETS_DIR" ]; then
     echo "FAIL: target secrets dir $SECRETS_DIR exists; pass a fresh path" >&2
     exit 2
 fi
@@ -319,11 +264,14 @@ fi
 # ---------- disposable target preparation ----------
 
 echo "==> preparing the disposable target"
-install -d -m 700 "$DATA_ROOT/postgres"
+DATA_ROOT="$RESOLVED_DATA"
+SECRETS_DIR="$RESOLVED_SECRETS"
+mkdir -m 700 "$DATA_ROOT"
 CREATED_DATA=1
+install -d -m 700 "$DATA_ROOT/postgres"
 install -d -m 750 "$DATA_ROOT/navidrome-data" "$DATA_ROOT/observability/prometheus" \
     "$DATA_ROOT/observability/grafana" "$DATA_ROOT/backups"
-install -d -m 700 "$SECRETS_DIR"
+mkdir -m 700 "$SECRETS_DIR"
 CREATED_SECRETS=1
 # Ownership by explicit uid needs root. On other hosts (Docker Desktop
 # rehearsals, non-root operators) the chown is skipped with a note, matching
@@ -374,7 +322,7 @@ services:
     secrets:
       - postgres_password
     volumes:
-      - '$(yaml_escape "$DATA_ROOT")/postgres:/var/lib/postgresql/data'
+      - '$(yaml_escape "$DATA_ROOT")/postgres:/var/lib/postgresql/data:z'
 secrets:
   postgres_password:
     file: '$(yaml_escape "$SECRETS_DIR")/postgres_password'
@@ -385,10 +333,10 @@ echo "==> starting the disposable postgres (standalone, no network)"
 STACK_STARTED=1
 docker compose -p "$PROJECT_NAME" -f "$RESTORE_COMPOSE_FILE" up -d --no-build >/dev/null
 for _ in $(seq 1 60); do
-    if docker compose -p "$PROJECT_NAME" -f "$RESTORE_COMPOSE_FILE" exec -T postgres pg_isready -U tanzin -d tanzin >/dev/null 2>&1; then break; fi
+    if docker compose -p "$PROJECT_NAME" -f "$RESTORE_COMPOSE_FILE" exec -T postgres pg_isready -h 127.0.0.1 -U tanzin -d tanzin >/dev/null 2>&1; then break; fi
     python3 -c 'import time; time.sleep(2)'
 done
-docker compose -p "$PROJECT_NAME" -f "$RESTORE_COMPOSE_FILE" exec -T postgres pg_isready -U tanzin -d tanzin >/dev/null
+docker compose -p "$PROJECT_NAME" -f "$RESTORE_COMPOSE_FILE" exec -T postgres pg_isready -h 127.0.0.1 -U tanzin -d tanzin >/dev/null
 
 echo "==> restoring PostgreSQL"
 # --exit-on-error: a malformed dump must fail the restore at the first

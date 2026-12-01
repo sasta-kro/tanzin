@@ -12,5 +12,10 @@ RUN pnpm install --frozen-lockfile --filter @tanzin/web
 COPY apps/web ./apps/web
 RUN pnpm --filter @tanzin/web build
 
-FROM nginxinc/nginx-unprivileged:1.29.8-alpine
+FROM nginxinc/nginx-unprivileged:1.29.8-alpine AS web-runtime
 COPY --from=web-build /src/apps/web/dist /usr/share/nginx/html
+
+FROM web-runtime AS production
+COPY infra/nginx/nginx.prod.conf /etc/nginx/conf.d/default.conf
+
+FROM web-runtime AS development

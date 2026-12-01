@@ -1,5 +1,4 @@
-# The web image build needs only the pnpm workspace manifests and the web app
-# source; everything else stays out of the build context.
+# Include the workspace manifests, web source, and production Nginx config.
 *
 !package.json
 !pnpm-lock.yaml
@@ -7,6 +6,9 @@
 !apps
 !apps/web
 !apps/web/**
+!infra
+!infra/nginx
+!infra/nginx/nginx.prod.conf
 **/node_modules
 **/dist
 **/test-results

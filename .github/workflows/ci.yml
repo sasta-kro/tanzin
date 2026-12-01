@@ -152,7 +152,9 @@ jobs:
             --build-arg TANZIN_SERVICE_VERSION="${GITHUB_SHA::12}" \
             -t tanzin-prod-api:ci services/api
       - name: Build web/Nginx image for linux/amd64
-        run: docker build --platform linux/amd64 -t tanzin-prod-nginx:ci .
+        run: |
+          docker build --platform linux/amd64 --target production \
+            -f apps/web/Dockerfile -t tanzin-prod-nginx:ci .
       - name: Built API fails closed without configuration
         run: |
           out=$(docker run --rm tanzin-prod-api:ci 2>&1 || true)

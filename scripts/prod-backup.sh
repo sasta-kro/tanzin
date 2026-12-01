@@ -21,6 +21,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/prod-backup-integrity.sh"
 ENV_FILE=""
 KEEP=14
 
@@ -39,16 +40,17 @@ if [ ! -f "$ENV_FILE" ]; then
     echo "env file not found: $ENV_FILE" >&2
     exit 2
 fi
-case "$KEEP" in
-    ''|*[!0-9]*|0) echo "FAIL: --keep must be a positive integer, got '$KEEP'" >&2; exit 2 ;;
-esac
+if ! [[ "$KEEP" =~ ^[1-9][0-9]*$ ]]; then
+    echo "FAIL: --keep must be a positive decimal integer, got '$KEEP'" >&2
+    exit 2
+fi
 
 # shellcheck disable=SC1090
 set -a; source "$ENV_FILE"; set +a
 : "${TANZIN_DATA_ROOT:?TANZIN_DATA_ROOT missing in env file}"
 : "${TANZIN_SECRETS_DIR:?TANZIN_SECRETS_DIR missing in env file}"
 
-COMPOSE="docker compose -f $ROOT/compose.prod.yml --env-file $ENV_FILE"
+compose() { docker compose -f "$ROOT/compose.prod.yml" --env-file "$ENV_FILE" "$@"; }
 BACKUPS_DIR="$TANZIN_DATA_ROOT/backups"
 install -d -m 700 "$BACKUPS_DIR"
 
@@ -66,8 +68,12 @@ fi
 # service) cannot make the cleanup handler itself fail on an unset
 # variable and mask the real exit status.
 STAGE_DIR=""
+ENGINE_TMP=""
 PUBLISHED=0
 cleanup() {
+    if [ -n "$ENGINE_TMP" ]; then
+        compose exec -T navidrome rm -f "$ENGINE_TMP" >/dev/null 2>&1 || true
+    fi
     rmdir "$LOCK_DIR" 2>/dev/null || true
     if [ "$PUBLISHED" -eq 0 ] && [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then
         rm -rf "$STAGE_DIR"
@@ -76,28 +82,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
-STACK_RUNNING=$($COMPOSE ps --status running --format '{{.Service}}' 2>/dev/null | sort | tr '\n' ' ')
-if ! echo "$STACK_RUNNING" | grep -q postgres; then
+STACK_RUNNING=$(compose ps --status running --format '{{.Service}}')
+if ! grep -qx postgres <<< "$STACK_RUNNING"; then
     echo "FAIL: the production postgres service is not running; a backup needs it." >&2
     exit 1
 fi
-if ! echo "$STACK_RUNNING" | grep -q navidrome; then
+if ! grep -qx navidrome <<< "$STACK_RUNNING"; then
     echo "FAIL: the production navidrome service is not running; a backup needs it." >&2
     exit 1
 fi
 
 STAMP=$(date -u +%Y%m%d-%H%M%S)
 OUT_DIR="$BACKUPS_DIR/tanzin-backup-$STAMP"
-STAGE_DIR="$BACKUPS_DIR/.staging-tanzin-backup-$$"
 if [ -e "$OUT_DIR" ]; then
     echo "FAIL: $OUT_DIR already exists; refusing to overwrite." >&2
     exit 1
 fi
-install -d -m 700 "$STAGE_DIR"
+STAGE_DIR=$(mktemp -d "$BACKUPS_DIR/.staging-tanzin-backup.XXXXXX")
 echo "==> backup target: $OUT_DIR (staging in $STAGE_DIR)"
 
 echo "==> PostgreSQL logical dump"
-$COMPOSE exec -T postgres pg_dump -U tanzin -d tanzin --format=custom --no-owner > "$STAGE_DIR/postgres.dump"
+compose exec -T postgres pg_dump -U tanzin -d tanzin --format=custom --no-owner > "$STAGE_DIR/postgres.dump"
 pg_dump_size=$(wc -c < "$STAGE_DIR/postgres.dump" | tr -d ' ')
 echo "    postgres.dump: ${pg_dump_size} bytes"
 if [ "$pg_dump_size" -lt 1024 ]; then
@@ -110,9 +115,10 @@ echo "==> Navidrome hot SQLite backup"
 # and is safe while Navidrome is serving. The temporary file name is unique
 # to this run so a concurrent engine-side operation cannot collide.
 ENGINE_TMP=/tmp/backup-$$-$(date +%s).db
-$COMPOSE exec -T navidrome sh -c "rm -f '$ENGINE_TMP' && sqlite3 /data/navidrome.db '.backup $ENGINE_TMP' && chmod 644 '$ENGINE_TMP'"
-$COMPOSE cp navidrome:"$ENGINE_TMP" "$STAGE_DIR/navidrome.db" >/dev/null
-$COMPOSE exec -T navidrome rm -f "$ENGINE_TMP"
+compose exec -T navidrome sh -c "sqlite3 /data/navidrome.db '.backup $ENGINE_TMP' && chmod 644 '$ENGINE_TMP'"
+compose cp navidrome:"$ENGINE_TMP" "$STAGE_DIR/navidrome.db" >/dev/null
+compose exec -T navidrome rm -f "$ENGINE_TMP"
+ENGINE_TMP=""
 echo "    navidrome.db: $(wc -c < "$STAGE_DIR/navidrome.db" | tr -d ' ') bytes"
 
 echo "==> counts and digests from the artifacts"
@@ -216,8 +222,17 @@ echo "==> protected recovery material (secrets and env)"
 # sidecars (the --exclude flag does not catch them: they are emitted as
 # archive metadata, not walked as files), and the restore validates that
 # the archive contains exactly the expected secret files.
-COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='.DS_Store' \
-    -C "$TANZIN_SECRETS_DIR/.." -czf "$STAGE_DIR/secrets.tar.gz" "$(basename "$TANZIN_SECRETS_DIR")"
+SECRET_DIRECTORY=$(basename "$TANZIN_SECRETS_DIR")
+SECRET_PATHS=()
+for name in "${BACKUP_SECRET_FILES[@]}"; do
+    if [ ! -f "$TANZIN_SECRETS_DIR/$name" ] || [ -L "$TANZIN_SECRETS_DIR/$name" ]; then
+        echo "FAIL: expected a regular secret file named $name" >&2
+        exit 1
+    fi
+    SECRET_PATHS+=("$SECRET_DIRECTORY/$name")
+done
+COPYFILE_DISABLE=1 tar --no-recursion -C "$TANZIN_SECRETS_DIR/.." \
+    -czf "$STAGE_DIR/secrets.tar.gz" -- "$SECRET_DIRECTORY" "${SECRET_PATHS[@]}"
 cp "$ENV_FILE" "$STAGE_DIR/environment.env"
 chmod 600 "$STAGE_DIR/secrets.tar.gz" "$STAGE_DIR/environment.env"
 echo "    secrets.tar.gz and environment.env written (mode 600)"
@@ -243,7 +258,8 @@ PUBLISHED=1
 echo "    published $OUT_DIR"
 
 echo "==> pruning (keeping newest $KEEP)"
-ls -1dt "$BACKUPS_DIR"/tanzin-backup-* 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
+ls -1dt "$BACKUPS_DIR"/tanzin-backup-* 2>/dev/null | awk -v keep="$KEEP" 'NR > keep' | while IFS= read -r old; do
+    [ -d "$old" ] && [ ! -L "$old" ] || continue
     echo "    removing $(basename "$old")"
     rm -rf "$old"
 done

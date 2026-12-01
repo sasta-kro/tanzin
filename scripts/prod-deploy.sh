@@ -30,6 +30,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/prod-backup-integrity.sh"
 ENV_FILE=""
 COMMAND=""
 
@@ -58,6 +59,12 @@ set -a; source "$ENV_FILE"; set +a
 COMPOSE=(docker compose -f "$ROOT/compose.prod.yml" --env-file "$ENV_FILE")
 STATE_DIR="$TANZIN_DATA_ROOT/state"
 install -d -m 700 "$STATE_DIR"
+DEPLOY_LOCK="$STATE_DIR/.deploy-lock"
+if ! mkdir "$DEPLOY_LOCK"; then
+    echo "FAIL: deployment or rollback lock exists at $DEPLOY_LOCK." >&2
+    exit 1
+fi
+trap 'rmdir "$DEPLOY_LOCK"' EXIT
 
 # service_containers prints the running container ids of one service of
 # THIS compose project, one per line.
@@ -75,19 +82,23 @@ NGINX_COUNT=0
 API_CID=""
 NGINX_CID=""
 load_running_pair() {
-    local line
+    local line api_containers nginx_containers
+    if ! api_containers=$(service_containers api) || ! nginx_containers=$(service_containers nginx); then
+        echo "FAIL: unable to inspect Compose service state; deployment stopped." >&2
+        exit 1
+    fi
     API_COUNT=0; API_CID=""
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         API_COUNT=$((API_COUNT + 1))
         API_CID="$line"
-    done < <(service_containers api || true)
+    done <<< "$api_containers"
     NGINX_COUNT=0; NGINX_CID=""
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         NGINX_COUNT=$((NGINX_COUNT + 1))
         NGINX_CID="$line"
-    done < <(service_containers nginx || true)
+    done <<< "$nginx_containers"
     if [ "$API_COUNT" -gt 1 ] || [ "$NGINX_COUNT" -gt 1 ]; then
         echo "FAIL: ambiguous running state: api=$API_COUNT nginx=$NGINX_COUNT containers." >&2
         echo "      Exactly one container per service is required; inspect with: ${COMPOSE[*]} ps" >&2
@@ -105,22 +116,24 @@ load_running_pair() {
 # images with rollback tags, and prints ONLY the file path on stdout (all
 # logging goes to stderr).
 snapshot() {
-    local api_image nginx_image file
-    api_image=$(docker inspect -f '{{.Image}}' "$API_CID")
-    nginx_image=$(docker inspect -f '{{.Image}}' "$NGINX_CID")
-    file="$STATE_DIR/deploy-$(date -u +%Y%m%d-%H%M%S).txt"
-    {
+    local api_image nginx_image file pending
+    api_image=$(docker inspect -f '{{.Image}}' "$API_CID") || return 1
+    nginx_image=$(docker inspect -f '{{.Image}}' "$NGINX_CID") || return 1
+    [ -n "$api_image" ] && [ -n "$nginx_image" ] || return 1
+    file="$STATE_DIR/deploy-$(date -u +%Y%m%d-%H%M%S)-$$.txt"
+    pending=$(mktemp "$STATE_DIR/.snapshot.XXXXXX") || return 1
+    if ! {
         echo "# tanzin deploy snapshot $(date -u +%Y-%m-%dT%H:%M:%SZ)"
         echo "tanzin-prod-api ${api_image:-missing}"
         echo "tanzin-prod-nginx ${nginx_image:-missing}"
-        echo "git $(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
-    } > "$file"
-    chmod 600 "$file"
-    # Protect the exact running pair behind rollback tags: after the next
-    # build re-tags latest, the previous images would be dangling and
-    # prunable even though the snapshot still references them.
-    docker tag "$api_image" tanzin-prod-api:rollback >/dev/null
-    docker tag "$nginx_image" tanzin-prod-nginx:rollback >/dev/null
+        echo "deployment_checkout $(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+    } > "$pending" ||
+        ! docker tag "$api_image" tanzin-prod-api:rollback >/dev/null ||
+        ! docker tag "$nginx_image" tanzin-prod-nginx:rollback >/dev/null ||
+        ! mv "$pending" "$file"; then
+        rm -f -- "$pending"
+        return 1
+    fi
     echo "==> image snapshot written (running pair protected with :rollback tags)" >&2
     printf '%s\n' "$file"
 }
@@ -137,17 +150,11 @@ has_persistent_data() {
 # verified first: a file with no parseable checksum line would otherwise
 # make `shasum -c` succeed while verifying nothing.
 valid_prior_backup() {
-    local newest dir f
+    local newest dir
     newest=$(ls -1t "$TANZIN_DATA_ROOT/backups"/tanzin-backup-*/SHA256SUMS 2>/dev/null | head -1 || true)
     [ -n "$newest" ] || return 1
     dir="${newest%/SHA256SUMS}"
-    for f in postgres.dump navidrome.db counts.json secrets.tar.gz environment.env SHA256SUMS; do
-        [ -f "$dir/$f" ] || return 1
-    done
-    awk 'NF != 2 || length($1) != 64 || $1 !~ /^[0-9a-f]+$/ { exit 1 }' "$dir/SHA256SUMS" || return 1
-    ( cd "$dir" && shasum -a 256 -c SHA256SUMS --quiet ) >/dev/null 2>&1 \
-        || ( cd "$dir" && sha256sum -c SHA256SUMS --quiet ) >/dev/null 2>&1 \
-        || return 1
+    verify_backup_integrity "$dir" >/dev/null 2>&1 || return 1
     printf '%s\n' "$dir"
 }
 
@@ -168,11 +175,12 @@ require_backup_before_upgrade() {
 }
 
 wait_healthy() {
-    echo "==> waiting for the API readiness probe"
+    echo "==> waiting for API readiness and the web entry point"
     local deadline=$((SECONDS + 180))
     while [ $SECONDS -lt $deadline ]; do
-        if "${COMPOSE[@]}" exec -T api wget -q -O /dev/null http://127.0.0.1:8080/readyz 2>/dev/null; then
-            echo "    readyz ok"
+        if "${COMPOSE[@]}" exec -T api wget -q -O /dev/null http://127.0.0.1:8080/readyz 2>/dev/null &&
+            "${COMPOSE[@]}" exec -T nginx wget -q -O /dev/null http://127.0.0.1:8080/ 2>/dev/null; then
+            echo "    readyz and web entry point ok"
             return 0
         fi
         python3 -c 'import time; time.sleep(5)'
@@ -196,7 +204,10 @@ case "$COMMAND" in
         load_running_pair
         SNAPSHOT_PATH=""
         if [ "$API_COUNT" -eq 1 ]; then
-            SNAPSHOT_PATH=$(snapshot)
+            if ! SNAPSHOT_PATH=$(snapshot); then
+                echo "FAIL: unable to save the running image pair; deployment stopped." >&2
+                exit 1
+            fi
         else
             echo "==> no running pair; first deploy proceeds without a snapshot" >&2
         fi
@@ -207,7 +218,7 @@ case "$COMMAND" in
             exit 1
         fi
         if ! wait_healthy; then
-            echo "FAIL: the API did not become ready. Roll back with: $0 --env-file $ENV_FILE rollback" >&2
+            echo "FAIL: the API or web entry point did not become ready. Roll back with: $0 --env-file $ENV_FILE rollback" >&2
             echo "      Honest scope of the failure: the new images are running, and any" >&2
             echo "      forward-only schema migrations the failed release applied may still" >&2
             echo "      be in place. Rollback restores the previous images, not the previous" >&2
@@ -240,8 +251,8 @@ case "$COMMAND" in
         for id in "$API_ID" "$NGINX_ID"; do
             if ! docker image inspect "$id" >/dev/null 2>&1; then
                 echo "FAIL: image $id from the snapshot no longer exists locally." >&2
-                echo "      No tag was changed. Restore the images (e.g. from the registry or" >&2
-                echo "      by building the snapshotted commit) and rerun; the rollback tags" >&2
+                echo "      No tag was changed. Recover the exact image from retained storage" >&2
+                echo "      or use pre-upgrade database recovery. The rollback tags" >&2
                 echo "      tanzin-prod-api:rollback / tanzin-prod-nginx:rollback protect the pair" >&2
                 echo "      while they are kept." >&2
                 exit 1
@@ -252,7 +263,7 @@ case "$COMMAND" in
         echo "    image pair restored to the snapshotted identifiers"
         "${COMPOSE[@]}" up -d --no-build
         if ! wait_healthy; then
-            echo "FAIL: the rolled-back API did not become ready." >&2
+            echo "FAIL: the rolled-back API or web entry point did not become ready." >&2
             echo "      If the failed release carried a forward-only schema migration, the" >&2
             echo "      previous image may not start against the migrated database: use the" >&2
             echo "      documented restore procedure against a pre-upgrade backup." >&2

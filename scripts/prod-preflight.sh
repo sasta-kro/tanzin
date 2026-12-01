@@ -168,12 +168,25 @@ required_secret "$SECRETS_DIR/tunnel_token" "Cloudflare connector token" 65532
 
 if [ -f "$SECRETS_DIR/tanzin_database_url" ] && [ -f "$SECRETS_DIR/postgres_password" ]; then
     # Cross-check the URL against the postgres password without printing either.
-    URL_LINE=$(head -n 1 "$SECRETS_DIR/tanzin_database_url" | tr -d '[:space:]')
-    PW_LINE=$(head -n 1 "$SECRETS_DIR/postgres_password" | tr -d '[:space:]')
-    case "$URL_LINE" in
-        "postgres://tanzin:${PW_LINE}@postgres:5432/"*) ok "database URL matches the PostgreSQL password" ;;
-        *) fail "tanzin_database_url does not embed the postgres_password value" "remove tanzin_database_url and rerun prod-bootstrap.sh, which rebuilds it from the password in force" ;;
-    esac
+    if python3 - "$SECRETS_DIR" 2>/dev/null <<'PYEOF'
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+import sys
+
+directory = Path(sys.argv[1])
+url = urlsplit((directory / "tanzin_database_url").read_text(encoding="utf-8").strip())
+password = (directory / "postgres_password").read_bytes().decode("utf-8").partition("\n")[0]
+sys.exit(not (
+    url.scheme == "postgres" and url.username == "tanzin"
+    and url.hostname == "postgres" and url.port == 5432 and url.path == "/tanzin"
+    and url.password is not None and unquote(url.password, errors="strict") == password
+))
+PYEOF
+    then
+        ok "database URL matches the PostgreSQL password"
+    else
+        fail "tanzin_database_url does not embed the postgres_password value" "remove tanzin_database_url and rerun prod-bootstrap.sh, which rebuilds it from the password in force"
+    fi
 fi
 
 echo "==> checking SELinux contexts"
