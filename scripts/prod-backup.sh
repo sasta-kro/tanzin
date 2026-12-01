@@ -62,10 +62,14 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     echo "      If no backup is running, remove it with: rmdir $LOCK_DIR" >&2
     exit 1
 fi
+# Defined before the trap installs so an early exit (for example a missing
+# service) cannot make the cleanup handler itself fail on an unset
+# variable and mask the real exit status.
+STAGE_DIR=""
 PUBLISHED=0
 cleanup() {
     rmdir "$LOCK_DIR" 2>/dev/null || true
-    if [ "$PUBLISHED" -eq 0 ] && [ -d "$STAGE_DIR" ]; then
+    if [ "$PUBLISHED" -eq 0 ] && [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then
         rm -rf "$STAGE_DIR"
         echo "    (incomplete staging removed; nothing was published)"
     fi
@@ -208,7 +212,12 @@ PYEOF
 cat "$STAGE_DIR/counts.json"
 
 echo "==> protected recovery material (secrets and env)"
-tar -C "$TANZIN_SECRETS_DIR/.." -czf "$STAGE_DIR/secrets.tar.gz" "$(basename "$TANZIN_SECRETS_DIR")"
+# COPYFILE_DISABLE keeps macOS tar from storing AppleDouble ._* metadata
+# sidecars (the --exclude flag does not catch them: they are emitted as
+# archive metadata, not walked as files), and the restore validates that
+# the archive contains exactly the expected secret files.
+COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='.DS_Store' \
+    -C "$TANZIN_SECRETS_DIR/.." -czf "$STAGE_DIR/secrets.tar.gz" "$(basename "$TANZIN_SECRETS_DIR")"
 cp "$ENV_FILE" "$STAGE_DIR/environment.env"
 chmod 600 "$STAGE_DIR/secrets.tar.gz" "$STAGE_DIR/environment.env"
 echo "    secrets.tar.gz and environment.env written (mode 600)"
