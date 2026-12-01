@@ -12,18 +12,21 @@ import {
   playlistTagFilterQuery,
 } from '../api/queries';
 import { useCreatePlaylist } from '../library/playlists';
+import { playSelectionInOrder, playSelectionShuffled } from '../library/playback';
 import {
   buildPlaylistTree,
   collectTagChoices,
   foldTag,
   type PlaylistBranch,
 } from '../library/organization';
-import { player } from '../player/controller';
 import { trackFromApi } from '../player/queue';
 import { AlbumCard, ArtistCard, PlaylistCard } from '../components/cards';
 import { EmptyState, ErrorState, SectionHeader, SkeletonGrid, SkeletonRows } from '../components/states';
 import { HistoryIcon, HeartIcon, PlayIcon, ShieldIcon, ShuffleIcon, TagIcon } from '../components/icons';
 import type { PlaylistSummary } from '../api/client/types.gen';
+
+// The tag-filter request carries at most this many selected labels.
+const maxSelectedTags = 16;
 
 // Load more fetches the next bounded page in place; the button disappears
 // once the catalog reports a short page.
@@ -195,7 +198,10 @@ function PlaylistHierarchy({ playlists }: { playlists: PlaylistSummary[] }) {
 
 // Tag selection over the listener's actual library with explicit combined
 // playback. The server resolves the selection, so Play and Shuffle use the
-// same walk order, deduplication and reported bound as the contract.
+// same walk order, deduplication and reported bound as the contract. Play
+// starts the resolved order deterministically and Shuffle picks a random
+// start with shuffle on, regardless of the shuffle state a previous queue
+// left behind.
 function PlaylistTagFilter({ playlists }: { playlists: PlaylistSummary[] }) {
   const { t } = useTranslation();
   const choices = useMemo(() => collectTagChoices(playlists), [playlists]);
@@ -218,12 +224,11 @@ function PlaylistTagFilter({ playlists }: { playlists: PlaylistSummary[] }) {
   const combined = selection.data?.tracks ?? [];
   const playCombined = () => {
     if (combined.length === 0 || selection.isFetching) return;
-    player.playTrackList(combined.map(trackFromApi), 0);
+    playSelectionInOrder(combined.map(trackFromApi));
   };
   const shuffleCombined = () => {
     if (combined.length === 0 || selection.isFetching) return;
-    player.playTrackList(combined.map(trackFromApi), 0);
-    player.toggleShuffle();
+    playSelectionShuffled(combined.map(trackFromApi));
   };
 
   return (
@@ -261,12 +266,16 @@ function PlaylistTagFilter({ playlists }: { playlists: PlaylistSummary[] }) {
       <div className="mt-3 flex flex-wrap gap-2" data-testid="tag-filter-choices">
         {choices.map((label) => {
           const pressed = selected.some((chosen) => foldTag(chosen) === foldTag(label));
+          // The selection bound matches the request contract so the server
+          // never has to reject a client-composed selection.
+          const atLimit = !pressed && selected.length >= maxSelectedTags;
           return (
             <button
               key={label}
               type="button"
               className={pressed ? 'btn btn-brass px-3 py-1 text-xs' : 'btn btn-ghost px-3 py-1 text-xs'}
               aria-pressed={pressed}
+              disabled={atLimit}
               data-testid={`tag-filter-choice-${label}`}
               onClick={() => toggleTag(label)}
             >

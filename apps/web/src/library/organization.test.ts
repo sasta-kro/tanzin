@@ -4,7 +4,6 @@ import {
   buildPlaylistTree,
   collectTagChoices,
   descendantIds,
-  matchesTagSelection,
   parentChoices,
 } from './organization';
 
@@ -62,27 +61,6 @@ describe('collectTagChoices', () => {
 
   it('answers no choices for an untagged library', () => {
     expect(collectTagChoices([summary('p1'), summary('p2', 'p1')])).toEqual([]);
-  });
-});
-
-describe('matchesTagSelection', () => {
-  const tags = ['Chill', 'Focus'];
-
-  it('any mode needs one shared label', () => {
-    expect(matchesTagSelection(tags, ['chill'], 'any')).toBe(true);
-    expect(matchesTagSelection(tags, ['CHILL'], 'any')).toBe(true);
-    expect(matchesTagSelection(tags, ['road'], 'any')).toBe(false);
-    expect(matchesTagSelection(undefined, ['chill'], 'any')).toBe(false);
-  });
-
-  it('all mode needs every selected label', () => {
-    expect(matchesTagSelection(tags, ['chill', 'FOCUS'], 'all')).toBe(true);
-    expect(matchesTagSelection(tags, ['chill', 'road'], 'all')).toBe(false);
-    expect(matchesTagSelection(['chill'], ['chill', 'focus'], 'all')).toBe(false);
-  });
-
-  it('answers false for an empty selection', () => {
-    expect(matchesTagSelection(tags, [], 'any')).toBe(false);
   });
 });
 

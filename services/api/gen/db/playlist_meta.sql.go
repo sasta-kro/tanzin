@@ -7,19 +7,9 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
-
-const countPlaylistMeta = `-- name: CountPlaylistMeta :one
-SELECT count(*) FROM playlist_metadata WHERE user_id = $1
-`
-
-// Upper bound for the parent-chain walk of one account.
-func (q *Queries) CountPlaylistMeta(ctx context.Context, userID string) (int64, error) {
-	row := q.db.QueryRow(ctx, countPlaylistMeta, userID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
 
 const deletePlaylistMeta = `-- name: DeletePlaylistMeta :execrows
 DELETE FROM playlist_metadata WHERE user_id = $1 AND playlist_id = $2
@@ -73,33 +63,6 @@ func (q *Queries) DetachPlaylistChildren(ctx context.Context, arg DetachPlaylist
 	return result.RowsAffected(), nil
 }
 
-const getPlaylistMeta = `-- name: GetPlaylistMeta :one
-
-SELECT user_id, playlist_id, parent_playlist_id, updated_at
-FROM playlist_metadata
-WHERE user_id = $1 AND playlist_id = $2
-`
-
-type GetPlaylistMetaParams struct {
-	UserID     string
-	PlaylistID string
-}
-
-// Playlist organization metadata. Every statement is scoped to one account,
-// and the walk helpers take row locks so concurrent parent moves serialize
-// inside one transaction instead of interleaving into a cycle.
-func (q *Queries) GetPlaylistMeta(ctx context.Context, arg GetPlaylistMetaParams) (PlaylistMetadatum, error) {
-	row := q.db.QueryRow(ctx, getPlaylistMeta, arg.UserID, arg.PlaylistID)
-	var i PlaylistMetadatum
-	err := row.Scan(
-		&i.UserID,
-		&i.PlaylistID,
-		&i.ParentPlaylistID,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const insertPlaylistTag = `-- name: InsertPlaylistTag :exec
 INSERT INTO playlist_tags (user_id, playlist_id, tag, tag_folded)
 VALUES ($1, $2, $3, $4)
@@ -123,60 +86,40 @@ func (q *Queries) InsertPlaylistTag(ctx context.Context, arg InsertPlaylistTagPa
 	return err
 }
 
-const listPlaylistParents = `-- name: ListPlaylistParents :many
-SELECT playlist_id, parent_playlist_id
-FROM playlist_metadata
-WHERE user_id = $1
+const listPlaylistOrganization = `-- name: ListPlaylistOrganization :many
+SELECT m.playlist_id, m.parent_playlist_id, t.tag, t.tag_folded
+FROM playlist_metadata m
+LEFT JOIN playlist_tags t
+  ON t.user_id = m.user_id AND t.playlist_id = m.playlist_id
+WHERE m.user_id = $1
+ORDER BY m.playlist_id, t.created_at, t.tag_folded
 `
 
-type ListPlaylistParentsRow struct {
+type ListPlaylistOrganizationRow struct {
 	PlaylistID       string
 	ParentPlaylistID *string
+	Tag              pgtype.Text
+	TagFolded        pgtype.Text
 }
 
-func (q *Queries) ListPlaylistParents(ctx context.Context, userID string) ([]ListPlaylistParentsRow, error) {
-	rows, err := q.db.Query(ctx, listPlaylistParents, userID)
+// Parents and tags of one account from a single statement, so a concurrent
+// organization edit can never interleave between the two reads. A playlist
+// without tags still carries its metadata row with null tag columns.
+func (q *Queries) ListPlaylistOrganization(ctx context.Context, userID string) ([]ListPlaylistOrganizationRow, error) {
+	rows, err := q.db.Query(ctx, listPlaylistOrganization, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListPlaylistParentsRow
+	var items []ListPlaylistOrganizationRow
 	for rows.Next() {
-		var i ListPlaylistParentsRow
-		if err := rows.Scan(&i.PlaylistID, &i.ParentPlaylistID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listPlaylistTags = `-- name: ListPlaylistTags :many
-SELECT playlist_id, tag, tag_folded
-FROM playlist_tags
-WHERE user_id = $1
-ORDER BY playlist_id, created_at, tag_folded
-`
-
-type ListPlaylistTagsRow struct {
-	PlaylistID string
-	Tag        string
-	TagFolded  string
-}
-
-func (q *Queries) ListPlaylistTags(ctx context.Context, userID string) ([]ListPlaylistTagsRow, error) {
-	rows, err := q.db.Query(ctx, listPlaylistTags, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListPlaylistTagsRow
-	for rows.Next() {
-		var i ListPlaylistTagsRow
-		if err := rows.Scan(&i.PlaylistID, &i.Tag, &i.TagFolded); err != nil {
+		var i ListPlaylistOrganizationRow
+		if err := rows.Scan(
+			&i.PlaylistID,
+			&i.ParentPlaylistID,
+			&i.Tag,
+			&i.TagFolded,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -257,6 +200,7 @@ func (q *Queries) ShareLockPlaylistMeta(ctx context.Context, arg ShareLockPlayli
 }
 
 const upsertPlaylistMetaAnchor = `-- name: UpsertPlaylistMetaAnchor :exec
+
 INSERT INTO playlist_metadata (user_id, playlist_id) VALUES ($1, $2)
 ON CONFLICT DO NOTHING
 `
@@ -266,6 +210,9 @@ type UpsertPlaylistMetaAnchorParams struct {
 	PlaylistID string
 }
 
+// Playlist organization metadata. Every statement is scoped to one account,
+// and the walk helpers take row locks so concurrent parent moves serialize
+// inside one transaction instead of interleaving into a cycle.
 // Ensures a metadata row exists for a playlist that is about to receive a
 // parent assignment or tags. Existing organization state stays untouched.
 func (q *Queries) UpsertPlaylistMetaAnchor(ctx context.Context, arg UpsertPlaylistMetaAnchorParams) error {

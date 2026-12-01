@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 import {
   createPlaylist,
   deletePlaylist,
@@ -7,7 +8,14 @@ import {
   updatePlaylistOrganization,
   type PlaylistDetail,
 } from '../api';
-import { apiErrorMessage, meQuery, playlistDetailQuery, playlistListQuery } from '../api/queries';
+import {
+  apiErrorMessage,
+  meQuery,
+  playlistDetailQuery,
+  playlistDetailRootKey,
+  playlistListQuery,
+  playlistTagFilterRootKey,
+} from '../api/queries';
 import i18n from '../i18n';
 
 // Playlist mutations share one discipline: every edit that changes state
@@ -35,6 +43,23 @@ async function toOutcome(
   return { ok: true, detail: data };
 }
 
+// Every successful playlist write refreshes the views that project playlist
+// state: the Library list, the tag-filter results whose matching playlists
+// or combined tracks changed, and the details of playlists whose nesting
+// projection changed. The edited playlist itself is written back from the
+// response, so it is not invalidated.
+function invalidatePlaylistProjections(
+  queryClient: QueryClient,
+  related: { parentIds?: Array<string | null | undefined> },
+): void {
+  void queryClient.invalidateQueries({ queryKey: playlistListQuery().queryKey });
+  void queryClient.invalidateQueries({ queryKey: playlistTagFilterRootKey });
+  for (const parentId of related.parentIds ?? []) {
+    if (parentId == null) continue;
+    void queryClient.invalidateQueries({ queryKey: playlistDetailQuery(parentId).queryKey });
+  }
+}
+
 export function useCreatePlaylist() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -60,7 +85,9 @@ export function usePlaylistEdits(playlistId: string) {
   const queryClient = useQueryClient();
   const writeBack = (detail: PlaylistDetail) => {
     queryClient.setQueryData(playlistDetailQuery(playlistId).queryKey, detail);
-    void queryClient.invalidateQueries({ queryKey: playlistListQuery().queryKey });
+    // The parent detail nests this playlist as a child row, so renames and
+    // track edits change what it shows.
+    invalidatePlaylistProjections(queryClient, { parentIds: [detail.parentId] });
   };
 
   const rename = useMutation({
@@ -83,8 +110,18 @@ export function usePlaylistEdits(playlistId: string) {
 
   const remove = useMutation({
     mutationFn: async (): Promise<void> => {
+      const account = queryClient.getQueryData(meQuery().queryKey)?.id;
       const { error } = await deletePlaylist({ path: { id: playlistId } });
       if (error != null) throw new Error(apiErrorMessage(error));
+      if (account == null || account !== queryClient.getQueryData(meQuery().queryKey)?.id) return;
+      // The deleted playlist's own cache entry goes away entirely, so a
+      // return to its route refetches instead of rendering a ghost. Its
+      // former parent and every detached child are not knowable from the
+      // stale cache alone, so all playlist details refetch.
+      queryClient.removeQueries({ queryKey: playlistDetailQuery(playlistId).queryKey });
+      void queryClient.invalidateQueries({ queryKey: playlistListQuery().queryKey });
+      void queryClient.invalidateQueries({ queryKey: playlistTagFilterRootKey });
+      void queryClient.invalidateQueries({ queryKey: playlistDetailRootKey });
     },
   });
 
@@ -100,10 +137,6 @@ export type PlaylistOrganizationOutcome =
 
 export function usePlaylistOrganization(playlistId: string) {
   const queryClient = useQueryClient();
-  const writeBack = (detail: PlaylistDetail) => {
-    queryClient.setQueryData(playlistDetailQuery(playlistId).queryKey, detail);
-    void queryClient.invalidateQueries({ queryKey: playlistListQuery().queryKey });
-  };
 
   return useMutation({
     mutationFn: async ({
@@ -114,6 +147,7 @@ export function usePlaylistOrganization(playlistId: string) {
       tags: string[];
     }): Promise<PlaylistOrganizationOutcome> => {
       const account = queryClient.getQueryData(meQuery().queryKey)?.id;
+      const formerParent = queryClient.getQueryData(playlistDetailQuery(playlistId).queryKey)?.parentId ?? null;
       const { data, error, response } = await updatePlaylistOrganization({
         path: { id: playlistId },
         body: { ...(parent != null ? { parent } : {}), tags },
@@ -128,7 +162,10 @@ export function usePlaylistOrganization(playlistId: string) {
         return { ok: false, conflict: false, message: i18n.t('errors.playlistNoReturn') };
       }
       if (account != null && account === queryClient.getQueryData(meQuery().queryKey)?.id) {
-        writeBack(data);
+        queryClient.setQueryData(playlistDetailQuery(playlistId).queryKey, data);
+        // The former and the new parent both project this playlist as a
+        // child row; both refetch so neither keeps a stale nesting.
+        invalidatePlaylistProjections(queryClient, { parentIds: [formerParent, parent] });
       }
       return { ok: true, detail: data };
     },

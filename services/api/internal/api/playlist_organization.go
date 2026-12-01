@@ -314,6 +314,13 @@ func (h *Handler) FilterPlaylistsByTag(w http.ResponseWriter, r *http.Request) {
 		problem.Write(w, r, http.StatusBadRequest, rejection)
 		return
 	}
+	// The decoder accepts any string into the enum type, so an explicit
+	// unsupported value is rejected here instead of silently reading as the
+	// default mode.
+	if body.Match != nil && !body.Match.Valid() {
+		problem.Write(w, r, http.StatusBadRequest, "Unsupported match mode.")
+		return
+	}
 	matchAll := body.Match != nil && *body.Match == genapi.PlaylistTagFilterRequestMatchAll
 
 	owned, err := h.ownedPlaylistSummaries(r.Context(), session.Username)
@@ -345,8 +352,10 @@ func (h *Handler) FilterPlaylistsByTag(w http.ResponseWriter, r *http.Request) {
 		if !org.matchesSelection(playlist.ID, foldedSelection, matchAll) {
 			continue
 		}
-		matching = append(matching, toAPIPlaylistSummaryWithOrganization(playlist, org, known))
 		if truncated {
+			// The bound was reached: the remaining matches are listed
+			// without another engine read.
+			matching = append(matching, toAPIPlaylistSummaryWithOrganization(playlist, org, known))
 			continue
 		}
 		detail, err := h.nav.PlaylistDetail(r.Context(), session.Username, playlist.ID)
@@ -354,6 +363,13 @@ func (h *Handler) FilterPlaylistsByTag(w http.ResponseWriter, r *http.Request) {
 			h.writePlaylistUpstreamFailure(w, r, err)
 			return
 		}
+		// The summary listing already filtered by owner, but the detail is
+		// the authoritative read: a playlist whose ownership changed between
+		// the two reads is no longer the listener's to combine.
+		if detail.Owner != session.Username {
+			continue
+		}
+		matching = append(matching, toAPIPlaylistSummaryWithOrganization(playlist, org, known))
 		for _, song := range detail.Entries {
 			if seenTracks[song.ID] {
 				continue

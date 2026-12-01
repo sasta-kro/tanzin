@@ -45,11 +45,16 @@ func (s *stubPlaylistMeta) SetOrganization(_ context.Context, userID, playlistID
 		if _, known := account[*parentID]; !known {
 			account[*parentID] = stubMetaEntry{}
 		}
+		// Visited identifiers bound the walk, mirroring the store's guard:
+		// a chain that loops fails closed, and a healthy chain terminates
+		// regardless of how many rows exist.
+		visited := map[string]bool{playlistID: true}
 		current := *parentID
-		for range len(account) + 1 {
-			if current == playlistID {
+		for {
+			if visited[current] {
 				return playlistmeta.ErrCycle
 			}
+			visited[current] = true
 			entry, known := account[current]
 			if !known || entry.parent == nil {
 				break
@@ -449,5 +454,24 @@ func TestPlaylistTagFilterAnyAllDedupAndTruncation(t *testing.T) {
 	result = decodeLibrary[genapi.PlaylistTagFilterResult](t, postTagFilter(t, h, token, `["chill"]`, "any"))
 	if len(result.Tracks) != 1 || !result.Truncated || result.TrackCount != 1 || result.Limit != 1 {
 		t.Fatalf("a combination above the limit must be cut and flagged, got %+v", result)
+	}
+}
+
+// An unsupported match mode must be an explicit rejection, not a silent fall
+// back to the default mode.
+func TestPlaylistTagFilterRejectsUnsupportedMatchMode(t *testing.T) {
+	stub, _ := newLibraryStub(t)
+	h, token := libraryHandler(t, stub, newStubHistoryStore())
+
+	created := decodeLibrary[genapi.PlaylistDetail](t, libraryRequest(t, h, token, http.MethodPost, "/api/v1/playlists", `{"name":"Tagged"}`))
+	if rec := putOrganization(t, h, token, string(created.Id), "", `["Chill"]`); rec.Code != http.StatusOK {
+		t.Fatalf("tagging must succeed, got %d: %s", rec.Code, rec.Body)
+	}
+	if rec := postTagFilter(t, h, token, `["chill"]`, "sometimes"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("an unsupported match mode must fail with 400, got %d: %s", rec.Code, rec.Body)
+	}
+	// An empty match string is an unsupported value like any other.
+	if rec := postTagFilter(t, h, token, `["chill"]`, ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("an empty match string must fail with 400, got %d: %s", rec.Code, rec.Body)
 	}
 }

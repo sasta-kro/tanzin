@@ -736,7 +736,8 @@ type PlaylistTagFilterResult struct {
 	// Tags The normalized selected labels this result was resolved with.
 	Tags []string `json:"tags"`
 
-	// TrackCount Number of combined tracks after deduplication, before the limit.
+	// TrackCount Number of combined tracks after deduplication, never above the
+	// limit. truncated reports that the selection held more.
 	TrackCount int `json:"trackCount"`
 
 	// Tracks The combined entries of the matching playlists in walk order,

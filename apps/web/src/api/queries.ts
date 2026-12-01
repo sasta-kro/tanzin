@@ -161,9 +161,13 @@ export const playlistListQuery = () =>
     staleTime: 30 * 1000,
   });
 
+// Shared key prefixes so playlist writes can invalidate every detail or
+// filter result through one narrow root instead of the whole library scope.
+export const playlistDetailRootKey = ['library', 'playlist'] as const;
+
 export const playlistDetailQuery = (playlistId: string) =>
   queryOptions({
-    queryKey: ['library', 'playlist', playlistId],
+    queryKey: [...playlistDetailRootKey, playlistId],
     queryFn: async ({ signal }) => {
       const { data, error } = await getPlaylist({ path: { id: playlistId }, signal });
       if (error != null) throw new Error(apiErrorMessage(error));
@@ -175,9 +179,11 @@ export const playlistDetailQuery = (playlistId: string) =>
 // The combined selection resolves on the server so playback sees the same
 // walk-order deduplication and bound the API reports. The selection is part
 // of the key so each chosen label set caches its own result.
+export const playlistTagFilterRootKey = ['library', 'playlist-tag-filter'] as const;
+
 export const playlistTagFilterQuery = (tags: string[], match: 'any' | 'all') =>
   queryOptions({
-    queryKey: ['library', 'playlist-tag-filter', match, ...tags],
+    queryKey: [...playlistTagFilterRootKey, match, ...tags],
     queryFn: async ({ signal }) => {
       const { data, error } = await filterPlaylistsByTag({ body: { tags, match }, signal });
       if (error != null) throw new Error(apiErrorMessage(error));

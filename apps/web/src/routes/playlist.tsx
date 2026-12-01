@@ -11,6 +11,7 @@ import {
   type PlaylistEditOutcome,
   type PlaylistOrganizationOutcome,
 } from '../library/playlists';
+import { playSelectionShuffled } from '../library/playback';
 import { foldTag, parentChoices } from '../library/organization';
 import type { PlaylistDetail } from '../api';
 import { Artwork } from '../components/Artwork';
@@ -216,7 +217,10 @@ function TagEditorRows({
 // The organization editor: choose the parent (or the Library root) and edit
 // the tag list. The parent picker offers every playlist except this one and
 // its own descendants, so a choice made here can never request a cycle; the
-// server still guards concurrent moves and answers 409 on a lost race.
+// server still guards concurrent moves and answers 409 on a lost race. While
+// the playlist list is loading or failed, the parent draft keeps the current
+// parent and saving stays blocked, so an unavailable list can never silently
+// re-root the playlist.
 function OrganizationPanel({ playlist, onDone }: { playlist: PlaylistDetail; onDone: () => void }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -226,10 +230,11 @@ function OrganizationPanel({ playlist, onDone }: { playlist: PlaylistDetail; onD
   const [tagDraft, setTagDraft] = useState<string[]>(playlist.tags ?? []);
   const [failure, setFailure] = useState<{ ok: false; conflict: boolean; message: string } | null>(null);
 
-  const choices = parentChoices(list.data ?? [], playlist.id);
+  const choices = list.data != null ? parentChoices(list.data, playlist.id) : [];
+  const parentUnavailable = list.isPending || list.isError;
 
   const submit = () => {
-    if (organize.isPending) return;
+    if (organize.isPending || parentUnavailable) return;
     setFailure(null);
     void organize
       .mutateAsync({ parent: parentDraft.length > 0 ? parentDraft : null, tags: tagDraft })
@@ -248,28 +253,45 @@ function OrganizationPanel({ playlist, onDone }: { playlist: PlaylistDetail; onD
   return (
     <div className="panel space-y-5 p-4" data-testid="playlist-organization">
       <div className="space-y-2">
-        <label className="block text-xs font-semibold uppercase tracking-wide text-paper-faint" htmlFor="playlist-parent">
+        <label className="block text-xs font-semibold text-paper-faint" htmlFor="playlist-parent">
           {t('playlist.parent')}
         </label>
-        <select
-          id="playlist-parent"
-          className="field-input"
-          data-testid="playlist-parent-select"
-          value={parentDraft}
-          disabled={organize.isPending}
-          onChange={(event) => setParentDraft(event.target.value)}
-        >
-          <option value="">{t('playlist.libraryRoot')}</option>
-          {choices.map((choice) => (
-            <option key={choice.id} value={choice.id}>
-              {choice.name}
-            </option>
-          ))}
-        </select>
+        {list.isError ? (
+          <div className="flex flex-col items-start gap-2" role="status" data-testid="playlist-parent-list-error">
+            <p className="text-xs text-clay-400">{list.error.message}</p>
+            <button
+              type="button"
+              className="btn btn-ghost px-3 py-1 text-xs"
+              onClick={() => void list.refetch()}
+            >
+              {t('common.tryAgain')}
+            </button>
+          </div>
+        ) : list.isPending ? (
+          <p className="text-xs text-paper-faint" data-testid="playlist-parent-loading">
+            {t('common.loading')}
+          </p>
+        ) : (
+          <select
+            id="playlist-parent"
+            className="field-input"
+            data-testid="playlist-parent-select"
+            value={parentDraft}
+            disabled={organize.isPending}
+            onChange={(event) => setParentDraft(event.target.value)}
+          >
+            <option value="">{t('playlist.libraryRoot')}</option>
+            {choices.map((choice) => (
+              <option key={choice.id} value={choice.id}>
+                {choice.name}
+              </option>
+            ))}
+          </select>
+        )}
         <p className="text-xs text-paper-faint">{t('playlist.parentHint')}</p>
       </div>
       <div className="space-y-2">
-        <span className="block text-xs font-semibold uppercase tracking-wide text-paper-faint">
+        <span className="block text-xs font-semibold text-paper-faint">
           {t('playlist.tagsLabel')}
         </span>
         <TagEditorRows tags={tagDraft} onChange={setTagDraft} disabled={organize.isPending} />
@@ -293,7 +315,7 @@ function OrganizationPanel({ playlist, onDone }: { playlist: PlaylistDetail; onD
         </div>
       ) : null}
       <div className="flex gap-2">
-        <button type="button" className="btn btn-brass px-4 text-xs" data-testid="playlist-organization-save" disabled={organize.isPending} onClick={submit}>
+        <button type="button" className="btn btn-brass px-4 text-xs" data-testid="playlist-organization-save" disabled={organize.isPending || parentUnavailable} onClick={submit}>
           {organize.isPending ? t('common.loading') : t('common.save')}
         </button>
         <button type="button" className="btn btn-ghost px-4 text-xs" disabled={organize.isPending} onClick={onDone}>
@@ -545,10 +567,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
               data-testid="shuffle-playlist"
               disabled={playlist.tracks.length === 0}
               aria-label={t('playlist.playShuffled', { name: playlist.name })}
-              onClick={() => {
-                player.playTrackList(metas, 0);
-                player.toggleShuffle();
-              }}
+              onClick={() => playSelectionShuffled(metas)}
             >
               <ShuffleIcon size={16} />
               {t('common.shuffle')}
@@ -676,14 +695,12 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
         )}
       </section>
 
-      <section aria-labelledby="playlist-children-heading">
-        <SectionHeader title={t('playlist.subplaylists')} id="playlist-children-heading" />
-        {(playlist.children ?? []).length === 0 ? (
-          <EmptyState title={t('playlist.noSubplaylists')} hint={t('playlist.noSubplaylistsHint')} />
-        ) : (
+      {(playlist.children ?? []).length > 0 ? (
+        <section aria-labelledby="playlist-children-heading">
+          <SectionHeader title={t('playlist.subplaylists')} id="playlist-children-heading" />
           <SubPlaylistRows subplaylists={playlist.children ?? []} />
-        )}
-      </section>
+        </section>
+      ) : null}
 
       <p className="text-xs text-paper-faint">
         <Link to="/library" className="hover:text-brass-300 hover:underline">

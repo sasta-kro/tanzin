@@ -226,8 +226,6 @@ export const en = {
     nestedUnder: 'Nested under',
     nestedUnderMissing: 'The parent playlist no longer exists. This playlist sits at the library root.',
     subplaylists: 'Nested playlists',
-    noSubplaylists: 'Nothing nested here yet',
-    noSubplaylistsHint: 'Choose Organize on another playlist and pick this one as its parent.',
   },
   admin: {
     title: 'Access console',

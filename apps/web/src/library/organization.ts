@@ -81,25 +81,6 @@ export function foldTag(tag: string): string {
   return tag.trim().toLowerCase();
 }
 
-// Reports whether one playlist's tags satisfy a selection: any mode needs
-// one shared label, all mode needs every selected label. Both sides fold
-// case, so callers may pass the labels exactly as displayed.
-export function matchesTagSelection(
-  playlistTags: Array<string> | undefined,
-  selection: string[],
-  mode: TagFilterMode,
-): boolean {
-  if (selection.length === 0) return false;
-  const carried = new Set((playlistTags ?? []).map(foldTag));
-  const foldedSelection = selection.map(foldTag);
-  if (mode === 'any') {
-    return foldedSelection.some((tag) => carried.has(tag));
-  }
-  return foldedSelection.every((tag) => carried.has(tag));
-}
-
-export type TagFilterMode = 'any' | 'all';
-
 // The playlists the parent picker may offer: every playlist except the one
 // being organized and its own descendants, so a choice made in the editor
 // can never request a cycle.

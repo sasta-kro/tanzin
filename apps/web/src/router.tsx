@@ -116,7 +116,10 @@ const playlistRoute = createRoute({
   path: '/playlists/$playlistId',
   component: function PlaylistEntry() {
     const { playlistId } = playlistRoute.useParams();
-    return <PlaylistPage playlistId={playlistId} />;
+    // Keying by the route parameter resets every page draft (the rename
+    // field, the organization editor, open panels and failure banners) when
+    // the same route navigates to a different playlist.
+    return <PlaylistPage key={playlistId} playlistId={playlistId} />;
   },
 });
 

@@ -2,15 +2,6 @@
 -- and the walk helpers take row locks so concurrent parent moves serialize
 -- inside one transaction instead of interleaving into a cycle.
 
--- name: GetPlaylistMeta :one
-SELECT user_id, playlist_id, parent_playlist_id, updated_at
-FROM playlist_metadata
-WHERE user_id = $1 AND playlist_id = $2;
-
--- name: CountPlaylistMeta :one
--- Upper bound for the parent-chain walk of one account.
-SELECT count(*) FROM playlist_metadata WHERE user_id = $1;
-
 -- name: UpsertPlaylistMetaAnchor :exec
 -- Ensures a metadata row exists for a playlist that is about to receive a
 -- parent assignment or tags. Existing organization state stays untouched.
@@ -38,16 +29,16 @@ UPDATE playlist_metadata
 SET parent_playlist_id = $3, updated_at = now()
 WHERE user_id = $1 AND playlist_id = $2;
 
--- name: ListPlaylistParents :many
-SELECT playlist_id, parent_playlist_id
-FROM playlist_metadata
-WHERE user_id = $1;
-
--- name: ListPlaylistTags :many
-SELECT playlist_id, tag, tag_folded
-FROM playlist_tags
-WHERE user_id = $1
-ORDER BY playlist_id, created_at, tag_folded;
+-- name: ListPlaylistOrganization :many
+-- Parents and tags of one account from a single statement, so a concurrent
+-- organization edit can never interleave between the two reads. A playlist
+-- without tags still carries its metadata row with null tag columns.
+SELECT m.playlist_id, m.parent_playlist_id, t.tag, t.tag_folded
+FROM playlist_metadata m
+LEFT JOIN playlist_tags t
+  ON t.user_id = m.user_id AND t.playlist_id = m.playlist_id
+WHERE m.user_id = $1
+ORDER BY m.playlist_id, t.created_at, t.tag_folded;
 
 -- name: DeletePlaylistTags :exec
 DELETE FROM playlist_tags WHERE user_id = $1 AND playlist_id = $2;

@@ -65,13 +65,6 @@ func NewStore(pool *pgxpool.Pool) *Store {
 func (s *Store) SetOrganization(ctx context.Context, userID, playlistID string, parentID *string, tags []Tag) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		queries := db.New(tx)
-		// The chain walk can never legitimately visit more links than the
-		// account has metadata rows; exceeding that bound means stored
-		// state already loops and must fail closed.
-		rowCount, err := queries.CountPlaylistMeta(ctx, userID)
-		if err != nil {
-			return err
-		}
 		if err := queries.UpsertPlaylistMetaAnchor(ctx, db.UpsertPlaylistMetaAnchorParams{
 			UserID: userID, PlaylistID: playlistID,
 		}); err != nil {
@@ -83,7 +76,7 @@ func (s *Store) SetOrganization(ctx context.Context, userID, playlistID string, 
 			return err
 		}
 		if parentID != nil {
-			if err := walkAncestors(ctx, queries, userID, playlistID, *parentID, int(rowCount)); err != nil {
+			if err := walkAncestors(ctx, queries, userID, playlistID, *parentID); err != nil {
 				return err
 			}
 		}
@@ -98,21 +91,25 @@ func (s *Store) SetOrganization(ctx context.Context, userID, playlistID string, 
 }
 
 // walkAncestors share-locks the ancestor chain above the proposed parent
-// and refuses the move when it reaches the playlist being moved. The
-// shared locks block a concurrent parent change of any walked playlist
-// until this transaction finishes, so the check cannot interleave with a
-// competing move and still commit.
-func walkAncestors(ctx context.Context, queries *db.Queries, userID, playlistID, parentID string, bound int) error {
+// and refuses the move when it reaches the playlist being moved or revisits
+// any link. The shared locks block a concurrent parent change of any walked
+// playlist until this transaction finishes, so the check cannot interleave
+// with a competing move and still commit. Visited identifiers, not a row
+// count, bound the walk: rows inserted after the walk started cannot make a
+// healthy chain look like a loop.
+func walkAncestors(ctx context.Context, queries *db.Queries, userID, playlistID, parentID string) error {
 	if err := queries.UpsertPlaylistMetaAnchor(ctx, db.UpsertPlaylistMetaAnchorParams{
 		UserID: userID, PlaylistID: parentID,
 	}); err != nil {
 		return err
 	}
+	visited := map[string]bool{playlistID: true}
 	current := parentID
-	for step := 0; step < bound+1; step++ {
-		if current == playlistID {
+	for {
+		if visited[current] {
 			return ErrCycle
 		}
+		visited[current] = true
 		row, err := queries.ShareLockPlaylistMeta(ctx, db.ShareLockPlaylistMetaParams{
 			UserID: userID, PlaylistID: current,
 		})
@@ -124,9 +121,6 @@ func walkAncestors(ctx context.Context, queries *db.Queries, userID, playlistID,
 		}
 		current = *row.ParentPlaylistID
 	}
-	// Every account playlist was visited without reaching a root, so the
-	// stored chain loops already.
-	return ErrCycle
 }
 
 // replaceTags swaps the whole tag list of one playlist inside the caller's
@@ -148,34 +142,24 @@ func replaceTags(ctx context.Context, queries *db.Queries, userID, playlistID st
 }
 
 // Metadata returns the organization state of every playlist the account
-// has organized. Playlists without metadata are absent from the map.
+// has organized, read from one SQL snapshot so parents and tags can never
+// come from different points in time. Playlists without metadata are absent
+// from the map.
 func (s *Store) Metadata(ctx context.Context, userID string) (map[string]Meta, error) {
-	queries := db.New(s.pool)
-	parents, err := queries.ListPlaylistParents(ctx, userID)
+	rows, err := db.New(s.pool).ListPlaylistOrganization(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	tags, err := queries.ListPlaylistTags(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	metas := make(map[string]Meta, len(parents))
-	for _, row := range parents {
-		metas[row.PlaylistID] = Meta{PlaylistID: row.PlaylistID, ParentID: row.ParentPlaylistID}
-	}
-	for _, row := range tags {
+	metas := make(map[string]Meta, len(rows))
+	for _, row := range rows {
 		meta, ok := metas[row.PlaylistID]
 		if !ok {
-			continue
+			meta = Meta{PlaylistID: row.PlaylistID, ParentID: row.ParentPlaylistID, Tags: []Tag{}}
 		}
-		meta.Tags = append(meta.Tags, Tag{Display: row.Tag, Folded: row.TagFolded})
+		if row.Tag.Valid && row.TagFolded.Valid {
+			meta.Tags = append(meta.Tags, Tag{Display: row.Tag.String, Folded: row.TagFolded.String})
+		}
 		metas[row.PlaylistID] = meta
-	}
-	for id, meta := range metas {
-		if len(meta.Tags) == 0 {
-			meta.Tags = []Tag{}
-			metas[id] = meta
-		}
 	}
 	return metas, nil
 }
