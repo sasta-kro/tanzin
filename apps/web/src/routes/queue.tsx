@@ -3,6 +3,8 @@ import { Link, useRouterState } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
+import { currentEntry } from '../player/queue';
+import { prefersReducedMotion } from '../lib/motion';
 import { Artwork } from '../components/Artwork';
 import { SeekBar, TransportControls, VolumeControl } from '../components/controls';
 import { QueueList } from '../components/QueueList';
@@ -12,11 +14,6 @@ import { DeliveryStatus } from '../components/DeliveryStatus';
 import { LyricsPanel } from '../components/LyricsPanel';
 import { TrackLikeButton } from '../components/TrackLikeButton';
 import { LyricsIcon } from '../components/icons';
-
-function prefersReducedMotion(): boolean {
-  if (typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 function revealLyrics(smooth: boolean): void {
   const panel = document.getElementById('now-playing-lyrics');
@@ -30,7 +27,7 @@ function revealLyrics(smooth: boolean): void {
 export function NowPlayingPage() {
   const { t } = useTranslation();
   const queue = playerStore((state) => state.queue);
-  const entry = queue.entries.find((candidate) => candidate.uid === queue.currentUid);
+  const entry = currentEntry(queue);
   const lyricsRequested = useRouterState({ select: (state) => state.location.hash === 'now-playing-lyrics' });
   const hasTrack = entry != null;
 

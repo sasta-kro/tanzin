@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { albumDetailQuery } from '../api/queries';
 import { player } from '../player/controller';
+import { playSelectionShuffled } from '../library/playback';
 import { trackFromApi } from '../player/queue';
 import { Artwork } from '../components/Artwork';
 import { TrackList } from '../components/TrackList';
@@ -84,10 +85,7 @@ export function AlbumPage({ albumId }: { albumId: string }) {
               data-testid="shuffle-album"
               disabled={detail.tracks.length === 0}
               aria-label={t('album.playShuffled', { name: detail.name })}
-              onClick={() => {
-                player.playTrackList(metas, 0);
-                player.toggleShuffle();
-              }}
+              onClick={() => playSelectionShuffled(metas)}
             >
               <ShuffleIcon size={16} />
               {t('common.shuffle')}

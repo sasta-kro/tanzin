@@ -3,16 +3,12 @@ import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
-import { trackFromApi, type TrackMeta } from '../player/queue';
+import { trackFromApi } from '../player/queue';
 import type { Track } from '../api/client/types.gen';
 import { formatMs } from '../lib/format';
 import { PlayingIndicator } from './controls';
 import { TrackLikeButton } from './TrackLikeButton';
 import { PlayNextIcon, PlayIcon, PlusIcon } from './icons';
-
-function toMeta(track: Track): TrackMeta {
-  return trackFromApi(track);
-}
 
 interface TrackListProps {
   tracks: Track[];
@@ -32,7 +28,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
   const current = entries.find((entry) => entry.uid === currentUid);
   const currentTrackIdLoaded = current?.track.id;
 
-  const metas = tracks.map(toMeta);
+  const metas = tracks.map(trackFromApi);
 
   return (
     <div role="list" aria-label={context?.label ?? t('tracks.region')} className="divide-y divide-white/5">

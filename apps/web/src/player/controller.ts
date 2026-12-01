@@ -31,6 +31,7 @@ import {
   clearSnapshot,
   loadSnapshot,
   saveSnapshot,
+  snapshotCurrentEntry,
   type PlayerSnapshot,
 } from './persistence';
 import {
@@ -379,6 +380,16 @@ class PlayerController {
       this.cancelPreload();
     }
     const audio = this.ensureAudio();
+    audio.src = this.mediaUrlFor(entry.track.id);
+    audio.load();
+    this.startLoadedEntry(audio, entry, options);
+  }
+
+  // Both load paths converge on an element that is ready to play one entry:
+  // the entry becomes the loaded one, the store reflects the intended start,
+  // and an autoplay rejection settles through the load generation that
+  // started it, so a superseded start never writes stale state.
+  private startLoadedEntry(element: HTMLAudioElement, entry: QueueEntry, options: LoadOptions): void {
     const generation = ++this.loadGeneration;
     this.loadedUid = entry.uid;
     this.beginOrContinueOccurrence(entry, options, options.resumeMs ?? 0);
@@ -389,10 +400,8 @@ class PlayerController {
       durationMs: entry.track.durationMs,
       error: null,
     });
-    audio.src = this.mediaUrlFor(entry.track.id);
-    audio.load();
     if (options.autoplay) {
-      void audio.play().catch(() => {
+      void element.play().catch(() => {
         this.settlePlayRejection(generation);
       });
     }
@@ -522,29 +531,11 @@ class PlayerController {
       outgoing.remove();
     }
 
-    const generation = ++this.loadGeneration;
     this.audio = preloaded;
     preloaded.setAttribute('data-testid', 'audio');
     document.body.appendChild(preloaded);
     this.bindAudio(preloaded);
-
-    this.loadedUid = entry.uid;
-    this.beginOrContinueOccurrence(entry, options, options.resumeMs ?? 0);
-    this.pendingSeekMs = options.resumeMs ?? null;
-    playerStore.setState({
-      status: options.autoplay ? 'loading' : 'paused',
-      positionMs: options.resumeMs ?? 0,
-      durationMs: entry.track.durationMs,
-      error: null,
-    });
-    if (options.autoplay) {
-      void preloaded.play().catch(() => {
-        this.settlePlayRejection(generation);
-      });
-    }
-    this.syncMediaSession(options.autoplay);
-    this.persistSnapshot(true);
-    this.syncPreload();
+    this.startLoadedEntry(preloaded, entry, options);
   }
 
   private handleEnded(): void {
@@ -896,7 +887,7 @@ class PlayerController {
       this.beginLinkSession(accountId);
       return;
     }
-    const entry = snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
+    const entry = snapshotCurrentEntry(snapshot);
     playerStore.setState({
       queue: {
         entries: snapshot.entries,
@@ -1151,7 +1142,7 @@ class PlayerController {
   }
 
   private mirrorSharedSnapshot(snapshot: PlayerSnapshot, positionMs: number): void {
-    const entry = snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
+    const entry = snapshotCurrentEntry(snapshot);
     playerStore.setState({
       queue: {
         entries: snapshot.entries,
@@ -1181,7 +1172,7 @@ class PlayerController {
   // loads at the published position, and an explicit seek order moves the
   // element. Informational positions never yank the live element back.
   private adaptAudioToShared(snapshot: PlayerSnapshot, positionMs: number, reason: SharedStateReason): void {
-    const entry = snapshot.entries.find((candidate) => candidate.uid === snapshot.currentUid) ?? snapshot.entries[0];
+    const entry = snapshotCurrentEntry(snapshot);
     if (entry == null) return;
     if (this.loadedUid !== entry.uid) {
       this.load(entry, { autoplay: true, resumeMs: positionMs });

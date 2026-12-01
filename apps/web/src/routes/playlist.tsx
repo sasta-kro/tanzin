@@ -16,13 +16,13 @@ import { foldTag, parentChoices } from '../library/organization';
 import type { PlaylistDetail } from '../api';
 import { Artwork } from '../components/Artwork';
 import { TrackList } from '../components/TrackList';
+import { PlaylistSummaryRow } from '../components/cards';
 import { EmptyState, ErrorState, SectionHeader, SkeletonRows } from '../components/states';
 import {
   ChevronDownIcon,
   ChevronUpIcon,
   PencilIcon,
   PlayIcon,
-  PlaylistIcon,
   PlusIcon,
   RemoveIcon,
   SearchIcon,
@@ -328,23 +328,11 @@ function OrganizationPanel({ playlist, onDone }: { playlist: PlaylistDetail; onD
 
 // Sub-playlists nested under this one, one compact navigable row each.
 function SubPlaylistRows({ subplaylists }: { subplaylists: NonNullable<PlaylistDetail['children']> }) {
-  const { t } = useTranslation();
   return (
     <ul className="space-y-1" data-testid="playlist-subplaylists">
       {subplaylists.map((child) => (
         <li key={child.id}>
-          <Link
-            to="/playlists/$playlistId"
-            params={{ playlistId: child.id }}
-            className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-sm text-paper-dim transition hover:bg-white/5 hover:text-paper"
-          >
-            <PlaylistIcon size={13} className="self-center text-paper-faint" />
-            <span className="truncate font-medium">{child.name}</span>
-            <span className="text-xs text-paper-faint">{t('playlist.tracks', { count: child.trackCount })}</span>
-            {(child.tags ?? []).length > 0 ? (
-              <span className="text-xs text-paper-faint">{child.tags?.join(', ')}</span>
-            ) : null}
-          </Link>
+          <PlaylistSummaryRow playlist={child} showIcon />
         </li>
       ))}
     </ul>

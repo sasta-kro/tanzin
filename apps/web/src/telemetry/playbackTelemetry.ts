@@ -7,6 +7,7 @@
 // dropped silently, because telemetry must never surface in the player.
 
 import { playerStore } from '../player/store';
+import { currentEntry } from '../player/queue';
 import type { QualityMode } from '../player/quality';
 import { getTrackMediaInfo, reportPlaybackTelemetry } from '../api';
 import { supportedSourceFormats } from '../player/capabilities';
@@ -218,7 +219,7 @@ export function startPlaybackTelemetry(player: {
       case 'playing': {
         collector.playing();
         const state = playerStore.getState();
-        const entry = state.queue.entries.find((candidate) => candidate.uid === state.queue.currentUid);
+        const entry = currentEntry(state.queue);
         if (entry != null) probeDelivery(entry.track.id, state.quality);
         break;
       }

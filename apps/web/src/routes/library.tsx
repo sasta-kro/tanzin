@@ -20,7 +20,7 @@ import {
   type PlaylistBranch,
 } from '../library/organization';
 import { trackFromApi } from '../player/queue';
-import { AlbumCard, ArtistCard, PlaylistCard } from '../components/cards';
+import { AlbumCard, ArtistCard, PlaylistCard, PlaylistSummaryRow } from '../components/cards';
 import { EmptyState, ErrorState, SectionHeader, SkeletonGrid, SkeletonRows } from '../components/states';
 import { HistoryIcon, HeartIcon, PlayIcon, ShieldIcon, ShuffleIcon, TagIcon } from '../components/icons';
 import type { PlaylistSummary } from '../api/client/types.gen';
@@ -151,24 +151,11 @@ function NewPlaylistControl() {
 // Nested sub-playlists under one root card: compact navigable rows, each
 // able to carry its own nested group one level deeper.
 function NestedPlaylistRows({ branches, depth }: { branches: PlaylistBranch[]; depth: number }) {
-  const { t } = useTranslation();
   return (
     <ul className="space-y-1" data-testid={depth === 0 ? 'playlist-children' : undefined}>
       {branches.map((branch) => (
         <li key={branch.playlist.id}>
-          <Link
-            to="/playlists/$playlistId"
-            params={{ playlistId: branch.playlist.id }}
-            className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-sm text-paper-dim transition hover:bg-white/5 hover:text-paper"
-          >
-            <span className="truncate font-medium">{branch.playlist.name}</span>
-            <span className="text-xs text-paper-faint">
-              {t('playlist.tracks', { count: branch.playlist.trackCount })}
-            </span>
-            {(branch.playlist.tags ?? []).length > 0 ? (
-              <span className="text-xs text-paper-faint">{branch.playlist.tags?.join(', ')}</span>
-            ) : null}
-          </Link>
+          <PlaylistSummaryRow playlist={branch.playlist} />
           {branch.children.length > 0 ? (
             <div className="ml-4 border-l border-white/10 pl-2">
               <NestedPlaylistRows branches={branch.children} depth={depth + 1} />

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { Album, Artist, PlaylistSummary } from '../api/client/types.gen';
 import { useAlbumPlayback } from '../player/useAlbumPlayback';
 import { Artwork } from './Artwork';
-import { PlayIcon } from './icons';
+import { PlayIcon, PlaylistIcon } from './icons';
 
 // Album card: the cover navigates, the artist reference is its own sibling
 // link, and the play action loads the album detail before starting playback.
@@ -99,6 +99,26 @@ export function PlaylistCard({ playlist, artworkId }: { playlist: PlaylistSummar
       <p className="text-xs text-paper-faint">
         {t('playlist.tracks', { count: playlist.trackCount })}
       </p>
+    </Link>
+  );
+}
+
+// One compact navigable row for a nested playlist: name, track count and
+// tags. Shared by the Library hierarchy rows and the playlist detail
+// sub-playlist list; only the detail rows carry the playlist glyph.
+export function PlaylistSummaryRow({ playlist, showIcon = false }: { playlist: PlaylistSummary; showIcon?: boolean }) {
+  const { t } = useTranslation();
+  const tags = playlist.tags ?? [];
+  return (
+    <Link
+      to="/playlists/$playlistId"
+      params={{ playlistId: playlist.id }}
+      className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-sm text-paper-dim transition hover:bg-white/5 hover:text-paper"
+    >
+      {showIcon ? <PlaylistIcon size={13} className="self-center text-paper-faint" /> : null}
+      <span className="truncate font-medium">{playlist.name}</span>
+      <span className="text-xs text-paper-faint">{t('playlist.tracks', { count: playlist.trackCount })}</span>
+      {tags.length > 0 ? <span className="text-xs text-paper-faint">{tags.join(', ')}</span> : null}
     </Link>
   );
 }

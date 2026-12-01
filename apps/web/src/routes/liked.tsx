@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { likedTracksQuery } from '../api/queries';
 import { player } from '../player/controller';
+import { playSelectionShuffled } from '../library/playback';
 import { trackFromApi } from '../player/queue';
 import { TrackList } from '../components/TrackList';
 import { EmptyState, ErrorState, SkeletonRows } from '../components/states';
@@ -43,10 +44,7 @@ export function LikedPage() {
                 className="btn btn-ghost"
                 data-testid="shuffle-liked"
                 aria-label={t('liked.playShuffled')}
-                onClick={() => {
-                  player.playTrackList(metas, 0);
-                  player.toggleShuffle();
-                }}
+                onClick={() => playSelectionShuffled(metas)}
               >
                 <ShuffleIcon size={16} />
                 {t('common.shuffle')}
