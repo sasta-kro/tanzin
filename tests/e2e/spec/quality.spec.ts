@@ -5,6 +5,7 @@ import {
   bottomNav,
   clearPlayEvents,
   expectAudioPlaying,
+  holdConversionSlot,
   sidebarNav,
   signInThroughUi,
 } from './helpers';
@@ -250,3 +251,109 @@ test.describe('quality, lyrics and playback recovery', () => {
     await expect(page.getByTestId('lyrics-active')).toBeVisible();
   });
 });
+
+test.describe('playback recovery surfaces', () => {
+  // A conversion at the capacity bound answers the browser with a busy
+  // outcome that keeps its retry control, and a released slot lets the same
+  // occurrence resume from the converted source.
+  test('a busy conversion surfaces a retryable outcome', async ({ page }) => {
+    test.setTimeout(180_000);
+    const { request } = page;
+    await signInThroughUi(page, ALICE);
+    await setQuality(page, 'datasaver');
+
+    // The holder occupies the single conversion slot from inside the
+    // compose network for the whole failed-load window.
+    await page.goto('/search');
+    await page.getByTestId('search-input').fill('Wool');
+    await page.getByTestId('album-card').filter({ hasText: 'Wool and Neon' }).first().click();
+    await expect(page.getByTestId('album-title')).toHaveText('Wool and Neon');
+    const trackId = await resolveFirstTrackId(page, 'Wool and Neon');
+    const release = await holdConversionSlot(request, trackId);
+
+    // The holder must actually hold the single slot before the browser
+    // plays: a cheap probe reports busy exactly when the slot is taken.
+    await expect
+      .poll(async () => {
+        const probe = await request.get(`http://localhost:18080/api/v1/media/tracks/${trackId}?quality=datasaver`, {
+          headers: { Range: 'bytes=0-1' },
+        });
+        return probe.status();
+      }, { timeout: 20_000, intervals: [250, 500, 1000] })
+      .toBe(429);
+
+    try {
+      await page.getByTestId('play-album').click();
+      await page.waitForSelector('audio', { state: 'attached' });
+
+      await sidebarNav(page, 'nav-queue').click();
+      await page.getByTestId('now-playing-hero').waitFor();
+
+      // The failed media load must land in the busy state with its retry
+      // control, not a generic failure.
+      await expect(page.getByTestId('playback-error-busy')).toHaveText('Conversion is busy. Retry shortly.');
+      await expect(page.getByTestId('playback-error')).toContainText('Retry');
+
+      // Releasing the slot lets the same occurrence resume with a converted
+      // stream and the honest cold-seek hint.
+      release();
+      await page.getByTestId('playback-error').getByRole('button', { name: 'Retry' }).click();
+      await expectAudioPlaying(page);
+      await expect(page.getByTestId('delivery-badge')).toHaveText('Converted to MP3 at 64 kbps');
+      await expect(page.getByTestId('delivery-seek-hint')).toContainText('Seeking works fully once the conversion is cached');
+    } finally {
+      release();
+    }
+  });
+
+  // Advancing to a buffered entry must not reset the listener's audio
+  // output state to native defaults.
+  test('advancing to the preloaded track keeps volume and mute', async ({ page }) => {
+    test.setTimeout(120_000);
+    clearPlayEvents(['alice']);
+    await signInThroughUi(page, ALICE);
+
+    await page.goto('/search');
+    await page.getByTestId('search-input').fill('Tideglass');
+    await page.getByTestId('album-card').filter({ hasText: 'Tideglass' }).first().click();
+    await page.getByTestId('play-album').click();
+    await page.waitForSelector('audio', { state: 'attached' });
+    await expectAudioPlaying(page);
+
+    // Low volume plus mute through the real controls.
+    await page.getByTestId('volume').fill('0.25');
+    await page.getByTestId('mute').click();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const audio = document.querySelector('audio');
+          return audio == null ? null : { volume: audio.volume, muted: audio.muted };
+        }),
+      )
+      .toEqual({ volume: 0.25, muted: true });
+
+    await page.getByTestId('next').click();
+    await page.waitForSelector('audio', { state: 'attached' });
+    await expectAudioPlaying(page);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const audio = document.querySelector('audio');
+          return audio == null ? null : { volume: audio.volume, muted: audio.muted };
+        }),
+      )
+      .toEqual({ volume: 0.25, muted: true });
+  });
+});
+
+// Resolves the opaque track identifier of the first search result row for a
+// title, from the same DOM state the player uses.
+async function resolveFirstTrackId(page: Page, title: string): Promise<string> {
+  const value = await page
+    .getByTestId('track-row')
+    .filter({ hasText: title })
+    .first()
+    .getAttribute('data-track-id');
+  if (value == null || value === '') throw new Error(`no track row with data-track-id for ${title}`);
+  return value;
+}

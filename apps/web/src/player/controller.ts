@@ -14,7 +14,6 @@ import {
   currentEntry,
   cycleRepeat,
   moveEntry,
-  nextUid,
   playEntry,
   playNext,
   playTracks,
@@ -45,8 +44,18 @@ import {
   type OccurrenceState,
 } from './playAccumulator';
 import { ReportQueue, type ReportOutcome } from './reportQueue';
-import { supportedSourceFormats } from './capabilities';
-import { saveQualityPreference, type QualityMode } from './quality';
+import { browserReducedData, supportedSourceFormats } from './capabilities';
+import { readQualityPreference, saveQualityPreference, type QualityMode } from './quality';
+import {
+  bindCandidate,
+  bindingValid,
+  carryPlaybackElementState,
+  preloadCandidateUid,
+  preloadSuppressed,
+  type PreloadBinding,
+  type PreloadContext,
+} from './preload';
+import { resolveSeekTarget, type SeekableRange } from './seek';
 
 const SAVE_INTERVAL_MS = 5000;
 
@@ -95,11 +104,12 @@ class PlayerController {
   private seekingInFlight = false;
   private reports = new ReportQueue((report) => this.sendReport(report));
   // One-track preloader: a detached, never-played element buffering the
-  // likely next entry. preloadGeneration invalidates in-flight delivery
-  // probes when the candidate or the device state changes.
+  // likely next entry. The buffer is bound to the exact decision context
+  // (entry, quality mode, capability hint, account), so a changed context
+  // cancels it instead of promoting a stale decision.
   private preloadEl: HTMLAudioElement | null = null;
-  private preloadUid: string | null = null;
-  private preloadGeneration = 0;
+  private preloadBinding: PreloadBinding | null = null;
+  private preloadProbe: AbortController | null = null;
 
   // The element is created lazily so imports stay safe in non-browser tests.
   ensureAudio(): HTMLAudioElement {
@@ -178,13 +188,14 @@ class PlayerController {
     }, { signal });
     element.addEventListener('loadedmetadata', () => {
       // Restored sessions resume at the saved position once the element can
-      // accept seeks.
-      if (this.pendingSeekMs != null && Number.isFinite(element.duration)) {
-        element.currentTime = Math.min(this.pendingSeekMs / 1000, element.duration);
-        this.pendingSeekMs = null;
-        playerStore.setState({ positionMs: Math.round(element.currentTime * 1000) });
-      }
+      // actually reach it.
+      this.applyPendingSeek(element);
       playerStore.setState({ durationMs: Math.round(element.duration * 1000) || 0 });
+    }, { signal });
+    element.addEventListener('progress', () => {
+      // A resume position beyond a stream's current seekable range (a cold
+      // converted stream) applies as soon as the element can reach it.
+      this.applyPendingSeek(element);
     }, { signal });
     element.addEventListener('ended', () => {
       this.handleEnded();
@@ -296,11 +307,16 @@ class PlayerController {
   }
 
   private load(entry: QueueEntry, options: LoadOptions): void {
-    // A preloaded buffer for this exact entry is promoted instead of
-    // re-fetched, so the queued bytes are the bytes that play.
-    if (this.preloadUid === entry.uid && this.preloadEl != null) {
-      this.promotePreload(entry, options);
-      return;
+    // A preloaded buffer is promoted only when its decision context still
+    // matches the current one, so the queued bytes are the bytes that play
+    // under the rules they were buffered for.
+    if (this.preloadEl != null && this.preloadBinding != null) {
+      const { quality } = playerStore.getState();
+      if (bindingValid(this.preloadBinding, this.preloadContext(quality), entry.uid)) {
+        this.promotePreload(entry, options);
+        return;
+      }
+      this.cancelPreload();
     }
     const audio = this.ensureAudio();
     const generation = ++this.loadGeneration;
@@ -317,10 +333,7 @@ class PlayerController {
     audio.load();
     if (options.autoplay) {
       void audio.play().catch(() => {
-        // Autoplay was refused or the source failed. A newer load or a reset
-        // has already moved the player on; do not clobber its state.
-        if (generation !== this.loadGeneration) return;
-        playerStore.setState({ status: 'paused' });
+        this.settlePlayRejection(generation);
       });
     }
     this.syncMediaSession(options.autoplay);
@@ -348,68 +361,73 @@ class PlayerController {
 
   // Preloading ----------------------------------------------------------------
 
-  // The likely next entry under the current repeat and play order, or null
-  // when nothing may be preloaded. Repeat one replays the current entry, so
-  // nothing is buffered ahead for it.
-  private preloadCandidateUid(queue: QueueState): string | null {
-    if (queue.repeat === 'one') return null;
-    const candidate = nextUidForPreload(queue);
-    if (candidate == null || candidate === queue.currentUid) return null;
-    return candidate;
+  // The decision context a preload buffer is bound to: entry, quality mode,
+  // capability hint, account and the browser reduced-data request.
+  private preloadContext(quality: QualityMode): PreloadContext {
+    return {
+      quality,
+      accept: supportedSourceFormats(),
+      accountId: this.accountId,
+      saveData: browserReducedData(),
+    };
   }
 
-  // Selective one-track preloading. Reduced-data quality, a signed-out
+  // Selective one-track preloading. Reduced-data signals, a signed-out
   // session and converted deliveries all suppress it: preloads never start
-  // live conversions. A superseded candidate cancels the pending probe and
-  // any buffered element.
+  // live conversions. A superseded candidate or a changed decision context
+  // cancels the pending probe and any buffered element.
   private syncPreload(): void {
     const state = playerStore.getState();
-    const candidateUid = this.preloadCandidateUid(state.queue);
-    if (candidateUid == null || this.accountId == null || state.quality === 'datasaver') {
+    const context = this.preloadContext(state.quality);
+    const candidateUid = preloadCandidateUid(state.queue);
+    if (candidateUid == null || preloadSuppressed(context)) {
       this.cancelPreload();
       return;
     }
-    if (this.preloadUid === candidateUid) return;
+    if (this.preloadBinding != null && bindingValid(this.preloadBinding, context, candidateUid)) {
+      return;
+    }
     this.cancelPreload();
 
     const candidate = state.queue.entries.find((entry) => entry.uid === candidateUid);
     if (candidate == null) return;
 
-    const generation = ++this.preloadGeneration;
-    const quality = state.quality;
-    const accept = supportedSourceFormats();
-    void this.probeAndBuffer(candidate, quality, accept, generation);
+    const probe = new AbortController();
+    this.preloadProbe = probe;
+    void this.probeAndBuffer(candidate, context, probe.signal);
   }
 
-  private async probeAndBuffer(candidate: QueueEntry, quality: QualityMode, accept: string, generation: number): Promise<void> {
+  private async probeAndBuffer(candidate: QueueEntry, context: PreloadContext, signal: AbortSignal): Promise<void> {
     // The delivery decision is authoritative and starts no conversion; a
     // converted next track would burn the conversion budget for nothing.
     let direct = false;
     try {
       const { data, error } = await getTrackMediaInfo({
         path: { id: candidate.track.id },
-        query: { quality, ...(accept.length > 0 ? { accept } : {}) },
+        query: { quality: context.quality, ...(context.accept.length > 0 ? { accept: context.accept } : {}) },
+        signal,
       });
       direct = error == null && data?.delivery === 'direct';
     } catch {
       direct = false;
     }
-    if (generation !== this.preloadGeneration || !direct) return;
+    if (signal.aborted || !direct) return;
     if (typeof document === 'undefined') return;
 
     const element = document.createElement('audio');
     element.preload = 'auto';
     element.setAttribute('data-testid', 'audio-preload');
-    element.src = trackMediaUrl(candidate.track.id, quality, accept);
+    element.src = trackMediaUrl(candidate.track.id, context.quality, context.accept);
     this.preloadEl = element;
-    this.preloadUid = candidate.uid;
+    this.preloadBinding = bindCandidate(candidate.uid, context);
   }
 
   private cancelPreload(): void {
-    this.preloadGeneration += 1;
+    this.preloadProbe?.abort();
+    this.preloadProbe = null;
     const element = this.preloadEl;
     this.preloadEl = null;
-    this.preloadUid = null;
+    this.preloadBinding = null;
     if (element != null) {
       element.removeAttribute('src');
       element.load();
@@ -417,16 +435,18 @@ class PlayerController {
   }
 
   // Promotes the buffered element to the active player. The outgoing element
-  // is unbound first, so its final events cannot write state, and the
-  // preloaded element keeps its buffered bytes through the swap.
+  // is unbound first, so its final events cannot write state; the listener's
+  // output state moves onto the promoted element before playback, and the
+  // buffer is only used when its decision context still matches.
   private promotePreload(entry: QueueEntry, options: LoadOptions): void {
     const preloaded = this.preloadEl as HTMLAudioElement;
     this.preloadEl = null;
-    this.preloadUid = null;
-    this.preloadGeneration += 1;
+    this.preloadBinding = null;
 
     const outgoing = this.audio;
     this.unbindActiveAudio();
+    const { volume, muted } = playerStore.getState();
+    carryPlaybackElementState(preloaded, outgoing, volume, muted);
     if (outgoing != null) {
       outgoing.pause();
       outgoing.removeAttribute('src');
@@ -501,9 +521,18 @@ class PlayerController {
     }
     const generation = this.loadGeneration;
     void audio.play().catch(() => {
-      if (generation !== this.loadGeneration) return;
-      playerStore.setState({ status: 'paused', error: 'Playback could not start. Try again.' });
+      this.settlePlayRejection(generation, 'Playback could not start. Try again.');
     });
+  }
+
+  // A rejected play() call races the media error event. The error surface,
+  // including the busy outcome and its retry control, wins over the paused
+  // fallback so a failed start never looks recoverable by unpausing.
+  private settlePlayRejection(generation: number, message?: string): void {
+    if (generation !== this.loadGeneration) return;
+    const { status } = playerStore.getState();
+    if (status === 'error' || status === 'playing' || status === 'buffering') return;
+    playerStore.setState(message != null ? { status: 'paused', error: message } : { status: 'paused' });
   }
 
   // Queue actions -----------------------------------------------------------
@@ -654,14 +683,38 @@ class PlayerController {
     this.syncPreload();
   }
 
+  // Seeks resolve against the element's actual seekable ranges: a cold
+  // converted stream cannot jump, a limited stream lands on the nearest
+  // reachable boundary, and no seek ever publishes a position the element
+  // did not reach.
   seekMs(ms: number): void {
     const audio = this.audio;
     if (audio == null || !audio.getAttribute('src')) return;
-    const duration = Number.isFinite(audio.duration) ? audio.duration * 1000 : ms;
-    const bounded = Math.min(Math.max(ms, 0), duration);
-    audio.currentTime = bounded / 1000;
-    playerStore.setState({ positionMs: Math.round(bounded) });
+    const durationMs = Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : Number.POSITIVE_INFINITY;
+    const target = resolveSeekTarget(readSeekableRanges(audio), ms, durationMs);
+    if (target == null) {
+      // No reachable position approximates the request: publish the element's
+      // actual position instead of claiming a jump.
+      playerStore.setState({ positionMs: Math.round(audio.currentTime * 1000) });
+      return;
+    }
+    audio.currentTime = target / 1000;
+    playerStore.setState({ positionMs: Math.round(target) });
     this.persistSnapshot();
+  }
+
+  // Applies a pending resume position when the element can actually reach
+  // it. Unreachable positions stay pending until the stream's seekable range
+  // grows far enough; the media facts stay honest in the meantime.
+  private applyPendingSeek(element: HTMLAudioElement): void {
+    const pending = this.pendingSeekMs;
+    if (pending == null) return;
+    const durationMs = Number.isFinite(element.duration) ? Math.round(element.duration * 1000) : Number.POSITIVE_INFINITY;
+    const target = resolveSeekTarget(readSeekableRanges(element), pending, durationMs);
+    if (target == null) return;
+    element.currentTime = target / 1000;
+    this.pendingSeekMs = null;
+    playerStore.setState({ positionMs: Math.round(target) });
   }
 
   nudgeSeconds(seconds: number): void {
@@ -752,8 +805,12 @@ class PlayerController {
     playerStore.setState({ status: 'paused' });
   }
 
+  // Resets to a clean player state while keeping the listener's chosen
+  // quality mode: the stored device choice wins when storage is available,
+  // and the in-memory choice survives an unavailable store.
   private resetUiState(): void {
-    playerStore.setState(initialPlayerState);
+    const quality = readQualityPreference() ?? playerStore.getState().quality;
+    playerStore.setState({ ...initialPlayerState, quality });
   }
 
   // Persistence -------------------------------------------------------------
@@ -823,14 +880,17 @@ class PlayerController {
   }
 }
 
-// The preload candidate follows the play order; when the queue wraps under
-// repeat-all the first entry is the next one. Repeat one never preloads.
-function nextUidForPreload(queue: QueueState): string | null {
-  if (queue.currentUid == null) return null;
-  const next = nextUid(queue);
-  if (next != null) return next;
-  if (queue.repeat === 'all') return queue.order[0] ?? null;
-  return null;
+// The element's seekable ranges, as millisecond bounds for the pure seek
+// resolver.
+function readSeekableRanges(element: HTMLAudioElement): SeekableRange[] {
+  const ranges: SeekableRange[] = [];
+  for (let index = 0; index < element.seekable.length; index += 1) {
+    ranges.push({
+      startMs: Math.round(element.seekable.start(index) * 1000),
+      endMs: Math.round(element.seekable.end(index) * 1000),
+    });
+  }
+  return ranges;
 }
 
 export const player = new PlayerController();

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	genapi "tanzin/api/gen/api"
 	"tanzin/api/internal/config"
@@ -286,52 +287,215 @@ func (h *Handler) GetTrackMedia(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 
-	decision, _, ok := h.resolveDelivery(w, r, session.Username, rawID, quality, params.Accept)
+	decision, song, ok := h.resolveDelivery(w, r, session.Username, rawID, quality, params.Accept)
 	if !ok {
 		return
 	}
 
-	var upstreamReq *http.Request
 	if decision.Direct {
-		upstreamReq, err = h.nav.NewStreamRequest(r.Context(), session.Username, rawID)
-	} else {
-		// The conversion bound fails fast: a busy outcome means no upstream
-		// conversion started and the request can retry shortly.
-		if !h.conversions.TryAcquire() {
-			w.Header().Set("Retry-After", strconv.Itoa(conversionRetryAfterSeconds))
-			problem.Write(w, r, http.StatusTooManyRequests, "Conversion is at its limit. Retry shortly.")
+		upstreamReq, err := h.nav.NewStreamRequest(r.Context(), session.Username, rawID)
+		if err != nil {
+			h.logger.ErrorContext(r.Context(), "media request construction failed", slog.Any("error", err))
+			problem.Write(w, r, http.StatusBadGateway, "Music engine stream failed.")
 			return
 		}
-		// The slot covers the whole proxied stream; the deferred release runs
-		// on completion, upstream errors and client cancellation alike.
-		defer h.conversions.Release()
-		upstreamReq, err = h.nav.NewConvertedStreamRequest(r.Context(), session.Username, rawID, decision.OutputFormat, decision.RangeCeilingKbps)
-		h.logger.InfoContext(r.Context(), "media conversion started",
-			slog.String("category", "conversion_started"),
-			slog.String("quality", string(quality)),
-			slog.String("output_format", decision.OutputFormat),
-			slog.Int("output_bitrate_kbps", decision.OutputBitRateKbps),
-			slog.String("request_id", requestid.FromContext(r.Context())))
+		// Forward the client's byte range; everything else on the upstream
+		// request comes from validated inputs.
+		if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
+			upstreamReq.Header.Set("Range", rangeHeader)
+		}
+		h.media.proxy.ServeHTTP(w, r.WithContext(contextWithUpstreamRequest(r.Context(), upstreamReq)))
+		return
 	}
+
+	h.streamConversion(w, r, session.Username, rawID, quality, decision, song.DurationMs)
+}
+
+// streamConversion performs one converted delivery with an owned upstream
+// lifecycle. The conversion request is detached from the client connection
+// and bounded per track: when the listener leaves early, Tanzin keeps the
+// upstream open and drains the encoder to its end (the pinned engine tees
+// the encode into its cache independently of client reads, so draining lets
+// the result finish into the cache), and the capacity slot only frees once
+// the upstream ends or the bound cancels it. The engine's transcoding
+// cancellation is the bounded fallback: closing the connection stops the
+// encoder within roughly one engine output tick.
+//
+// Direct deliveries never enter this path, so conversion capacity can never
+// block or throttle plain source streaming.
+func (h *Handler) streamConversion(w http.ResponseWriter, r *http.Request, username, rawID string, quality genapi.QualityMode, decision media.Decision, trackDurationMs int) {
+	// The conversion bound fails fast: a busy outcome means no upstream
+	// conversion started and the request can retry shortly.
+	if !h.conversions.TryAcquire() {
+		w.Header().Set("Retry-After", strconv.Itoa(conversionRetryAfterSeconds))
+		problem.Write(w, r, http.StatusTooManyRequests, "Conversion is at its limit. Retry shortly.")
+		return
+	}
+	requestID := requestid.FromContext(r.Context())
+	h.logger.InfoContext(r.Context(), "media conversion started",
+		slog.String("category", "conversion_started"),
+		slog.String("quality", string(quality)),
+		slog.String("output_format", decision.OutputFormat),
+		slog.Int("output_bitrate_kbps", decision.OutputBitRateKbps),
+		slog.String("request_id", requestID))
+
+	ctx, cancel := context.WithTimeout(context.Background(), conversionLifetime(trackDurationMs))
+	upstreamReq, err := h.nav.NewConvertedStreamRequest(ctx, username, rawID, decision.OutputFormat, decision.RangeCeilingKbps)
 	if err != nil {
+		cancel()
+		h.conversions.Release()
 		h.logger.ErrorContext(r.Context(), "media request construction failed", slog.Any("error", err))
 		problem.Write(w, r, http.StatusBadGateway, "Music engine stream failed.")
 		return
 	}
-	// Forward the client's byte range; everything else on the upstream
-	// request comes from validated inputs. A cold converted stream answers
-	// without range support by engine design; a cached one honors ranges.
+	// Forward the client's byte range; a cold converted stream answers
+	// without range support by engine design, a cached one honors ranges.
 	if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
 		upstreamReq.Header.Set("Range", rangeHeader)
 	}
 
-	h.media.proxy.ServeHTTP(w, r.WithContext(contextWithUpstreamRequest(r.Context(), upstreamReq)))
+	resp, err := h.nav.DoStream(upstreamReq)
+	if err != nil {
+		cancel()
+		h.conversions.Release()
+		if errors.Is(err, context.DeadlineExceeded) {
+			h.logger.InfoContext(r.Context(), "media conversion upstream bound exceeded",
+				slog.String("category", "conversion_lifetime_exceeded"),
+				slog.String("request_id", requestID))
+		} else {
+			h.logger.ErrorContext(r.Context(), "media upstream failed",
+				slog.Any("error", navidrome.TransportErrorCategory(err)),
+				slog.String("request_id", requestID))
+		}
+		problem.Write(w, r, http.StatusBadGateway, "Music engine stream failed.")
+		return
+	}
+
+	// Map the engine answer into its client-facing form: problem replacements
+	// (unknown track, 416, engine faults) carry no encoder work, verified
+	// streams gain their private no-store form.
+	if mapErr := h.media.mapUpstreamErrors(resp); mapErr != nil {
+		_ = resp.Body.Close()
+		cancel()
+		h.conversions.Release()
+		h.logger.ErrorContext(r.Context(), "media upstream response mapping failed", slog.Any("error", mapErr))
+		problem.Write(w, r, http.StatusBadGateway, "Music engine stream failed.")
+		return
+	}
+
+	// Relay to the listener with incremental flushing. Whether the transfer
+	// completes or the listener leaves early, the remaining upstream output
+	// is drained to its end (or the per-track bound cancels it) before the
+	// slot frees, so the slot covers the encoder's real lifetime.
+	relayErr := relayStream(w, resp)
+	outcome := "client_completed"
+	if relayErr != nil {
+		outcome = "client_disconnected_drained"
+	}
+	drainBytes, drainErr := io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	cancel()
+	h.conversions.Release()
+	if errors.Is(drainErr, context.DeadlineExceeded) || errors.Is(drainErr, context.Canceled) {
+		outcome = "drain_bounded"
+	}
+	logAttrs := []any{
+		slog.String("category", "conversion_finished"),
+		slog.String("outcome", outcome),
+		slog.Int64("drained_bytes", drainBytes),
+		slog.String("request_id", requestID),
+	}
+	if drainErr != nil && !errors.Is(drainErr, context.DeadlineExceeded) && !errors.Is(drainErr, context.Canceled) {
+		logAttrs = append(logAttrs, slog.Any("drain_error", navidrome.TransportErrorCategory(drainErr)))
+	}
+	h.logger.InfoContext(r.Context(), "media conversion finished", logAttrs...)
 }
 
 // conversionRetryAfterSeconds is the retry hint returned when the conversion
 // bound is reached. Conversions of the fixture-sized catalog finish quickly;
 // the hint stays deliberately small.
 const conversionRetryAfterSeconds = 2
+
+// conversionLifetime bounds one owned upstream conversion connection: the
+// track's playback length plus margin for startup and pauses, with a floor
+// for tracks the engine reports without a duration and a hard ceiling so no
+// connection can outlive every possible use.
+func conversionLifetime(trackDurationMs int) time.Duration {
+	const (
+		minLifetime = 5 * time.Minute
+		maxLifetime = 2 * time.Hour
+		margin      = 5 * time.Minute
+	)
+	lifetime := minLifetime
+	if trackDurationMs > 0 {
+		lifetime = time.Duration(trackDurationMs)*time.Millisecond + margin
+	}
+	if lifetime < minLifetime {
+		lifetime = minLifetime
+	}
+	if lifetime > maxLifetime {
+		lifetime = maxLifetime
+	}
+	return lifetime
+}
+
+// hopByHopHeaders never cross from the upstream response to the client; Go's
+// HTTP server manages their transport-level equivalents itself.
+var hopByHopHeaders = []string{
+	"Connection",
+	"Proxy-Connection",
+	"Keep-Alive",
+	"Proxy-Authenticate",
+	"Proxy-Authorization",
+	"Te",
+	"Trailer",
+	"Transfer-Encoding",
+	"Upgrade",
+}
+
+// relayStream writes a mapped upstream response to the client with
+// incremental flushing, mirroring the media proxy's streaming behavior. It
+// returns when the body is fully transferred, and with an error when the
+// listener disconnects mid-transfer.
+func relayStream(w http.ResponseWriter, resp *http.Response) error {
+	header := w.Header()
+	for name, values := range resp.Header {
+		skip := false
+		for _, hop := range hopByHopHeaders {
+			if strings.EqualFold(name, hop) {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+		for _, value := range values {
+			header.Add(name, value)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+
+	flusher, _ := w.(http.Flusher)
+	buf := make([]byte, 32*1024)
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return nil
+			}
+			return readErr
+		}
+	}
+}
 
 // resolveQuality validates the quality mode. An absent parameter means
 // Original, the device default. Unknown values fail with the same problem as

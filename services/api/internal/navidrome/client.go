@@ -779,6 +779,22 @@ func (c *Client) NewConvertedStreamRequest(ctx context.Context, username, trackI
 	return c.newRequest(ctx, "stream", query, username)
 }
 
+// DoStream executes a pre-built media stream request on the shared private
+// transport. Unlike metadata calls the response body belongs entirely to the
+// caller and the error comes back unsanitized, because the conversion path
+// must distinguish client cancellation from engine faults. Stream request
+// URLs carry no credential material, so a sanitized log category is still
+// available through TransportErrorCategory.
+func (c *Client) DoStream(req *http.Request) (*http.Response, error) {
+	return c.http.Do(req)
+}
+
+// TransportErrorCategory maps a stream transport failure to a safe category
+// for logs, dropping the request URL and any error detail text.
+func TransportErrorCategory(err error) error {
+	return sanitizeTransportError(err)
+}
+
 // PingHealth checks the engine's plain health endpoint. It reports service
 // reachability only and performs no authentication.
 func (c *Client) PingHealth(ctx context.Context) error {

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 
 // Test-only fixture credentials mirroring scripts/bootstrap.sh.
@@ -299,4 +299,52 @@ export async function expectAudioPlaying(page: Page): Promise<void> {
   if (after.currentTime <= before) {
     throw new Error(`audio time is not advancing (${before} -> ${after.currentTime})`);
   }
+}
+
+// Holds the single conversion slot from inside the compose network, where
+// real TCP backpressure applies: a host-side client cannot hold it through
+// Docker Desktop's forwarded port, which buffers whole responses. The caller
+// must run release() to remove the container deterministically.
+export async function holdConversionSlot(
+  request: APIRequestContext,
+  trackId: string,
+  maxSeconds = 30,
+): Promise<() => void> {
+  const cookie = await loginViaApi(request, ALICE);
+  const ps = execFileSync('docker', ['compose', '-f', repoRoot + 'compose.yml', 'ps', '-q', 'api'], {
+    stdio: 'pipe',
+  });
+  const containerID = ps.toString().trim();
+  if (containerID === '') throw new Error('api container is not running');
+  const networks = execFileSync(
+    'docker',
+    ['inspect', '-f', '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}', containerID],
+    { stdio: 'pipe' },
+  )
+    .toString()
+    .trim()
+    .split(' ');
+  const network = networks[0];
+  if (network == null || network === '') throw new Error('api container has no compose network');
+
+  const name = `tanzin-e2e-holder-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+  const child = spawn(
+    'docker',
+    [
+      'run', '--rm', '--name', name, '--network', network, 'curlimages/curl:8.17.0',
+      '--limit-rate', '10k', '--max-time', String(maxSeconds), '-sS', '-o', '/dev/null',
+      // loginViaApi already returns the full name=value cookie pair.
+      '-H', `Cookie: ${cookie}`,
+      `http://api:8080/api/v1/media/tracks/${trackId}?quality=datasaver`,
+    ],
+    { stdio: 'ignore' },
+  );
+  child.unref();
+  return () => {
+    try {
+      execFileSync('docker', ['rm', '-f', name], { stdio: 'pipe' });
+    } catch {
+      // Already gone (self-terminated at --max-time).
+    }
+  };
 }

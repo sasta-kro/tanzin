@@ -4,6 +4,7 @@ import {
   QUALITY_STORAGE_KEY,
   isQualityMode,
   loadQualityPreference,
+  readQualityPreference,
   saveQualityPreference,
 } from './quality';
 
@@ -28,6 +29,12 @@ describe('device quality preference', () => {
     expect(loadQualityPreference()).toBe('original');
     globalThis.localStorage?.setItem(QUALITY_STORAGE_KEY, JSON.stringify({ quality: 'standard' }));
     expect(loadQualityPreference()).toBe('original');
+  });
+
+  it('distinguishes an unset store from the default', () => {
+    expect(readQualityPreference()).toBeNull();
+    saveQualityPreference('standard');
+    expect(readQualityPreference()).toBe('standard');
   });
 
   it('validates unknown values', () => {

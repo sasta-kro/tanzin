@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	genapi "tanzin/api/gen/api"
+	"tanzin/api/internal/httpx"
 	"tanzin/api/internal/media"
 	"tanzin/api/internal/navidrome"
 	"tanzin/api/internal/ratelimit"
@@ -92,7 +95,7 @@ func playbackHandler(t *testing.T, stub *playbackStub) (*Handler, string) {
 		inviteLimiter: ratelimit.New(1000, time.Minute),
 		media:         newMediaProxy(stub.navClient, cfg, testLogger()),
 		artwork:       newArtworkProxy(stub.navClient, cfg, testLogger()),
-		conversions:   media.NewConversionLimiter(2),
+		conversions:   media.NewConversionLimiter(1),
 		logger:        testLogger(),
 	}
 	return h, token
@@ -171,8 +174,8 @@ func TestMediaInfoReportsDirectAndConverted(t *testing.T) {
 	if direct.SourceFormat != "mp3" || direct.SourceBitRateKbps == nil || *direct.SourceBitRateKbps != 128 {
 		t.Fatalf("source facts missing: %+v", direct)
 	}
-	if direct.ConversionsLimit != 2 {
-		t.Fatalf("expected the configured conversion limit, got %d", direct.ConversionsLimit)
+	if direct.ConversionsLimit != 1 {
+		t.Fatalf("expected the single configured conversion slot, got %d", direct.ConversionsLimit)
 	}
 
 	// A 320 kbps source above the Standard ceiling converts to MP3 128.
@@ -240,8 +243,8 @@ func TestMediaBusyOutcomeWhenCapacityReached(t *testing.T) {
 	stub := newPlaybackStub(t, "flac", 330)
 	h, token := playbackHandler(t, stub)
 
-	// Hold every conversion slot as another session would while streaming.
-	h.conversions.TryAcquire()
+	// Hold the single conversion slot as another session would while
+	// streaming a conversion.
 	h.conversions.TryAcquire()
 
 	rec := authedMediaRequest(t, h, token, "/api/v1/media/tracks/"+trackID("nd-t1")+"?quality=standard", "")
@@ -312,5 +315,99 @@ func TestGetTrackLyrics(t *testing.T) {
 	}
 	if lyrics.Lines[1].StartMs == nil || *lyrics.Lines[1].StartMs != 4500 {
 		t.Fatalf("unexpected second line: %+v", lyrics.Lines[1])
+	}
+}
+
+// The capacity slot covers the encoder's real lifetime: a listener who
+// disconnects mid-transfer must not free the slot until the owned upstream
+// output has been drained to its end.
+func TestConversionSlotCoversEncoderAfterClientDisconnect(t *testing.T) {
+	const chunkCount = 6
+	const chunkDelay = 90 * time.Millisecond
+	const chunkSize = 24 * 1024
+
+	var writeFinishedAt atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		chunk := make([]byte, chunkSize)
+		for index := 0; index < chunkCount; index++ {
+			_, _ = w.Write(chunk)
+			if flusher != nil {
+				flusher.Flush()
+			}
+			time.Sleep(chunkDelay)
+		}
+		writeFinishedAt.Store(time.Now().UnixNano())
+	}))
+	defer upstream.Close()
+
+	stub := &playbackStub{}
+	stub.suffix.Store("flac")
+	stub.bitRate.Store(330)
+	stub.server = upstream // the stream endpoint doubles as the engine answer
+	t.Cleanup(stub.server.Close)
+
+	nav, err := navidrome.NewClient(stub.server.URL, "Remote-User", "tanzin-api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub.navClient = nav
+	h, token := playbackHandler(t, stub)
+
+	mw := &httpx.Middleware{Logger: testLogger(), TrustedProxyCIDRs: []netip.Prefix{netip.MustParsePrefix("172.28.0.10/32")}}
+	route := mw.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		quality := genapi.Standard
+		h.GetTrackMedia(w, r, trackID("nd-t1"), genapi.GetTrackMediaParams{Quality: &quality})
+	}))
+	server := httptest.NewServer(route)
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Cookie", h.cfg.CookieName+"="+token)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("converted request failed: %v", err)
+	}
+	// Consume roughly one chunk, then abandon the stream mid-transfer.
+	buf := make([]byte, chunkSize)
+	received := 0
+	for received < chunkSize/2 {
+		n, rerr := resp.Body.Read(buf)
+		received += n
+		if rerr != nil {
+			break
+		}
+	}
+	cancel()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if received >= chunkCount*chunkSize {
+		t.Fatalf("expected an abandoned mid-transfer read, got %d bytes", received)
+	}
+
+	// The slot must free only after the upstream finished writing everything.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if h.conversions.Active() == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if active := h.conversions.Active(); active != 0 {
+		t.Fatalf("conversion slot never freed after disconnect, active=%d", active)
+	}
+	finished := writeFinishedAt.Load()
+	if finished == 0 {
+		t.Fatal("upstream never finished writing the conversion output")
+	}
+	if time.Now().UnixNano() < finished {
+		t.Fatal("slot freed before the upstream encoder finished its output")
 	}
 }

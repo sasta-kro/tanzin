@@ -22,13 +22,20 @@ function storage(): Storage | null {
 }
 
 export function loadQualityPreference(): QualityMode {
+  return readQualityPreference() ?? 'original';
+}
+
+// The stored device choice, or null when storage is unavailable or holds no
+// valid value. Session resets keep the in-memory choice when this returns
+// null, so an unavailable store never wipes a mode the listener just picked.
+export function readQualityPreference(): QualityMode | null {
   const store = storage();
-  if (store == null) return 'original';
+  if (store == null) return null;
   try {
     const raw = store.getItem(QUALITY_STORAGE_KEY);
-    return isQualityMode(raw) ? raw : 'original';
+    return isQualityMode(raw) ? raw : null;
   } catch {
-    return 'original';
+    return null;
   }
 }
 

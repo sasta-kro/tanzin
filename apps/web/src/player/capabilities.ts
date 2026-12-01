@@ -40,3 +40,12 @@ export function supportedSourceFormats(): string {
 export function resetCapabilityCache(): void {
   cached = null;
 }
+
+// The browser's own reduced-data request (Network Information API where
+// available). It suppresses preloading alongside the Data saver mode.
+export function browserReducedData(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const connection = (navigator as { connection?: { saveData?: boolean } }).connection;
+  return connection?.saveData === true;
+}
+

@@ -164,11 +164,26 @@ func verifyConvertedRangeBehavior(t *testing.T, target, acceptRanges string) {
 	cookie := session(t, userAlice, passAlice)
 	switch acceptRanges {
 	case "none":
-		// Cold live conversion: no range support by design.
+		// Cold live conversion at response time: no range support by design.
+		// The engine tees the encode into its cache independently of client
+		// reads, so the follow-up range request may still find the stream
+		// cold (200) or the freshly completed cached output (206); both are
+		// documented outcomes and the tail assert pins the cached state.
 		resp, body := authedRequest(t, http.MethodGet, "/api/v1/media/tracks/"+target, cookie, map[string]string{"Range": "bytes=0-99"})
-		expectStatus(t, resp, http.StatusOK, "cold converted range attempt", body)
-		if got := resp.Header.Get("Accept-Ranges"); got != "none" {
-			t.Fatalf("cold converted stream must not advertise ranges, got %q", got)
+		switch resp.StatusCode {
+		case http.StatusOK:
+			if got := resp.Header.Get("Accept-Ranges"); got != "none" {
+				t.Fatalf("cold converted stream must not advertise ranges, got %q", got)
+			}
+		case http.StatusPartialContent:
+			if !strings.HasPrefix(resp.Header.Get("Content-Range"), "bytes 0-99/") {
+				t.Fatalf("cached converted range must carry Content-Range, got %q", resp.Header.Get("Content-Range"))
+			}
+			if len(body) != 100 {
+				t.Fatalf("expected 100 bytes from the cached conversion, got %d", len(body))
+			}
+		default:
+			t.Fatalf("unexpected range attempt status %d on a cold converted stream", resp.StatusCode)
 		}
 	case "bytes":
 		// Already cached: ranges are honored immediately.
@@ -223,8 +238,8 @@ func TestTrackMediaInfo(t *testing.T) {
 	if info.SourceFormat != "flac" || info.SourceBitRateKbps == nil || *info.SourceBitRateKbps != 330 {
 		t.Fatalf("source facts missing: %+v", info)
 	}
-	if info.ConversionsLimit != 2 {
-		t.Fatalf("expected the conservative conversion bound, got %d", info.ConversionsLimit)
+	if info.ConversionsLimit != 1 {
+		t.Fatalf("expected the single conservative conversion slot, got %d", info.ConversionsLimit)
 	}
 
 	// FLAC under Original with a FLAC-capable client: direct source bytes.
@@ -267,16 +282,57 @@ func TestTrackMediaInfo(t *testing.T) {
 // the Compose network, where real TCP backpressure applies. Host-side
 // clients cannot hold a slot: Docker Desktop's forwarded port buffers whole
 // responses, so the handler always finishes fast from the host.
-func holdConversionInNetwork(t *testing.T, cookie *http.Cookie, target string, maxSeconds int) {
+func holdConversionInNetwork(t *testing.T, cookie *http.Cookie, target string, maxSeconds float64) {
 	t.Helper()
 	network := composeNetwork(t)
 	command := exec.Command("docker", "run", "--rm", "--network", network, curlImage,
-		"--limit-rate", "20k", "--max-time", strconv.Itoa(maxSeconds), "-sS", "-o", "/dev/null",
+		"--limit-rate", "20k", "--max-time", strconv.FormatFloat(maxSeconds, 'f', -1, 64), "-sS", "-o", "/dev/null",
 		"-H", "Cookie: "+cookie.Name+"="+cookie.Value,
 		"http://api:8080/api/v1/media/tracks/"+target)
 	if err := command.Start(); err != nil {
 		t.Fatalf("starting in-network holder: %v", err)
 	}
+}
+
+// clearTranscodeCache empties the engine's conversion cache so the next
+// conversions are genuinely cold. The cache holds derived output only, never
+// listener data.
+func clearTranscodeCache(t *testing.T) {
+	t.Helper()
+	composeFile := filepath.Join("..", "..", "compose.yml")
+	command := exec.Command("docker", "compose", "-f", composeFile, "exec", "-T", "navidrome",
+		"sh", "-c", "rm -rf /data/cache/transcoding/*")
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("clearing transcode cache: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+}
+
+// navidromeLogLines returns recent engine log lines for evidence checks.
+func navidromeLogLines(t *testing.T, since string) string {
+	t.Helper()
+	composeFile := filepath.Join("..", "..", "compose.yml")
+	ps := exec.Command("docker", "compose", "-f", composeFile, "ps", "-q", "navidrome")
+	out, err := ps.Output()
+	if err != nil {
+		t.Fatalf("resolving navidrome container: %v", err)
+	}
+	containerID := strings.TrimSpace(string(out))
+	logs := exec.Command("docker", "logs", "--since", since, containerID)
+	logOut, err := logs.CombinedOutput()
+	if err != nil {
+		t.Fatalf("reading navidrome logs: %v", err)
+	}
+	return string(logOut)
+}
+
+func trackIDFor(t *testing.T, cookie *http.Cookie, query, title string) string {
+	t.Helper()
+	track := findTrack(t, cookie, query, title)
+	id, _ := track["id"].(string)
+	if id == "" {
+		t.Fatalf("track %q not found", title)
+	}
+	return id
 }
 
 // composeNetwork resolves the compose edge network from the running API
@@ -312,11 +368,10 @@ func TestConversionCapacityBusyAndRelease(t *testing.T) {
 	cookie := session(t, userAlice, passAlice)
 	flacID := flacTrackID(t)
 
-	// Two throttled in-network converted streams hold both slots past the
-	// probe window even on a fast machine.
+	// One throttled in-network converted stream holds the single slot past
+	// the probe window even on a fast machine.
 	holdConversionInNetwork(t, cookie, flacID+"?quality=standard", 4)
-	holdConversionInNetwork(t, cookie, flacID+"?quality=original&accept=mp3", 4)
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(1200 * time.Millisecond)
 
 	// A third converted request is busy and carries a retry hint.
 	resp, body := streamQuality(t, cookie, flacID+"?quality=datasaver", nil)
@@ -341,9 +396,9 @@ func TestConversionCapacityBusyAndRelease(t *testing.T) {
 		t.Fatal("direct delivery must stay intact while conversions are busy")
 	}
 
-	// The holders end with the test (cleanup stops the trickle reads); a
-	// short in-test wait lets their slots free while the retry runs.
-	deadline := time.Now().Add(8 * time.Second)
+	// The holder ends with its own --max-time; the drain finishes soon after
+	// and the retry poll waits for the freed slot.
+	deadline := time.Now().Add(12 * time.Second)
 	for {
 		resp, body = streamQuality(t, cookie, flacID+"?quality=datasaver", nil)
 		if resp.StatusCode == http.StatusOK {
@@ -442,4 +497,85 @@ func TestTrackLyrics(t *testing.T) {
 	expectStatus(t, resp, http.StatusNotFound, "unknown track lyrics", body)
 	resp, body = doRequest(t, http.MethodGet, "/api/v1/tracks/"+tideglassID+"/lyrics", nil, nil)
 	expectStatus(t, resp, http.StatusUnauthorized, "unauthenticated lyrics", body)
+}
+
+// The conversion slot covers the encoder's real lifetime across a client
+// disconnect: a cold encode abandoned mid-flight keeps the slot busy for a
+// different cold request until the owned upstream drain reaches the
+// encoder's end, and the engine evidence shows the abandoned conversion
+// finished into the cache. Cache state makes or breaks the cold evidence, so
+// the transcode cache starts cleared for this test only.
+func TestConversionBoundSurvivesDisconnect(t *testing.T) {
+	cookie := session(t, userAlice, passAlice)
+	woolID := flacTrackID(t)
+	ballastID := trackIDFor(t, cookie, "Ballast", "Ballast Hymn")
+
+	clearTranscodeCache(t)
+
+	// One actual cold encode, abandoned mid-flight by its only listener.
+	holdConversionInNetwork(t, cookie, woolID+"?quality=standard", 0.5)
+	time.Sleep(650 * time.Millisecond)
+
+	// Promptly after the disconnect the encoder is still running under the
+	// slot: a different cold conversion is busy.
+	busySeen := false
+	var busyResp *http.Response
+	var busyBody []byte
+	for attempt := 0; attempt < 4; attempt++ {
+		busyResp, busyBody = streamQuality(t, cookie, ballastID+"?quality=datasaver", nil)
+		if busyResp.StatusCode == http.StatusTooManyRequests {
+			busySeen = true
+			break
+		}
+		time.Sleep(120 * time.Millisecond)
+	}
+	if !busySeen {
+		t.Fatalf("expected a busy outcome while the abandoned encode drains, got %d (%s)",
+			busyResp.StatusCode, truncate(string(busyBody)))
+	}
+	problem := readProblem(t, busyResp)
+	if problem.Detail == "" {
+		t.Fatalf("busy outcome must explain itself: %+v", problem)
+	}
+	if retry := busyResp.Header.Get("Retry-After"); retry == "" {
+		t.Fatal("busy outcome must carry Retry-After")
+	}
+
+	// The drain reaches the encoder's end and the slot frees: the different
+	// cold request then succeeds.
+	deadline := time.Now().Add(15 * time.Second)
+	var released *http.Response
+	var releasedBody []byte
+	for {
+		released, releasedBody = streamQuality(t, cookie, ballastID+"?quality=datasaver", nil)
+		if released.StatusCode == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("conversion capacity never freed after the drain, last status %d (%s)",
+				released.StatusCode, truncate(string(releasedBody)))
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	// 18s at the 64 kbps profile: a gross bound around 144 KB.
+	if len(releasedBody) < 100_000 || len(releasedBody) > 200_000 {
+		t.Fatalf("released conversion size %d does not match the 64 kbps profile", len(releasedBody))
+	}
+
+	// Engine evidence: the abandoned cold encode completed into the cache.
+	// The re-request must be served from cache (definitive Content-Length
+	// and a cached=true engine log line for the same track).
+	served, servedBody := streamQuality(t, cookie, woolID+"?quality=standard", nil)
+	expectStatus(t, served, http.StatusOK, "abandoned conversion re-serve", servedBody)
+	if served.ContentLength != 2882448 {
+		t.Fatalf("expected the completed cached conversion length, got %d", served.ContentLength)
+	}
+	logs := navidromeLogLines(t, "3m")
+	if !strings.Contains(logs, `title="Wool and Neon"`) || !strings.Contains(logs, "cached=true") {
+		t.Fatalf("expected engine evidence of the completed cold encode, got logs: %s", truncate(logs))
+	}
+	// Both the cold start and the cached re-serve must appear for the track.
+	if !strings.Contains(logs, "cached=false") {
+		t.Fatal("expected engine evidence of the original cold encode")
+	}
 }
