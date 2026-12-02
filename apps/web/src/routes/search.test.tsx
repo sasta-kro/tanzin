@@ -218,6 +218,17 @@ describe('search page', () => {
     expect(catalogFetches.count).toBe(1);
   });
 
+  it('takes the field value from a new URL and cancels an older draft', async () => {
+    const container = await renderPage('evening');
+    await type(container, 'abandoned draft');
+    await switchProps(0, 'evening drive', 'playlists');
+    const field = container.querySelector<HTMLInputElement>('[data-testid="search-input"]');
+    expect(field?.value).toBe('evening drive');
+    expect(getRecentSearches('ac-1')).toEqual(['evening drive', 'evening']);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 320)));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('renders a single type view with rows or its empty state', async () => {
     const container = await renderPage('evening', 'tracks');
     expect(container.querySelectorAll('[data-testid="track-row"]').length).toBe(2);

@@ -64,14 +64,16 @@ describe('recent committed searches', () => {
 
   it('replaces the newest entry when the commit extends it, so typing steps stay one entry', () => {
     clearRecentSearches();
-    commitAll('ac-1', ['just', 'justin', 'justin bieber']);
+    commitRecentSearch('ac-1', 'just');
+    commitRecentSearch('ac-1', 'justin', 'just');
+    commitRecentSearch('ac-1', 'justin bieber', 'justin');
     expect(getRecentSearches('ac-1')).toEqual(['justin bieber']);
   });
 
   it('keeps distinct queries as separate entries even when one is a prefix', () => {
     clearRecentSearches();
-    commitAll('ac-1', ['justin bieber', 'just']);
-    expect(getRecentSearches('ac-1')).toEqual(['just', 'justin bieber']);
+    commitAll('ac-1', ['just', 'justin bieber']);
+    expect(getRecentSearches('ac-1')).toEqual(['justin bieber', 'just']);
   });
 
   it('bounds the list and drops the oldest entries first', () => {

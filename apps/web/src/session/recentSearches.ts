@@ -10,8 +10,7 @@ const MAX_RECENT_SEARCHES = 8;
 
 const recentByAccount = new Map<string, string[]>();
 const listeners = new Set<() => void>();
-const snapshotCache = new Map<string, { version: number; entries: string[] }>();
-let version = 0;
+const EMPTY: string[] = [];
 
 // The same folding the playlist name matcher uses, so "Justin" and
 // "justin" stay one entry and the URL keeps the latest committed spelling.
@@ -20,7 +19,6 @@ export function foldRecentQuery(query: string): string {
 }
 
 function emit(): void {
-  version += 1;
   for (const listener of listeners) listener();
 }
 
@@ -31,17 +29,9 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-// The snapshot per account is cached until the next change, so repeated
-// reads between commits return the same array identity.
 export function getRecentSearches(accountId: string): string[] {
-  const cached = snapshotCache.get(accountId);
-  if (cached != null && cached.version === version) return cached.entries;
-  const entries = [...(recentByAccount.get(accountId) ?? [])];
-  snapshotCache.set(accountId, { version, entries });
-  return entries;
+  return recentByAccount.get(accountId) ?? EMPTY;
 }
-
-const EMPTY: string[] = [];
 
 export function useRecentSearches(accountId: string | null): string[] {
   return useSyncExternalStore(subscribe, () => (accountId != null ? getRecentSearches(accountId) : EMPTY));
@@ -49,20 +39,18 @@ export function useRecentSearches(accountId: string | null): string[] {
 
 // Records one committed search (a query that reached the URL, not a
 // keystroke). Duplicate folded queries move to the front with the newest
-// spelling. A query that extends the current newest entry is the same
-// typing run committed in debounce steps, so it replaces that entry
-// instead of stacking keystroke fragments.
-export function commitRecentSearch(accountId: string, query: string): void {
+// spelling. The search field identifies interim queries to replace while
+// editing, so independently committed searches can share a prefix.
+export function commitRecentSearch(accountId: string, query: string, replaceQuery?: string): void {
   const trimmed = query.trim();
   const folded = foldRecentQuery(trimmed);
   if (folded.length === 0) return;
   const previous = recentByAccount.get(accountId) ?? [];
-  const top = previous[0];
-  const extendsTop = top != null && foldRecentQuery(top) !== folded && folded.startsWith(foldRecentQuery(top));
-  const withoutMatch = previous.filter((entry) => foldRecentQuery(entry) !== folded);
-  const next = extendsTop && withoutMatch.length > 0
-    ? [trimmed, ...withoutMatch.slice(1)]
-    : [trimmed, ...withoutMatch];
+  const replaced = replaceQuery == null ? null : foldRecentQuery(replaceQuery);
+  const next = [trimmed, ...previous.filter((entry) => {
+    const key = foldRecentQuery(entry);
+    return key !== folded && key !== replaced;
+  })];
   recentByAccount.set(accountId, next.slice(0, MAX_RECENT_SEARCHES));
   emit();
 }

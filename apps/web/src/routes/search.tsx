@@ -11,6 +11,7 @@ import { CloseIcon, HistoryIcon, SearchIcon } from '../components/icons';
 import {
   clearRecentSearches,
   commitRecentSearch,
+  foldRecentQuery,
   removeRecentSearch,
   useRecentSearches,
 } from '../session/recentSearches';
@@ -49,17 +50,38 @@ export function SearchPage({
   const navigate = useNavigate();
   const identity = useQuery(meQuery());
   const accountId = identity.data?.id ?? null;
-  const [text, setText] = useState(initialQuery);
-  const timerRef = useRef<number | null>(null);
+  const [draft, setDraft] = useState<{ baseQuery: string; text: string } | null>(null);
+  const draftText = draft?.baseQuery === initialQuery ? draft.text : null;
+  const text = draftText ?? initialQuery;
+  const typingCommit = useRef<{
+    accountId: string;
+    query: string;
+    replaceQuery?: string;
+  } | null>(null);
+  const query = initialQuery.trim();
+
+  useEffect(() => {
+    setDraft(null);
+  }, [initialQuery]);
+
+  const registerTypedQuery = (next: string) => {
+    const previous = typingCommit.current;
+    const extendsQuery = previous?.accountId === accountId
+      && previous.query === query
+      && foldRecentQuery(next).startsWith(foldRecentQuery(query));
+    typingCommit.current = accountId != null && next.length > 0
+      ? { accountId, query: next, replaceQuery: extendsQuery ? query : undefined }
+      : null;
+  };
 
   // Debounced URL sync keeps results linkable without a request per keypress.
   // The active filter rides along so typing never drops it; clearing the
   // field drops both and returns to the recent-searches view.
   useEffect(() => {
-    if (text === initialQuery) return;
-    if (timerRef.current != null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      const trimmed = text.trim();
+    if (draftText == null || draftText.trim() === query) return;
+    const timer = window.setTimeout(() => {
+      const trimmed = draftText.trim();
+      registerTypedQuery(trimmed);
       void navigate({
         to: '/search',
         search:
@@ -69,19 +91,18 @@ export function SearchPage({
         replace: true,
       });
     }, DEBOUNCE_MS);
-    return () => {
-      if (timerRef.current != null) window.clearTimeout(timerRef.current);
-    };
-  }, [text, initialQuery, initialType, navigate]);
-
-  const query = initialQuery.trim();
+    return () => window.clearTimeout(timer);
+  }, [draftText, query, initialType, navigate, accountId]);
 
   // A committed search is a query that reached the URL, so the debounce has
   // already coalesced the keystrokes. Typing alone never feeds the recent
   // list, and a commit without a bound account is dropped.
   useEffect(() => {
+    const pending = typingCommit.current;
+    const fromField = pending?.accountId === accountId && pending.query === query;
+    if (!fromField) typingCommit.current = null;
     if (accountId == null || query.length === 0) return;
-    commitRecentSearch(accountId, query);
+    commitRecentSearch(accountId, query, fromField ? pending.replaceQuery : undefined);
   }, [accountId, query]);
 
   const activeFilter: SearchTypeFilter | 'all' = initialType ?? 'all';
@@ -89,17 +110,20 @@ export function SearchPage({
   // Filter switches are URL navigation, not new reads: both sources stay
   // cached under their own keys, so the request count never changes.
   const setFilter = (filter: SearchTypeFilter | null) => {
+    const next = text.trim();
+    if (next !== query) registerTypedQuery(next);
     void navigate({
       to: '/search',
       search: {
-        ...(query.length > 0 ? { q: query } : {}),
+        ...(next.length > 0 ? { q: next } : {}),
         ...(filter != null ? { type: filter } : {}),
       },
     });
   };
 
   const runRecentSearch = (recent: string) => {
-    setText(recent);
+    typingCommit.current = null;
+    setDraft(null);
     void navigate({ to: '/search', search: { q: recent } });
   };
 
@@ -221,7 +245,14 @@ export function SearchPage({
           aria-label={t('search.label')}
           autoFocus
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (next.trim().length === 0) typingCommit.current = null;
+            setDraft({ baseQuery: initialQuery, text: next });
+          }}
+          onBlur={() => {
+            typingCommit.current = null;
+          }}
         />
       </div>
 
