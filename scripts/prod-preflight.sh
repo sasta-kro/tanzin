@@ -48,14 +48,21 @@ skip() {
     echo "SKIP: $1"
 }
 
-# file_mode prints a file or directory mode as an octal string on both BSD
-# and GNU stat. Caller must handle absence.
+# GNU stat interprets -f as a filesystem report and can print to stdout
+# before returning an error. Select the syntax before inspecting any paths.
+STAT_FORMAT_OPTION=-c
+STAT_MODE_FORMAT='%a'
+if ! stat -c '%a' / >/dev/null 2>&1; then
+    STAT_FORMAT_OPTION=-f
+    STAT_MODE_FORMAT='%Lp'
+fi
+
 file_mode() {
-    stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"
+    stat "$STAT_FORMAT_OPTION" "$STAT_MODE_FORMAT" "$1"
 }
 
 file_owner() {
-    stat -f '%u' "$1" 2>/dev/null || stat -c '%u' "$1"
+    stat "$STAT_FORMAT_OPTION" '%u' "$1"
 }
 
 required_dir() {
