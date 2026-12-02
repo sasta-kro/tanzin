@@ -168,7 +168,7 @@ export function PlaylistListRow({
         <span className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-paper-faint">
           <span>{t('playlist.tracks', { count: playlist.trackCount })}</span>
           {updated.length > 0 ? <span>{t('libraryPage.lastUpdated', { datetime: updated })}</span> : null}
-          {tags.length > 0 ? <span>{tags.join(', ')}</span> : null}
+          {tags.length > 0 ? <span className="max-w-full [overflow-wrap:anywhere]">{tags.join(', ')}</span> : null}
         </span>
       </span>
     </Link>
