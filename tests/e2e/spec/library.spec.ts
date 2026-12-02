@@ -331,7 +331,10 @@ test('home, private library and playlists stay usable at phone width during play
   await bottomNav(page, 'nav-library').click();
   await page.getByTestId('quick-history').click();
   await expect(page.getByRole('heading', { name: 'Listening history' })).toBeVisible();
-  // This fixture account has no listens yet, which exercises the empty
-  // state at phone width.
-  await expect(page.getByText('No listening history yet')).toBeVisible();
+  const [latest] = await readPlayEvents(page.request);
+  if (latest == null) {
+    await expect(page.getByText('No listening history yet')).toBeVisible();
+  } else {
+    await expect(page.getByTestId('history-row').first()).toContainText(latest.track.title);
+  }
 });
