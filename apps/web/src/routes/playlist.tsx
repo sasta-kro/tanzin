@@ -497,7 +497,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
         <div className="cover h-44 w-44 shrink-0" data-testid="playlist-hero-artwork">
           <PlaylistHeroArtwork tracks={playlist.tracks} name={playlist.name} />
         </div>
-        <div className="min-w-0 flex-1 text-center sm:text-left">
+        <div className="min-w-0 max-w-full flex-1 text-center sm:text-left">
 
           {editingName ? (
             <div className="mt-1 flex max-w-md gap-2" data-testid="playlist-rename-form">

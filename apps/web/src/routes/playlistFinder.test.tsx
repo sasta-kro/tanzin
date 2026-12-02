@@ -300,4 +300,3 @@ describe('playlist track finder', () => {
     expect(rows(container)).toHaveLength(1);
   });
 });
-

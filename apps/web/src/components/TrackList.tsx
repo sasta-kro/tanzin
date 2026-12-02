@@ -43,7 +43,8 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
   const currentTrackIdLoaded = current?.track.id;
 
   const metas = tracks.map(trackFromApi);
-  const playbackMetas = origin != null ? origin.tracks.map(trackFromApi) : metas;
+  const playbackMetas = origin != null && origin.tracks !== tracks ? origin.tracks.map(trackFromApi) : metas;
+  const wrapActions = rowActions != null;
 
   return (
     <div role="list" aria-label={context?.label ?? t('tracks.region')} className="divide-y divide-white/5">
@@ -54,10 +55,10 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
         return (
           <div
             role="listitem"
-            key={`${track.id}-${index}`}
+            key={`${track.id}-${position}`}
             data-testid="track-row"
             data-track-id={track.id}
-            className={`row-hover group flex items-center gap-3 rounded-lg px-2 py-2 ${isCurrent ? 'text-brass-300' : ''}`}
+            className={`row-hover group flex items-center gap-3 rounded-lg px-2 py-2 ${wrapActions ? 'max-sm:flex-wrap max-sm:gap-y-0' : ''} ${isCurrent ? 'text-brass-300' : ''}`}
           >
             {showIndex ? (
               <span className="timecode w-6 text-right" aria-hidden>
@@ -116,7 +117,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
                 </Link>
               </div>
             ) : null}
-            <div className="flex items-center gap-1">
+            <div className={`flex items-center gap-1 ${wrapActions ? 'max-sm:order-last max-sm:basis-full max-sm:justify-end' : ''}`}>
               <TrackLikeButton track={track} />
               <Tooltip label={t('tracks.playNextTitle')}>
                 <button
