@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
@@ -6,6 +6,7 @@ import { playlistDetailQuery, playlistListQuery, searchQuery } from '../api/quer
 import { player } from '../player/controller';
 import { trackFromApi } from '../player/queue';
 import {
+  matchPlaylistTracks,
   usePlaylistEdits,
   usePlaylistOrganization,
   type PlaylistEditOutcome,
@@ -21,6 +22,7 @@ import { EmptyState, ErrorState, SectionHeader, SkeletonRows } from '../componen
 import {
   ChevronDownIcon,
   ChevronUpIcon,
+  CloseIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
@@ -352,6 +354,14 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
   const [showOrganize, setShowOrganize] = useState(false);
   const [lastFailure, setLastFailure] = useState<{ ok: false; conflict: boolean; message: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [finderText, setFinderText] = useState('');
+  const finderInputRef = useRef<HTMLInputElement>(null);
+
+  // The finder reads only the playlist it was opened on; navigating to
+  // another playlist starts from the unfiltered list again.
+  useEffect(() => {
+    setFinderText('');
+  }, [playlistId]);
 
   const applyEdit = (outcome: PlaylistEditOutcome) => {
     if (outcome.ok) {
@@ -466,6 +476,20 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
   const parentName = playlist.parentId != null
     ? (list.data ?? []).find((entry) => entry.id === playlist.parentId)?.name
     : undefined;
+
+  // The finder filters the loaded entries only. Matches keep their
+  // original positions, so playback and positional edits keep addressing
+  // the full list while only the matching rows render.
+  const matches = matchPlaylistTracks(playlist.tracks, finderText);
+  const filtering = matches != null;
+  const visibleTracks = matches != null ? matches.map((entry) => entry.track) : playlist.tracks;
+  const positions = filtering
+    ? matches.map((entry) => entry.position)
+    : playlist.tracks.map((_, index) => index);
+  const clearFinder = () => {
+    setFinderText('');
+    finderInputRef.current?.focus();
+  };
 
   return (
     <div className="space-y-8">
@@ -623,15 +647,52 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
           title={t('playlist.tracks')}
           id="playlist-tracks-heading"
           action={
-            <button
-              type="button"
-              className="btn btn-ghost px-3 py-1 text-xs"
-              data-testid="playlist-toggle-add"
-              disabled={busy}
-              onClick={() => setShowAdd((value) => !value)}
+            <div
+              className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:flex-none"
+              data-testid="playlist-track-finder"
             >
-              {showAdd ? t('common.close') : t('playlist.addTracks')}
-            </button>
+              <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-paper-faint">
+                  <SearchIcon size={14} />
+                </span>
+                <input
+                  ref={finderInputRef}
+                  id="playlist-track-finder-input"
+                  className="field-input with-leading-icon"
+                  type="text"
+                  autoComplete="off"
+                  data-testid="playlist-track-finder-input"
+                  placeholder={t('playlist.finderPlaceholder')}
+                  aria-label={t('playlist.finderLabel')}
+                  value={finderText}
+                  onChange={(event) => setFinderText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === 'Escape') clearFinder();
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                className="icon-btn shrink-0"
+                data-testid="playlist-track-finder-clear"
+                aria-label={t('playlist.finderClear')}
+                title={t('playlist.finderClear')}
+                disabled={finderText.length === 0}
+                onClick={clearFinder}
+              >
+                <CloseIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost shrink-0 px-3 py-1 text-xs"
+                data-testid="playlist-toggle-add"
+                disabled={busy}
+                onClick={() => setShowAdd((value) => !value)}
+              >
+                {showAdd ? t('common.close') : t('playlist.addTracks')}
+              </button>
+            </div>
           }
         />
         {showAdd ? <div className="mb-4"><AddTracksPanel onAdd={addTrack} disabled={busy} /></div> : null}
@@ -641,45 +702,74 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
             hint={t('playlist.emptyHint')}
           />
         ) : (
-          <TrackList
-            tracks={playlist.tracks}
-            context={{ label: playlist.name }}
-            showAlbumColumn
-            rowActions={(track, index) => (
-              <>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  data-testid="playlist-move-up"
-                  aria-label={t('playlist.moveUp', { title: track.title })}
-                  disabled={busy}
-                  onClick={() => moveEntryTo(index, 'up')}
-                >
-                  <ChevronUpIcon size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  data-testid="playlist-move-down"
-                  aria-label={t('playlist.moveDown', { title: track.title })}
-                  disabled={busy}
-                  onClick={() => moveEntryTo(index, 'down')}
-                >
-                  <ChevronDownIcon size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn text-clay-400"
-                  data-testid="playlist-remove"
-                  aria-label={t('playlist.remove', { title: track.title })}
-                  disabled={busy}
-                  onClick={() => removeEntryAt(index)}
-                >
-                  <RemoveIcon size={14} />
-                </button>
-              </>
+          <>
+            {filtering ? (
+              <div className="mb-3 space-y-1" role="status" data-testid="playlist-track-finder-status">
+                <p className="text-xs text-paper-dim">
+                  {t('playlist.finderShowing', {
+                    count: visibleTracks.length,
+                    total: playlist.tracks.length,
+                  })}
+                </p>
+                <p className="text-xs text-paper-faint">{t('playlist.finderReorderHint')}</p>
+              </div>
+            ) : null}
+            {filtering && visibleTracks.length === 0 ? (
+              <div
+                className="panel flex flex-col items-center gap-1 px-6 py-8 text-center"
+                role="status"
+                data-testid="playlist-track-finder-empty"
+              >
+                <p className="text-sm text-paper-dim">{t('playlist.finderNoMatches', { query: finderText.trim() })}</p>
+                <p className="max-w-sm text-xs text-paper-faint">{t('playlist.finderNoMatchesHint')}</p>
+              </div>
+            ) : (
+              <TrackList
+                tracks={visibleTracks}
+                origin={{ tracks: playlist.tracks, positions }}
+                context={{ label: playlist.name }}
+                showAlbumColumn
+                rowActions={(track, position) => (
+                  <>
+                    {filtering ? null : (
+                      <>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          data-testid="playlist-move-up"
+                          aria-label={t('playlist.moveUp', { title: track.title })}
+                          disabled={busy}
+                          onClick={() => moveEntryTo(position, 'up')}
+                        >
+                          <ChevronUpIcon size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          data-testid="playlist-move-down"
+                          aria-label={t('playlist.moveDown', { title: track.title })}
+                          disabled={busy}
+                          onClick={() => moveEntryTo(position, 'down')}
+                        >
+                          <ChevronDownIcon size={14} />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn text-clay-400"
+                      data-testid="playlist-remove"
+                      aria-label={t('playlist.remove', { title: track.title })}
+                      disabled={busy}
+                      onClick={() => removeEntryAt(position)}
+                    >
+                      <RemoveIcon size={14} />
+                    </button>
+                  </>
+                )}
+              />
             )}
-          />
+          </>
         )}
       </section>
 

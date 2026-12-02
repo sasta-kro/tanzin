@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
+import type { Track } from '../api/client/types.gen';
 import {
   createPlaylist,
   deletePlaylist,
@@ -132,6 +133,40 @@ export function usePlaylistEdits(playlistId: string) {
   });
 
   return { rename, setTracks, remove, queryClient };
+}
+
+// Local track search inside one loaded playlist ----------------------------
+
+// Search folding shared by the query and the searched text: compatibility
+// decomposition folds visually equivalent forms (ligatures, fullwidth
+// letters), stripping combining marks folds accents, lowercasing folds
+// case. "Cafe" therefore matches "Café" and "ﬁne" matches "fine".
+export function foldSearchText(text: string): string {
+  return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
+export interface PlaylistTrackMatch {
+  track: Track;
+  // Zero-based position inside the loaded playlist. Callers keep the row's
+  // positional identity through the filter, so playback and edits still
+  // address the original occurrence.
+  position: number;
+}
+
+// Matches loaded entries whose title, artist or album carries the query as
+// a folded substring, keeping playlist order and every repeated occurrence
+// as its own match. Fields stay separated so a query cannot span them. A
+// query that folds to nothing (blank or whitespace-only) answers null so
+// the caller keeps the unfiltered list.
+export function matchPlaylistTracks(tracks: Track[], query: string): PlaylistTrackMatch[] | null {
+  const needle = foldSearchText(query.trim());
+  if (needle.length === 0) return null;
+  const matches: PlaylistTrackMatch[] = [];
+  tracks.forEach((track, position) => {
+    const haystack = foldSearchText(`${track.title}\n${track.artist}\n${track.album}`);
+    if (haystack.includes(needle)) matches.push({ track, position });
+  });
+  return matches;
 }
 
 // Organization edits carry no engine revision: they never touch engine

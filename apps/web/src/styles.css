@@ -310,6 +310,13 @@ body {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent);
 }
 
+/* Search inputs with a leading icon: the icon width lives in the padding
+ * and is declared beside .field-input at its cascade strength, because the
+ * cascade-layer utilities cannot override this unlayered face. */
+.field-input.with-leading-icon {
+  padding-left: 2.4rem;
+}
+
 /* Seek and volume rails. The fill percentage is a local style variable set
  * from playback state, applied through the CSSOM so CSP stays strict. */
 input[type="range"].rail {

@@ -22,6 +22,12 @@ interface TrackListProps {
   showIndex?: boolean;
   // Extra controls rendered at the end of each row, before the duration.
   rowActions?: (track: Track, index: number) => ReactNode;
+  // When the rendered rows filter a larger playable collection, origin
+  // carries that collection and each rendered row's position inside it:
+  // row Play starts the full collection at the row's own occurrence, the
+  // position column shows that original position, and rowActions receive
+  // it so positional edits address the correct occurrence.
+  origin?: { tracks: Track[]; positions: number[] };
 }
 
 // Shared track row. The title navigates to the song page while the row
@@ -29,7 +35,7 @@ interface TrackListProps {
 // a song page never disturbs playback. Below the md breakpoint the queue
 // and playlist actions collapse behind the compact row menu so narrow rows
 // keep a readable title; every earlier behavior stays reachable.
-export function TrackList({ tracks, context, showAlbumColumn = false, showIndex = true, rowActions }: TrackListProps) {
+export function TrackList({ tracks, context, showAlbumColumn = false, showIndex = true, rowActions, origin }: TrackListProps) {
   const { t } = useTranslation();
   const currentUid = playerStore((state) => state.queue.currentUid);
   const entries = playerStore((state) => state.queue.entries);
@@ -37,11 +43,13 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
   const currentTrackIdLoaded = current?.track.id;
 
   const metas = tracks.map(trackFromApi);
+  const playbackMetas = origin != null ? origin.tracks.map(trackFromApi) : metas;
 
   return (
     <div role="list" aria-label={context?.label ?? t('tracks.region')} className="divide-y divide-white/5">
       {tracks.map((track, index) => {
         const meta = metas[index];
+        const position = origin?.positions[index] ?? index;
         const isCurrent = currentTrackIdLoaded === track.id;
         return (
           <div
@@ -53,7 +61,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
           >
             {showIndex ? (
               <span className="timecode w-6 text-right" aria-hidden>
-                {isCurrent ? <PlayingIndicator /> : track.trackNumber ?? index + 1}
+                {isCurrent ? <PlayingIndicator /> : origin != null ? position + 1 : track.trackNumber ?? index + 1}
               </span>
             ) : null}
             <Tooltip label={t('tracks.playTrack', { title: track.title })}>
@@ -63,7 +71,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
                 aria-label={t('tracks.playTrack', { title: track.title })}
                 onClick={() => {
                   if (context != null) {
-                    player.playTrackList(metas, index);
+                    player.playTrackList(playbackMetas, position);
                   } else {
                     player.playTrackList([meta], 0);
                   }
@@ -132,7 +140,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
               </Tooltip>
               <TrackAddToPlaylistButton track={track} className="md-only" />
               <TrackRowMenu track={track} meta={meta} />
-              {rowActions?.(track, index)}
+              {rowActions?.(track, position)}
             </div>
             <span className="timecode w-12 text-right">{formatMs(track.durationMs)}</span>
           </div>
