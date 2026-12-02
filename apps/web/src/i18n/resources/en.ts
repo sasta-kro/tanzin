@@ -201,6 +201,13 @@ export const en = {
     matchingTracks: 'Matching tracks',
     matchingAlbums: 'Matching albums',
     matchingArtists: 'Matching artists',
+    filterAll: 'All',
+    filterLabel: 'Result type',
+    playlists: 'Playlists',
+    matchingPlaylists: 'Matching playlists',
+    recentSearches: 'Recent searches',
+    clearRecentSearches: 'Clear recent searches',
+    removeRecentSearch: 'Remove {{query}} from recent searches',
   },
   liked: {
     title: 'Liked tracks',

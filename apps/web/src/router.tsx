@@ -20,7 +20,7 @@ import { LikedPage } from './routes/liked';
 import { HistoryPage } from './routes/history';
 import { PlaylistPage } from './routes/playlist';
 import { AdminPage } from './routes/admin';
-import { SearchPage } from './routes/search';
+import { SearchPage, isSearchTypeFilter, type SearchTypeFilter } from './routes/search';
 import { ArtistPage } from './routes/artist';
 import { AlbumPage } from './routes/album';
 import { TrackPage } from './routes/track';
@@ -130,8 +130,9 @@ const adminRoute = createRoute({
   component: AdminPage,
 });
 
-const searchSearch = (search: Record<string, unknown>): { q?: string } => ({
+const searchSearch = (search: Record<string, unknown>): { q?: string; type?: SearchTypeFilter } => ({
   q: typeof search.q === 'string' ? search.q : undefined,
+  type: isSearchTypeFilter(search.type) ? search.type : undefined,
 });
 
 const searchRoute = createRoute({
@@ -139,8 +140,8 @@ const searchRoute = createRoute({
   path: '/search',
   validateSearch: searchSearch,
   component: function SearchEntry() {
-    const { q } = searchRoute.useSearch();
-    return <SearchPage initialQuery={q ?? ''} />;
+    const { q, type } = searchRoute.useSearch();
+    return <SearchPage initialQuery={q ?? ''} initialType={type ?? null} />;
   },
 });
 

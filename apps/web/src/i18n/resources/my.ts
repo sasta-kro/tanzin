@@ -195,6 +195,13 @@ export const my = {
     matchingTracks: 'ကိုက်ညီသည့်သီချင်းများ',
     matchingAlbums: 'ကိုက်ညီသည့်အယ်လဘမ်များ',
     matchingArtists: 'ကိုက်ညီသည့်အနုပညာရှင်များ',
+    filterAll: 'အားလုံး',
+    filterLabel: 'ရလဒ်အမျိုးအစား',
+    playlists: 'သီချင်းစာရင်းများ',
+    matchingPlaylists: 'ကိုက်ညီသည့် သီချင်းစာရင်းများ',
+    recentSearches: 'မကြာသေးမီက ရှာဖွေမှုများ',
+    clearRecentSearches: 'မကြာသေးမီက ရှာဖွေမှုများကို ရှင်းလင်းရန်',
+    removeRecentSearch: '{{query}} ကို မကြာသေးမီက ရှာဖွေမှုများမှ ဖယ်ရှားရန်',
   },
   liked: {
     title: 'နှစ်သက်သည့်သီချင်းများ',

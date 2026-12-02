@@ -215,6 +215,13 @@ export const ru = {
     matchingTracks: 'Подходящие треки',
     matchingAlbums: 'Подходящие альбомы',
     matchingArtists: 'Подходящие исполнители',
+    filterAll: 'Все',
+    filterLabel: 'Тип результатов',
+    playlists: 'Плейлисты',
+    matchingPlaylists: 'Подходящие плейлисты',
+    recentSearches: 'Недавние поиски',
+    clearRecentSearches: 'Очистить недавние поиски',
+    removeRecentSearch: 'Удалить запрос {{query}} из недавних поисков',
   },
   liked: {
     title: 'Понравившиеся треки',

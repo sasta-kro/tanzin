@@ -194,6 +194,13 @@ export const th = {
     matchingTracks: 'เพลงที่ตรงกับการค้นหา',
     matchingAlbums: 'อัลบั้มที่ตรงกับการค้นหา',
     matchingArtists: 'ศิลปินที่ตรงกับการค้นหา',
+    filterAll: 'ทั้งหมด',
+    filterLabel: 'ประเภทผลลัพธ์',
+    playlists: 'เพลย์ลิสต์',
+    matchingPlaylists: 'เพลย์ลิสต์ที่ตรงกับการค้นหา',
+    recentSearches: 'การค้นหาล่าสุด',
+    clearRecentSearches: 'ล้างการค้นหาล่าสุด',
+    removeRecentSearch: 'ลบ {{query}} ออกจากการค้นหาล่าสุด',
   },
   liked: {
     title: 'เพลงที่ถูกใจ',

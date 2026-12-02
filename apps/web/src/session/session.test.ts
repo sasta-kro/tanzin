@@ -25,6 +25,7 @@ vi.mock('../api', async (importOriginal) => {
 });
 
 import { bindSessionClient, consumeIntentionalSignOut, installUnauthorizedRecovery, signOut } from './session';
+import { commitRecentSearch, getRecentSearches } from './recentSearches';
 import { clearAllSnapshots, playerStorageKey, saveSnapshot } from '../player/persistence';
 import { playTracks, type TrackMeta } from '../player/queue';
 
@@ -88,6 +89,18 @@ describe('signOut', () => {
     await expect(signOut()).resolves.toBeUndefined();
     expect(consumeIntentionalSignOut()).toBe(true);
     expect(consumeIntentionalSignOut()).toBe(false);
+  });
+
+  it('clears the recent searches of every account with the session', async () => {
+    okLogout(204);
+    const client = bindSessionClient(new QueryClient());
+    client.setQueryData(['me'], { id: 'acct-1', username: 'alice', displayName: 'Alice', role: 'listener' });
+    commitRecentSearch('acct-1', 'aurora');
+    commitRecentSearch('acct-2', 'evening');
+
+    await expect(signOut()).resolves.toBeUndefined();
+    expect(getRecentSearches('acct-1')).toEqual([]);
+    expect(getRecentSearches('acct-2')).toEqual([]);
   });
 
   it('treats an already-signed-out 401 as completion', async () => {
