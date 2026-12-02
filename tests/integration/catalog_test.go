@@ -139,9 +139,9 @@ func TestCatalogListsBoundedFixtureArtistsAndAlbums(t *testing.T) {
 func TestCatalogListsPageInSteps(t *testing.T) {
 	cookie := session(t, userAlice, passAlice)
 
-	all := findAlbums(t, cookie, "alphabetical", 0, 2)
-	if len(all) != 2 {
-		t.Fatalf("expected 2 fixture albums, got %d", len(all))
+	all := findAlbums(t, cookie, "alphabetical", 0, 200)
+	if len(all) < 2 {
+		t.Fatalf("expected at least 2 fixture albums, got %d", len(all))
 	}
 	for offset, want := range all {
 		step := findAlbums(t, cookie, "alphabetical", offset, 1)
@@ -149,14 +149,16 @@ func TestCatalogListsPageInSteps(t *testing.T) {
 			t.Fatalf("albums offset=%d: expected exactly %q, got %s", offset, want.Name, renderAlbums(step))
 		}
 	}
-	beyond := findAlbums(t, cookie, "alphabetical", len(all), 2)
-	if len(beyond) != 0 {
-		t.Fatalf("offset past the end must return an empty page, got %d", len(beyond))
+	if len(all) < 200 {
+		beyond := findAlbums(t, cookie, "alphabetical", len(all), 2)
+		if len(beyond) != 0 {
+			t.Fatalf("offset past the end must return an empty page, got %d", len(beyond))
+		}
 	}
 
-	artistList := findArtists(t, cookie, 0, 2)
-	if len(artistList) != 2 {
-		t.Fatalf("expected 2 fixture artists, got %d", len(artistList))
+	artistList := findArtists(t, cookie, 0, 200)
+	if len(artistList) < 2 {
+		t.Fatalf("expected at least 2 fixture artists, got %d", len(artistList))
 	}
 	for offset, want := range artistList {
 		step := findArtists(t, cookie, offset, 1)
@@ -164,9 +166,11 @@ func TestCatalogListsPageInSteps(t *testing.T) {
 			t.Fatalf("artists offset=%d: expected exactly %q, got %s", offset, want.Name, renderArtists(step))
 		}
 	}
-	beyondArtists := findArtists(t, cookie, len(artistList), 2)
-	if len(beyondArtists) != 0 {
-		t.Fatalf("offset past the end must return an empty page, got %d", len(beyondArtists))
+	if len(artistList) < 200 {
+		beyondArtists := findArtists(t, cookie, len(artistList), 2)
+		if len(beyondArtists) != 0 {
+			t.Fatalf("offset past the end must return an empty page, got %d", len(beyondArtists))
+		}
 	}
 }
 

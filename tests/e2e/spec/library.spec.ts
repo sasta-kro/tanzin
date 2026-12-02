@@ -4,9 +4,11 @@ import {
   ALICE,
   BOB,
   bottomNav,
-  clearPlayEvents,
   deleteAccountRow,
   expectAudioPlaying,
+  loginViaApi,
+  observeNewPlayEvents,
+  readPlayEvents,
   signInThroughUi,
   signOutThroughUi,
   sidebarNav,
@@ -77,11 +79,13 @@ test('a private playlist supports add, duplicates, reorder, rename, reload and p
   await page.getByTestId('playlist-toggle-add').click();
 
   // Reorder: moving the second row up swaps the first two positions only.
-  const firstRow = await page.getByTestId('track-row').nth(0).textContent();
-  const secondRow = await page.getByTestId('track-row').nth(1).textContent();
+  const firstTrack = page.getByTestId('track-row').nth(0).getByTestId('track-row-title');
+  const secondTrack = page.getByTestId('track-row').nth(1).getByTestId('track-row-title');
+  await expect(firstTrack).toHaveText('Copper Kettle');
+  await expect(secondTrack).toHaveText('Static Bouquet');
   await page.getByTestId('track-row').nth(1).getByTestId('playlist-move-up').click();
-  await expect(page.getByTestId('track-row').nth(0)).toHaveText(secondRow ?? '');
-  await expect(page.getByTestId('track-row').nth(1)).toHaveText(firstRow ?? '');
+  await expect(firstTrack).toHaveText('Static Bouquet');
+  await expect(secondTrack).toHaveText('Copper Kettle');
 
   // Remove one occurrence of the duplicated track.
   await page.getByTestId('playlist-remove').nth(0).click();
@@ -141,25 +145,16 @@ async function openHistory(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Listening history' })).toBeVisible();
 }
 
-async function historyRowCount(page: Page): Promise<number> {
-  return page.getByTestId('history-row').count();
-}
-
 // The real player accumulates listening time and reports one event per
 // qualifying occurrence at the threshold, while seeks and immediate skips
 // stay uncounted.
-test('playback accumulates into history at the threshold and skips stay uncounted', async ({ page }) => {
+test('playback accumulates into history at the threshold and skips stay uncounted', async ({ page, request }) => {
   test.setTimeout(180_000);
-  // The journey measures only the events it creates itself.
-  clearPlayEvents(['bob', 'alice']);
+  const aliceCookie = await loginViaApi(request, ALICE);
+  const aliceBefore = await readPlayEvents(request, aliceCookie);
   await signInThroughUi(page, BOB);
   await openHistory(page);
-  // Counts are title-scoped deltas because the shared fixture stack may
-  // already carry rows from earlier runs of this suite.
-  const lowWaterRows = () => page.getByTestId('history-row').filter({ hasText: 'Low Water Light' });
-  const copperRows = () => page.getByTestId('history-row').filter({ hasText: 'Copper Kettle' });
-  const lowWaterBefore = await lowWaterRows().count();
-  const copperBefore = await copperRows().count();
+  const newEvents = await observeNewPlayEvents(page.request);
 
   // Low Water Light runs 18 seconds, so its threshold is 9 seconds. Eleven
   // seconds of real playback must qualify exactly once.
@@ -175,8 +170,8 @@ test('playback accumulates into history at the threshold and skips stay uncounte
   await page.waitForTimeout(11_000);
 
   await openHistory(page);
-  await expect(lowWaterRows()).toHaveCount(lowWaterBefore + 1);
-  const totalAfterFirstPlay = await historyRowCount(page);
+  await expect.poll(newEvents).toEqual(['Low Water Light']);
+  await expect(page.getByTestId('history-row').first()).toContainText('Low Water Light');
 
   // Seeks inside the same occurrence never add a second event.
   await sidebarNav(page, 'nav-queue').click();
@@ -188,8 +183,7 @@ test('playback accumulates into history at the threshold and skips stay uncounte
   await page.keyboard.press('ArrowLeft');
   await page.waitForTimeout(1_500);
   await openHistory(page);
-  await expect(lowWaterRows()).toHaveCount(lowWaterBefore + 1);
-  await expect(page.getByTestId('history-row')).toHaveCount(totalAfterFirstPlay);
+  expect(await newEvents()).toEqual(['Low Water Light']);
 
   // Skips below the threshold record nothing. Playing the Tideglass album
   // queues Tideglass (72 seconds, 30 second threshold) and Low Water Light
@@ -213,7 +207,7 @@ test('playback accumulates into history at the threshold and skips stay uncounte
   // A reload forces a fresh fetch so the count cannot be a stale cache read.
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Listening history' })).toBeVisible();
-  await expect(page.getByTestId('history-row')).toHaveCount(totalAfterFirstPlay);
+  expect(await newEvents()).toEqual(['Low Water Light']);
 
   // A full qualifying listen of the same track later is a distinct event
   // with its own occurrence.
@@ -228,15 +222,15 @@ test('playback accumulates into history at the threshold and skips stay uncounte
   await expectAudioPlaying(page);
   await page.waitForTimeout(12_000);
   await openHistory(page);
-  await expect(copperRows()).toHaveCount(copperBefore + 1);
-  await expect(page.getByTestId('history-row')).toHaveCount(totalAfterFirstPlay + 1);
+  await expect.poll(newEvents).toEqual(['Copper Kettle', 'Low Water Light']);
+  await expect(page.getByTestId('history-row').first()).toContainText('Copper Kettle');
 
   // History stays isolated: alice never sees bob's rows.
   await signOutThroughUi(page);
   await signInThroughUi(page, ALICE);
   await openHistory(page);
-  await expect(page.getByTestId('history-row').filter({ hasText: 'Low Water Light' })).toHaveCount(0);
-  await expect(page.getByTestId('history-row').filter({ hasText: 'Copper Kettle' })).toHaveCount(0);
+  expect((await readPlayEvents(page.request)).map((event) => event.occurrenceId))
+    .toEqual(aliceBefore.map((event) => event.occurrenceId));
 });
 
 test('the admin console manages accounts, sessions and invitations through the browser', async ({ page }) => {

@@ -56,7 +56,7 @@ function AddTracksPanel({ onAdd, disabled }: { onAdd: (trackId: string) => void;
           <SearchIcon size={15} />
         </span>
         <input
-          className="field-input pl-10"
+          className="field-input with-leading-icon"
           data-testid="playlist-add-search"
           type="search"
           placeholder={t('playlist.findTracks')}

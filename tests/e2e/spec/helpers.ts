@@ -96,33 +96,23 @@ export function deleteAccountRow(username: string): void {
   );
 }
 
-// Clears the listening history of the named fixture accounts through the
-// same controlled operator SQL path, so history journeys measure only the
-// events they create themselves.
-export function clearPlayEvents(usernames: string[]): void {
-  const list = usernames.map((username) => `'${username}'`).join(', ');
-  const sql = `DELETE FROM play_events WHERE user_id IN (SELECT id FROM users WHERE navidrome_username IN (${list}));`;
-  execFileSync(
-    'docker',
-    [
-      'compose',
-      '-f',
-      repoRoot + 'compose.yml',
-      'exec',
-      '-T',
-      'postgres',
-      'psql',
-      '-U',
-      'tanzin',
-      '-d',
-      'tanzin',
-      '-v',
-      'ON_ERROR_STOP=1',
-      '-c',
-      sql,
-    ],
-    { stdio: 'pipe' },
-  );
+export type HistoryEvent = { occurrenceId: string; track: { title: string } };
+
+// Compare recent occurrence IDs so each run preserves existing listens.
+export async function readPlayEvents(request: APIRequestContext, cookie?: string): Promise<HistoryEvent[]> {
+  const response = await request.get(`${BASE}/api/v1/me/history?limit=50`, {
+    headers: cookie == null ? undefined : { Cookie: cookie },
+  });
+  expect(response.ok()).toBe(true);
+  const { events }: { events: HistoryEvent[] } = await response.json();
+  return events;
+}
+
+export async function observeNewPlayEvents(request: APIRequestContext): Promise<() => Promise<string[]>> {
+  const baseline = new Set((await readPlayEvents(request)).map((event) => event.occurrenceId));
+  return async () => (await readPlayEvents(request))
+    .filter((event) => !baseline.has(event.occurrenceId))
+    .map((event) => event.track.title);
 }
 
 // Rate-limited calls retry until the per-minute window clears; other runs on

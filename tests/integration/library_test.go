@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -281,12 +282,7 @@ func TestLikesAreIndependentBetweenAccounts(t *testing.T) {
 		expectStatus(t, resp, http.StatusNoContent, "unlike", body)
 	}
 
-	like(alice, woolID)
-	like(bob, tideglassID)
-	defer unlike(alice, woolID)
-	defer unlike(bob, tideglassID)
-
-	readLikes := func(cookie *http.Cookie) []string {
+	readLikes := func(cookie *http.Cookie) map[string]bool {
 		resp, body := authedRequest(t, http.MethodGet, "/api/v1/me/likes", cookie, nil)
 		expectStatus(t, resp, http.StatusOK, "likes list", body)
 		var list struct {
@@ -295,20 +291,30 @@ func TestLikesAreIndependentBetweenAccounts(t *testing.T) {
 		if err := json.Unmarshal(body, &list); err != nil {
 			t.Fatalf("decoding likes: %v", err)
 		}
-		titles := make([]string, 0, len(list.Tracks))
+		ids := make(map[string]bool, len(list.Tracks))
 		for _, track := range list.Tracks {
-			titles = append(titles, track.Title)
+			ids[track.ID] = true
 		}
-		return titles
+		return ids
 	}
 
-	aliceTitles := readLikes(alice)
-	bobTitles := readLikes(bob)
-	if len(aliceTitles) != 1 || aliceTitles[0] != "Wool and Neon" {
-		t.Fatalf("alice likes drifted: %v", aliceTitles)
+	wantAlice := readLikes(alice)
+	wantBob := readLikes(bob)
+	if !wantAlice[woolID] {
+		defer unlike(alice, woolID)
 	}
-	if len(bobTitles) != 1 || bobTitles[0] != "Tideglass" {
-		t.Fatalf("bob likes drifted: %v", bobTitles)
+	if !wantBob[tideglassID] {
+		defer unlike(bob, tideglassID)
+	}
+	like(alice, woolID)
+	like(bob, tideglassID)
+	wantAlice[woolID] = true
+	wantBob[tideglassID] = true
+	if got := readLikes(alice); !maps.Equal(got, wantAlice) {
+		t.Fatalf("alice likes drifted: got %v, want %v", got, wantAlice)
+	}
+	if got := readLikes(bob); !maps.Equal(got, wantBob) {
+		t.Fatalf("bob likes drifted: got %v, want %v", got, wantBob)
 	}
 
 	// Liking an unknown track fails; unliking a never-liked track is a no-op.

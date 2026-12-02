@@ -3,10 +3,10 @@ import {
   ALICE,
   DAVE,
   bottomNav,
-  clearPlayEvents,
   expectAudioPlaying,
   holdConversionSlot,
   markAudioElement,
+  observeNewPlayEvents,
   sidebarNav,
   signInThroughUi,
 } from './helpers';
@@ -49,8 +49,8 @@ test.describe('quality, lyrics and playback recovery', () => {
   // The device quality choice survives reloads and drives converted delivery.
   test('quality preference persists and a converted source plays with lyrics', async ({ page }) => {
     test.setTimeout(180_000);
-    clearPlayEvents(['alice']);
     await signInThroughUi(page, ALICE);
+    const newEvents = await observeNewPlayEvents(page.request);
 
     await page.goto('/settings');
     await page.getByTestId('quality-standard').getByRole('radio').check();
@@ -109,16 +109,15 @@ test.describe('quality, lyrics and playback recovery', () => {
 
     // Listening below the threshold stays uncounted despite the seeks.
     await openHistory(page);
-    await expect(page.getByTestId('history-row').filter({ hasText: 'Wool and Neon' })).toHaveCount(0);
-    await expect(page.getByTestId('history-row')).toHaveCount(0);
+    expect(await newEvents()).toEqual([]);
   });
 
   // A source change mid-track keeps the occurrence: two segments of real
   // listening across a quality switch report exactly one play event.
   test('quality switch mid-track preserves the play event boundary', async ({ page }) => {
     test.setTimeout(180_000);
-    clearPlayEvents(['dave']);
     await signInThroughUi(page, DAVE);
+    const newEvents = await observeNewPlayEvents(page.request);
 
     await page.goto('/search');
     await page.getByTestId('search-input').fill('Copper');
@@ -146,8 +145,8 @@ test.describe('quality, lyrics and playback recovery', () => {
     // merged into exactly one event, not zero from a reset and not two from
     // a duplicate.
     await openHistory(page);
-    await expect(page.getByTestId('history-row').filter({ hasText: 'Copper Kettle' })).toHaveCount(1);
-    await expect(page.getByTestId('history-row')).toHaveCount(1);
+    await expect.poll(newEvents).toEqual(['Copper Kettle']);
+    await expect(page.getByTestId('history-row').first()).toContainText('Copper Kettle');
   });
 
   // One-track preloading follows reduced-data rules: buffered ahead under a
@@ -155,8 +154,8 @@ test.describe('quality, lyrics and playback recovery', () => {
   // listen.
   test('preloading follows the selected quality and never counts as listening', async ({ page }) => {
     test.setTimeout(180_000);
-    clearPlayEvents(['alice']);
     await signInThroughUi(page, ALICE);
+    const newEvents = await observeNewPlayEvents(page.request);
 
     await page.goto('/settings');
     await page.getByTestId('quality-standard').getByRole('radio').check();
@@ -199,16 +198,13 @@ test.describe('quality, lyrics and playback recovery', () => {
 
     // Neither the preloaded entry nor the partial listens may reach history.
     await openHistory(page);
-    await expect(page.getByTestId('history-row').filter({ hasText: 'Tideglass' })).toHaveCount(0);
-    await expect(page.getByTestId('history-row').filter({ hasText: 'Low Water Light' })).toHaveCount(0);
-    await expect(page.getByTestId('history-row')).toHaveCount(0);
+    expect(await newEvents()).toEqual([]);
   });
 
   // Lyrics are optional: the full player stays usable when a track has none,
   // at phone width as well as desktop width.
   test('missing lyrics keep the player usable at mobile width', async ({ page }) => {
     test.setTimeout(120_000);
-    clearPlayEvents(['alice']);
     await signInThroughUi(page, ALICE);
 
     await page.goto('/search');

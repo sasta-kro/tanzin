@@ -292,6 +292,23 @@ func holdConversionInNetwork(t *testing.T, cookie *http.Cookie, target string, m
 	if err := command.Start(); err != nil {
 		t.Fatalf("starting in-network holder: %v", err)
 	}
+	t.Cleanup(func() { _ = command.Wait() })
+}
+
+func waitForConversionHolder(t *testing.T, cookie *http.Cookie, trackID string) {
+	t.Helper()
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, body := authedRequest(t, http.MethodGet, "/api/v1/tracks/"+trackID+"/media?quality=datasaver", cookie, nil)
+		expectStatus(t, resp, http.StatusOK, "conversion capacity", body)
+		var info mediaDeliveryResponse
+		decodeJSON(t, body, &info)
+		if info.ConversionsActive == 1 {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("in-network stream did not acquire the conversion slot")
 }
 
 // clearTranscodeCache empties the engine's conversion cache so the next
@@ -371,9 +388,9 @@ func TestConversionCapacityBusyAndRelease(t *testing.T) {
 	// One throttled in-network converted stream holds the single slot past
 	// the probe window even on a fast machine.
 	holdConversionInNetwork(t, cookie, flacID+"?quality=standard", 4)
-	time.Sleep(1200 * time.Millisecond)
+	waitForConversionHolder(t, cookie, flacID)
 
-	// A third converted request is busy and carries a retry hint.
+	// A competing converted request is busy and carries a retry hint.
 	resp, body := streamQuality(t, cookie, flacID+"?quality=datasaver", nil)
 	expectStatus(t, resp, http.StatusTooManyRequests, "conversion beyond the bound", body)
 	problem := readProblem(t, resp)
@@ -514,7 +531,8 @@ func TestConversionBoundSurvivesDisconnect(t *testing.T) {
 
 	// One actual cold encode, abandoned mid-flight by its only listener.
 	holdConversionInNetwork(t, cookie, woolID+"?quality=standard", 0.5)
-	time.Sleep(650 * time.Millisecond)
+	waitForConversionHolder(t, cookie, woolID)
+	time.Sleep(550 * time.Millisecond)
 
 	// Promptly after the disconnect the encoder is still running under the
 	// slot: a different cold conversion is busy.
