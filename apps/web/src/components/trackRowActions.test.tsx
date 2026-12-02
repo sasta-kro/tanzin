@@ -122,21 +122,21 @@ async function clickIn(container: HTMLElement, selector: string): Promise<void> 
 const q = (testid: string): Element | null => document.querySelector(`[data-testid="${testid}"]`);
 
 beforeEach(() => {
-  addToPlaylistStore.setState({ track: null });
+  addToPlaylistStore.setState({ track: null, accountId: null });
   vi.mocked(player.queueTrackNext).mockClear();
   vi.mocked(player.queueTrackLast).mockClear();
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
-  addToPlaylistStore.setState({ track: null });
-  document.body.querySelectorAll('[data-testid="track-row-menu-list"]').forEach((node) => node.remove());
+  addToPlaylistStore.setState({ track: null, accountId: null });
   for (const { root, container } of roots.splice(0)) {
     act(() => {
       root.unmount();
     });
     container.remove();
   }
+  document.body.querySelectorAll('[data-testid="track-row-menu-list"]').forEach((node) => node.remove());
 });
 
 describe('track row add-to-playlist wiring', () => {
@@ -149,6 +149,8 @@ describe('track row add-to-playlist wiring', () => {
     await clickIn(container, '[data-testid="track-add-to-playlist"]');
     expect(q('add-to-playlist-dialog')).not.toBeNull();
     expect(addToPlaylistStore.getState().track?.id).toBe('t-1');
+    // The request binds to the signed-in account at trigger activation.
+    expect(addToPlaylistStore.getState().accountId).toBe('acct-a');
     expect(q('add-to-playlist-heading')?.textContent).toBe('Add to a playlist');
   });
 
@@ -167,6 +169,7 @@ describe('track row add-to-playlist wiring', () => {
     await clickIn(container, '[data-testid="track-row-menu-add-to-playlist"]');
     expect(q('add-to-playlist-dialog')).not.toBeNull();
     expect(addToPlaylistStore.getState().track?.id).toBe('t-1');
+    expect(addToPlaylistStore.getState().accountId).toBe('acct-a');
   });
 
   it('queues from the overflow menu through the ordinary controller calls', async () => {
@@ -183,17 +186,78 @@ describe('track row add-to-playlist wiring', () => {
     expect(q('add-to-playlist-dialog')).toBeNull();
   });
 
-  it('closes the overflow menu on Escape and returns focus to the trigger', async () => {
+  it('closes the overflow menu on Escape from the menu and returns focus to the trigger', async () => {
     const container = await renderTracks();
     await clickIn(container, '[data-testid="track-row-menu"]');
     expect(q('track-row-menu-list')).not.toBeNull();
     const trigger = container.querySelector('[data-testid="track-row-menu"]') as HTMLElement;
+    // Key handling is scoped to the menu surface: Escape pressed elsewhere
+    // in the page does not move this menu.
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await flush();
+    expect(q('track-row-menu-list')).not.toBeNull();
+    await act(async () => {
+      const item = document.querySelector('[data-testid="track-row-menu-play-next"]') as HTMLElement;
+      item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await flush();
     expect(q('track-row-menu-list')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it('dismisses the overflow menu when focus leaves it without stealing focus back', async () => {
+    const container = await renderTracks();
+    await clickIn(container, '[data-testid="track-row-menu"]');
+    expect(q('track-row-menu-list')).not.toBeNull();
+    const elsewhere = document.createElement('button');
+    elsewhere.textContent = 'outside control';
+    container.appendChild(elsewhere);
+    // Tab out of the menu: focus lands wherever the browser put it, the
+    // menu closes, and nothing pulls focus back to the trigger.
+    await act(async () => {
+      elsewhere.focus();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await flush();
+    expect(q('track-row-menu-list')).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('moves focus into the menu once it is placed', async () => {
+    const container = await renderTracks();
+    await clickIn(container, '[data-testid="track-row-menu"]');
+    const firstItem = document.querySelector('[data-testid="track-row-menu-play-next"]');
+    expect(document.activeElement).toBe(firstItem);
+  });
+
+  it('keeps the menu through a stale opening scroll and closes when the trigger drifts', async () => {
+    const container = await renderTracks();
+    const trigger = container.querySelector('[data-testid="track-row-menu"]') as HTMLElement;
+    let triggerTop = 400;
+    trigger.getBoundingClientRect = () =>
+      ({ top: triggerTop, left: 100, right: 136, bottom: triggerTop + 28, width: 36, height: 28, x: 100, y: triggerTop, toJSON: () => ({}) } as DOMRect);
+    await clickIn(container, '[data-testid="track-row-menu"]');
+    expect(q('track-row-menu-list')).not.toBeNull();
+    // The scroll that brought the trigger into view can deliver its event
+    // after the menu opens: the trigger has not moved, so the menu stays.
+    await act(async () => {
+      document.dispatchEvent(new Event('scroll'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await flush();
+    expect(q('track-row-menu-list')).not.toBeNull();
+    // A scroll that actually moves the trigger means the menu would drift:
+    // it closes.
+    triggerTop = 80;
+    await act(async () => {
+      document.dispatchEvent(new Event('scroll'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await flush();
+    expect(q('track-row-menu-list')).toBeNull();
   });
 });

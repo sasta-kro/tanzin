@@ -23,9 +23,12 @@ import i18n from '../i18n';
 // as recoverable state, and every success writes the fresh server detail
 // into the cache so the next edit uses the new revision.
 
+// A failed outcome carries gone when the server answered 404: the playlist
+// was deleted underneath the write, which callers recover as a missing
+// destination rather than an ordinary failure.
 export type PlaylistEditOutcome =
   | { ok: true; detail: PlaylistDetail }
-  | { ok: false; conflict: boolean; message: string };
+  | { ok: false; conflict: boolean; gone?: true; message: string };
 
 async function toOutcome(
   call: () => Promise<{ data?: PlaylistDetail; error?: unknown; response?: Response }>,
@@ -33,6 +36,9 @@ async function toOutcome(
   const { data, error, response } = await call();
   if (response?.status === 409) {
     return { ok: false, conflict: true, message: i18n.t('errors.playlistConflict') };
+  }
+  if (response?.status === 404) {
+    return { ok: false, conflict: false, gone: true, message: i18n.t('errors.notFound') };
   }
   if (error != null) {
     return { ok: false, conflict: false, message: apiErrorMessage(error) };

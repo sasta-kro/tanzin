@@ -153,7 +153,7 @@ async function renderChooser(): Promise<HTMLElement> {
 async function openChooser(opener?: HTMLElement): Promise<void> {
   await act(async () => {
     if (opener != null) opener.focus();
-    addToPlaylistStore.getState().open(fixtures.track);
+    addToPlaylistStore.getState().open(fixtures.track, fixtures.userA.id);
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   await flush();
@@ -207,7 +207,7 @@ beforeEach(() => {
   fixtures.state.list = fixtures.playlists;
   fixtures.state.listFailed = false;
   fixtures.state.detailViews = {};
-  addToPlaylistStore.setState({ track: null });
+  addToPlaylistStore.setState({ track: null, accountId: null });
   mockedGetPlaylist.mockReset();
   mockedSetTracks.mockReset();
   mockedGetPlaylist.mockImplementation(async ({ path }) => {
@@ -220,7 +220,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  addToPlaylistStore.setState({ track: null });
+  addToPlaylistStore.setState({ track: null, accountId: null });
   for (const { root, container } of roots.splice(0)) {
     act(() => {
       root.unmount();
@@ -437,16 +437,200 @@ describe('add-to-playlist chooser', () => {
   it('keeps Tab focus inside the dialog', async () => {
     await renderChooser();
     await openChooser();
-    const focusable = [
-      ...(q('add-to-playlist-dialog')?.querySelectorAll<HTMLElement>('button, input, a[href]') ?? []),
+    const panel = q('add-to-playlist-dialog') as HTMLElement;
+    const tabbable = () => [
+      ...panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href]'),
     ];
-    expect(focusable.length).toBeGreaterThan(1);
+    expect(tabbable().length).toBeGreaterThan(1);
     await act(async () => {
-      focusable[focusable.length - 1].focus();
-      focusable[focusable.length - 1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      const last = tabbable().at(-1) as HTMLElement;
+      last.focus();
+      last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(document.activeElement).toBe(focusable[0]);
+    expect(document.activeElement).toBe(tabbable()[0]);
+    await act(async () => {
+      tabbable()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.activeElement).toBe(tabbable().at(-1));
+  });
+
+  it('walks into the controls from the panel surface in both Tab directions', async () => {
+    await renderChooser();
+    await openChooser();
+    const panel = q('add-to-playlist-dialog') as HTMLElement;
+    expect(document.activeElement).toBe(panel);
+    await act(async () => {
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const tabbable = () => [
+      ...panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href]'),
+    ];
+    expect(document.activeElement).toBe(tabbable().at(-1));
+    await act(async () => {
+      panel.focus();
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.activeElement).toBe(tabbable()[0]);
+  });
+
+  it('gates the append after a conflict until an explicit reload delivers a fresh observation', async () => {
+    await renderChooser();
+    await openChooser();
+    await choose('p-workout');
+    mockedSetTracks.mockResolvedValueOnce(conflictDetail());
+    await click('add-to-playlist-add');
+    expect(mockedSetTracks).toHaveBeenCalledTimes(1);
+    // The rejected observation disables Add, and even a forced activation
+    // cannot resend against the revision the server already refused.
+    const add = q('add-to-playlist-add') as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    await act(async () => {
+      add.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      add.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mockedSetTracks).toHaveBeenCalledTimes(1);
+    // An explicit reload observes the playlist again; the next append rides
+    // the fresh revision and stays an explicit action.
+    fixtures.state.detailViews['p-workout'] = {
+      ...fixtures.detailFor('p-workout'),
+      revision: 'r-fresh',
+    };
+    await click('add-to-playlist-reload');
+    expect((q('add-to-playlist-add') as HTMLButtonElement).disabled).toBe(false);
+    mockedSetTracks.mockResolvedValueOnce(
+      okDetail({ ...fixtures.detailFor('p-workout'), revision: 'r-after-fresh' }),
+    );
+    await click('add-to-playlist-add');
+    expect(mockedSetTracks).toHaveBeenCalledTimes(2);
+    const call = mockedSetTracks.mock.calls[1][0] as AppendCall;
+    expect(call.body.revision).toBe('r-fresh');
+    expect(call.body.trackIds).toEqual(['t-9', 't-1']);
+    expect(q('add-to-playlist-added')).not.toBeNull();
+  });
+
+  it('recovers a destination that vanishes during the write as missing', async () => {
+    await renderChooser();
+    await openChooser();
+    await choose('p-workout');
+    // The write itself answers 404: the playlist was deleted while the
+    // append traveled.
+    mockedSetTracks.mockResolvedValueOnce(notFound());
+    await click('add-to-playlist-add');
+    expect(q('add-to-playlist-missing')?.textContent).toContain('no longer available');
+    fixtures.state.list = [];
+    await click('add-to-playlist-back-to-list');
+    await flush(10);
+    expect(q('add-to-playlist-empty')).not.toBeNull();
+  });
+
+  it('refuses an append when the account changed between lookup and write', async () => {
+    await renderChooser();
+    await openChooser();
+    await choose('p-workout');
+    // The account flips and the click travels in the same batch, before any
+    // effect can close the chooser: the write must refuse synchronously.
+    await act(async () => {
+      queryClient.setQueryData(['test', 'me'], fixtures.userB);
+      const add = q('add-to-playlist-add') as HTMLElement;
+      add.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await flush();
+    expect(mockedSetTracks).not.toHaveBeenCalled();
+    expect(q('add-to-playlist-dialog')).toBeNull();
+  });
+
+  it('renders nothing for a request bound to another account', async () => {
+    await renderChooser();
+    await act(async () => {
+      addToPlaylistStore.getState().open(fixtures.track, 'acct-elsewhere');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(q('add-to-playlist-dialog')).toBeNull();
+    await flush();
+    expect(q('add-to-playlist-dialog')).toBeNull();
+    expect(addToPlaylistStore.getState().track).toBeNull();
+  });
+
+  it('drops the request when the shell unmounts, even for a same-account sign-in', async () => {
+    // The authenticated shell conditionally renders the chooser; a lost
+    // session makes it render null, which unmounts the dialog without the
+    // dialog ever seeing an identity update.
+    const MountedShell = ({ mounted }: { mounted: boolean }) => (mounted ? <AddToPlaylistDialog /> : null);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const shellClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const shellRoot = createRoot(container);
+    roots.push({ root: shellRoot, container });
+    await act(async () => {
+      shellRoot.render(
+        <QueryClientProvider client={shellClient}>
+          <MountedShell mounted />
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+    await openChooser();
+    expect(q('add-to-playlist-dialog')).not.toBeNull();
+    await act(async () => {
+      shellRoot.render(
+        <QueryClientProvider client={shellClient}>
+          <MountedShell mounted={false} />
+        </QueryClientProvider>,
+      );
+    });
+    expect(addToPlaylistStore.getState().track).toBeNull();
+    expect(addToPlaylistStore.getState().accountId).toBeNull();
+    // Signing back in to the same account remounts the shell: no stale
+    // chooser reopens.
+    await act(async () => {
+      shellRoot.render(
+        <QueryClientProvider client={shellClient}>
+          <MountedShell mounted />
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+    expect(q('add-to-playlist-dialog')).toBeNull();
+  });
+
+  it('returns orphaned focus to the dialog when a reload removes the focused control', async () => {
+    await renderChooser();
+    await openChooser();
+    await choose('p-workout');
+    mockedSetTracks.mockResolvedValueOnce(conflictDetail());
+    await click('add-to-playlist-add');
+    const reload = q('add-to-playlist-reload') as HTMLElement;
+    reload.focus();
+    await click('add-to-playlist-reload');
+    // The loading state removed the focused Reload control; focus must sit
+    // back inside the dialog, not on the page body.
+    const panel = q('add-to-playlist-dialog') as HTMLElement;
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect((q('add-to-playlist-add') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('resolves same-name destinations by their id', async () => {
+    await renderChooser();
+    await openChooser();
+    // Two playlists share the name Chill Mix; the nested one carries the
+    // parent context and the append must land on exactly that id.
+    await choose('p-chill-nested');
+    expect(q('add-to-playlist-destination')?.textContent).toContain('Chill Mix');
+    expect(q('add-to-playlist-confirm')?.textContent).toContain('in Workout');
+    mockedSetTracks.mockResolvedValueOnce(
+      okDetail({ ...fixtures.detailFor('p-chill-nested'), revision: 'r-next' }),
+    );
+    await click('add-to-playlist-add');
+    const call = mockedSetTracks.mock.calls[0][0] as AppendCall;
+    expect(call.path).toEqual({ id: 'p-chill-nested' });
+    expect(call.body.trackIds).toEqual(['t-9', 't-1']);
+    expect(q('add-to-playlist-added')).not.toBeNull();
   });
 
   it('dismisses itself when the signed-in account changes', async () => {

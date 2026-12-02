@@ -6,6 +6,7 @@ import { player } from '../player/controller';
 import { playerStore } from '../player/store';
 import { meQuery, playlistListQuery } from '../api/queries';
 import { consumeIntentionalSignOut, useSignOut } from '../session/session';
+import { useGlobalPlaybackKeys } from './playbackKeys';
 import {
   BrandGlyph,
   ChevronsLeftIcon,
@@ -46,24 +47,6 @@ import type { User } from '../api/client/types.gen';
 // this width the dock hands lyrics off to the inline Now Playing view.
 const LYRICS_PANE_QUERY = '(min-width: 64rem)';
 const CONTENT_MIN_WIDTH = 400;
-
-// Global space toggles playback when focus rests on the browsing surface,
-// never while typing or on interactive controls that own the key.
-function useGlobalPlaybackKeys() {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'Space' || event.defaultPrevented) return;
-      const target = event.target as HTMLElement | null;
-      const tagName = target?.tagName ?? '';
-      const interactive = ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(tagName);
-      if (interactive || target?.isContentEditable || target?.closest('.lyrics-scroll')) return;
-      event.preventDefault();
-      player.togglePlayPause();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-}
 
 function useNavItems() {
   const { t } = useTranslation();

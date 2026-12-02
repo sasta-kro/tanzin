@@ -17,24 +17,48 @@ interface AddToPlaylistState {
   // closed. Every surface opens the same chooser instead of mounting one,
   // so no track row ever initializes its own dialog or playlist query.
   track: Track | null;
-  open: (track: Track) => void;
+  // The account the request was bound to at trigger activation. The shell
+  // enforces this binding during render and at every lookup and write
+  // boundary, so no session change can act on an older request.
+  accountId: string | null;
+  open: (track: Track, accountId: string) => void;
   close: () => void;
 }
 
 export const addToPlaylistStore = create<AddToPlaylistState>((set) => ({
   track: null,
-  open: (track) => set({ track }),
-  close: () => set({ track: null }),
+  accountId: null,
+  open: (track, accountId) => set({ track, accountId }),
+  close: () => set({ track: null, accountId: null }),
 }));
+
+// The one chooser entry shared by rows, the song page and Now Playing: the
+// account binding is captured from the identity cache at activation, so an
+// activation that lands without a resolved session stays a no-op instead of
+// opening an unbound chooser.
+export function useAddToPlaylistOpener() {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (track: Track) => {
+      const accountId = queryClient.getQueryData(meQuery().queryKey)?.id;
+      if (accountId == null) return;
+      addToPlaylistStore.getState().open(track, accountId);
+    },
+    [queryClient],
+  );
+}
 
 type DestinationRow = { playlist: PlaylistSummary; ancestors: PlaylistSummary[] };
 
 // The observed destination state the append decision builds on. A missing
 // playlist is a delivered answer (the server reports gone playlists), so it
-// stays distinct from a lookup that failed outright.
+// stays distinct from a lookup that failed outright. A ready observation
+// carries rejected once the server turned its revision away: a rejected
+// observation gates the append until an explicit reload delivers a fresh
+// one.
 type LookupState =
   | { kind: 'loading' }
-  | { kind: 'ready'; detail: PlaylistDetail }
+  | { kind: 'ready'; detail: PlaylistDetail; rejected: boolean }
   | { kind: 'missing' }
   | { kind: 'failed'; message: string };
 
@@ -42,7 +66,10 @@ type SubmitState =
   | { kind: 'idle' }
   | { kind: 'pending' }
   | { kind: 'added' }
-  | { kind: 'failed'; conflict: boolean; message: string };
+  // A conflict left the observation stale: the message shows and only the
+  // reload control acts.
+  | { kind: 'stale'; message: string }
+  | { kind: 'failed'; message: string };
 
 // Compact destination rows reusing the finder's naming conventions: the
 // playlist name, its parent chain so duplicate names stay distinguishable,
@@ -92,6 +119,13 @@ function PlaylistChoices({ onChoose }: { onChoose: (playlist: PlaylistSummary) =
     setQuery('');
     inputRef.current?.focus();
   };
+
+  // A result swap that removes the row under focus (a refetch that drops a
+  // destination) must not strand modal focus on the page body; the search
+  // field is the natural surface to receive it back.
+  useEffect(() => {
+    if (document.activeElement === document.body) inputRef.current?.focus({ preventScroll: true });
+  }, [list.data, query]);
 
   // Enter picks the first visible row, like the Library finder opens its
   // first match. Escape clears the field first and closes the chooser only
@@ -185,11 +219,16 @@ function PlaylistChoices({ onChoose }: { onChoose: (playlist: PlaylistSummary) =
 function DestinationConfirm({
   destination,
   track,
+  accountId,
   onBack,
   onDone,
 }: {
   destination: PlaylistSummary;
   track: Track;
+  // The account the open request is bound to. Lookup and write refuse to
+  // start for any other account and drop completions that land after a
+  // change, so a session switch between the two cannot append.
+  accountId: string | null;
   onBack: () => void;
   onDone: () => void;
 }) {
@@ -199,26 +238,28 @@ function DestinationConfirm({
   const list = useQuery(playlistListQuery());
   const [lookup, setLookup] = useState<LookupState>({ kind: 'loading' });
   const [submit, setSubmit] = useState<SubmitState>({ kind: 'idle' });
+  const regionRef = useRef<HTMLDivElement>(null);
   const lookupInFlight = useRef(false);
   const submitInFlight = useRef(false);
 
-  const currentAccountId = useCallback(
-    () => queryClient.getQueryData(meQuery().queryKey)?.id ?? null,
-    [queryClient],
+  const ownedAccount = useCallback(
+    () => (queryClient.getQueryData(meQuery().queryKey)?.id ?? null) === accountId,
+    [queryClient, accountId],
   );
 
   // Every lookup reads the destination fresh: the append decision and its
   // revision describe the list the listener is about to extend, not an
   // older cached view. The answer lands in the shared account-scoped cache
-  // under the ordinary detail key. A completion for an account other than
-  // the one that started the lookup is dropped, so a pending prerequisite
-  // can never decide anything in the next session.
+  // under the ordinary detail key. The lookup refuses to start for an
+  // account other than the bound one, and a completion that lands after an
+  // account change is dropped, so a pending prerequisite can never decide
+  // anything in the next session.
   const runLookup = useCallback(() => {
     if (lookupInFlight.current) return;
+    if (!ownedAccount()) return;
     lookupInFlight.current = true;
     setLookup({ kind: 'loading' });
     setSubmit({ kind: 'idle' });
-    const accountId = currentAccountId();
     void queryClient
       .fetchQuery({
         queryKey: playlistDetailQuery(destination.id).queryKey,
@@ -231,11 +272,11 @@ function DestinationConfirm({
         staleTime: 0,
       })
       .then((detail) => {
-        if (currentAccountId() !== accountId) return;
-        setLookup(detail == null ? { kind: 'missing' } : { kind: 'ready', detail });
+        if (!ownedAccount()) return;
+        setLookup(detail == null ? { kind: 'missing' } : { kind: 'ready', detail, rejected: false });
       })
       .catch((error: unknown) => {
-        if (currentAccountId() !== accountId) return;
+        if (!ownedAccount()) return;
         setLookup({
           kind: 'failed',
           message: error instanceof Error && error.message.length > 0 ? error.message : t('errors.requestFailed'),
@@ -244,33 +285,50 @@ function DestinationConfirm({
       .finally(() => {
         lookupInFlight.current = false;
       });
-  }, [currentAccountId, destination.id, queryClient, t]);
+  }, [ownedAccount, destination.id, queryClient, t]);
 
   useEffect(() => {
     runLookup();
   }, [runLookup]);
 
   const submitAppend = () => {
-    if (lookup.kind !== 'ready' || submitInFlight.current) return;
+    // Synchronous gates before any write: a rejected observation can only
+    // be replaced by an explicit reload, one submission travels at a time,
+    // and a request bound to another account never writes here.
+    if (lookup.kind !== 'ready' || lookup.rejected || submitInFlight.current) return;
+    if (!ownedAccount()) return;
     submitInFlight.current = true;
     setSubmit({ kind: 'pending' });
-    const accountId = currentAccountId();
     // The observed order travels whole: existing entries, duplicates
     // included, keep their positions and the track joins at the end.
     const trackIds = [...lookup.detail.tracks.map((entry) => entry.id), track.id];
     void setTracks
       .mutateAsync({ trackIds, revision: lookup.detail.revision })
       .then((outcome) => {
-        if (currentAccountId() !== accountId) return;
+        if (!ownedAccount()) return;
         if (outcome.ok) {
           setSubmit({ kind: 'added' });
-        } else {
-          setSubmit({ kind: 'failed', conflict: outcome.conflict, message: outcome.message });
+          return;
         }
+        if (outcome.gone) {
+          // The write reached a destination that no longer exists: recover
+          // exactly like a lookup that found it missing.
+          setLookup({ kind: 'missing' });
+          setSubmit({ kind: 'idle' });
+          return;
+        }
+        if (outcome.conflict) {
+          // Another writer won: this observation is spent, so the append
+          // stays gated until an explicit reload delivers a fresh one.
+          setLookup({ kind: 'ready', detail: lookup.detail, rejected: true });
+          setSubmit({ kind: 'stale', message: outcome.message });
+          return;
+        }
+        setSubmit({ kind: 'failed', message: outcome.message });
       })
       .catch(() => {
-        if (currentAccountId() !== accountId) return;
-        setSubmit({ kind: 'failed', conflict: false, message: t('errors.playlistChangeFailed') });
+        if (!ownedAccount()) return;
+        setSubmit({ kind: 'failed', message: t('errors.playlistChangeFailed') });
       })
       .finally(() => {
         submitInFlight.current = false;
@@ -283,7 +341,14 @@ function DestinationConfirm({
     runLookup();
   };
 
+  // A state swap that removes the focused control (a lookup reload, a
+  // missing destination) must not strand modal focus on the page body.
+  useEffect(() => {
+    if (document.activeElement === document.body) regionRef.current?.focus({ preventScroll: true });
+  }, [lookup, submit]);
+
   const present = lookup.kind === 'ready' && lookup.detail.tracks.some((entry) => entry.id === track.id);
+  const appendable = lookup.kind === 'ready' && !lookup.rejected;
   const ancestors =
     list.data != null ? playlistAncestorChain(list.data, destination) : [];
   const contextText =
@@ -292,7 +357,12 @@ function DestinationConfirm({
       : null;
 
   return (
-    <div className="mt-3 flex min-h-0 flex-1 flex-col" data-testid="add-to-playlist-confirm">
+    <div
+      ref={regionRef}
+      tabIndex={-1}
+      className="mt-3 flex min-h-0 flex-1 flex-col outline-none"
+      data-testid="add-to-playlist-confirm"
+    >
       <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm text-paper-dim">
         <span className="min-w-0 break-words font-semibold text-paper" data-testid="add-to-playlist-destination">
           {destination.name}
@@ -357,7 +427,7 @@ function DestinationConfirm({
               {t('addToPlaylist.alreadyPresent', { title: track.title, name: destination.name })}
             </p>
           ) : null}
-          {submit.kind === 'failed' ? (
+          {submit.kind === 'failed' || submit.kind === 'stale' ? (
             <p className="mt-3 text-xs text-clay-400 [overflow-wrap:anywhere]" role="status" data-testid="add-to-playlist-error">
               {submit.message}
             </p>
@@ -367,12 +437,12 @@ function DestinationConfirm({
               type="button"
               className="btn btn-brass px-4 py-1.5 text-xs"
               data-testid="add-to-playlist-add"
-              disabled={submit.kind === 'pending'}
+              disabled={!appendable || submit.kind === 'pending'}
               onClick={submitAppend}
             >
               {submit.kind === 'pending' ? t('common.loading') : present ? t('addToPlaylist.addAgain') : t('common.add')}
             </button>
-            {submit.kind === 'failed' && submit.conflict ? (
+            {submit.kind === 'stale' ? (
               <button type="button" className="btn btn-ghost px-3 py-1.5 text-xs" data-testid="add-to-playlist-reload" onClick={reloadDestination}>
                 {t('addToPlaylist.reload')}
               </button>
@@ -401,12 +471,12 @@ function DestinationConfirm({
 export function AddToPlaylistDialog() {
   const { t } = useTranslation();
   const track = addToPlaylistStore((state) => state.track);
+  const accountId = addToPlaylistStore((state) => state.accountId);
   const close = addToPlaylistStore((state) => state.close);
   const identity = useQuery(meQuery());
   const [destination, setDestination] = useState<PlaylistSummary | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const openedAccountIdRef = useRef<{ set: boolean; id: string | null }>({ set: false, id: null });
 
   const headingId = 'add-to-playlist-heading';
 
@@ -416,22 +486,27 @@ export function AddToPlaylistDialog() {
   useEffect(() => {
     if (track == null) {
       setDestination(null);
-      openedAccountIdRef.current = { set: false, id: null };
     }
   }, [track]);
 
-  // Bound to the account that opened it. A sign-out, session loss or
-  // account switch while open dismisses the chooser; the shell unmounts it
-  // entirely on a lost session.
+  // Bound to the account that captured the request. A sign-out, session
+  // loss or account switch while open dismisses the chooser; the shell
+  // unmounts it entirely on a lost session.
   useEffect(() => {
     if (track == null) return;
-    const accountId = identity.data?.id ?? null;
-    if (!openedAccountIdRef.current.set) {
-      openedAccountIdRef.current = { set: true, id: accountId };
-      return;
-    }
-    if (accountId !== openedAccountIdRef.current.id) close();
-  }, [identity.data, track, close]);
+    if ((identity.data?.id ?? null) !== accountId) close();
+  }, [identity.data, track, accountId, close]);
+
+  // The chooser lives only inside the authenticated shell. When the shell
+  // unmounts before any identity update lands, the global request is
+  // dropped here so a later sign-in, even to the same account, starts
+  // without a stale chooser.
+  useEffect(
+    () => () => {
+      addToPlaylistStore.getState().close();
+    },
+    [],
+  );
 
   useEffect(() => {
     // Each open cycle captures the trigger and hands focus back when the
@@ -459,7 +534,18 @@ export function AddToPlaylistDialog() {
     panelRef.current?.focus({ preventScroll: true });
   }, [track, destination]);
 
-  if (track == null) return null;
+  // A render that removes the focused control strands focus on the body;
+  // return it to the dialog surface in the same commit cycle.
+  useEffect(() => {
+    if (track == null) return;
+    if (document.activeElement !== document.body) return;
+    panelRef.current?.focus({ preventScroll: true });
+  });
+
+  // Ownership enforced in the same render pass, before any effect can act:
+  // a request bound to an account other than the signed-in one renders
+  // nothing, so no stale action can start.
+  if (track == null || (identity.data?.id ?? null) !== accountId) return null;
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') {
@@ -469,14 +555,32 @@ export function AddToPlaylistDialog() {
     }
     if (event.key !== 'Tab') return;
     // Keep focus inside the chooser while it is the only open surface.
-    const focusable = panelRef.current?.querySelectorAll<HTMLElement>('button, input, a[href]');
-    if (focusable == null || focusable.length === 0) return;
+    // Disabled controls never anchor the walk, and a focus resting on the
+    // panel itself or fallen out through a removed control re-enters in
+    // the pressed direction instead of escaping to the page.
+    const panel = panelRef.current;
+    const focusable = panel?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href]');
+    if (panel == null || focusable == null || focusable.length === 0) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
+    const active = document.activeElement;
+    const inside = active === panel || (active instanceof HTMLElement && panel.contains(active));
+    if (!inside) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+    if (active === panel) {
+      // Initial focus rests on the surface itself: walk in the pressed
+      // direction.
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+    if (event.shiftKey && active === first) {
       event.preventDefault();
       last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
+    } else if (!event.shiftKey && active === last) {
       event.preventDefault();
       first.focus();
     }
@@ -518,7 +622,13 @@ export function AddToPlaylistDialog() {
         {destination == null ? (
           <PlaylistChoices onChoose={setDestination} />
         ) : (
-          <DestinationConfirm destination={destination} track={track} onBack={() => setDestination(null)} onDone={close} />
+          <DestinationConfirm
+            destination={destination}
+            track={track}
+            accountId={accountId}
+            onBack={() => setDestination(null)}
+            onDone={close}
+          />
         )}
       </div>
     </div>,
