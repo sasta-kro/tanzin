@@ -122,6 +122,14 @@ function ancestorChain(playlist: PlaylistSummary, byId: Map<string, PlaylistSumm
   return chain.reverse();
 }
 
+// The ancestor chain of one playlist inside the given list, for callers
+// that label a single destination (the add-to-playlist chooser) instead of
+// filtering the whole list.
+export function playlistAncestorChain(playlists: PlaylistSummary[], playlist: PlaylistSummary): PlaylistSummary[] {
+  const byId = new Map(playlists.map((entry) => [entry.id, entry]));
+  return ancestorChain(playlist, byId);
+}
+
 // The playlists the parent picker may offer: every playlist except the one
 // being organized and its own descendants, so a choice made in the editor
 // can never request a cycle.

@@ -328,3 +328,25 @@ export function ChevronsRightIcon({ size, className }: IconProps) {
     </svg>
   );
 }
+
+export function PlaylistPlusIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M4 6h12" />
+      <path d="M4 11h12" />
+      <path d="M4 16h6" />
+      <path d="M17 14v6" />
+      <path d="M14 17h6" />
+    </svg>
+  );
+}
+
+export function MoreIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)} fill="currentColor" stroke="none">
+      <circle cx="5" cy="12" r="1.6" />
+      <circle cx="12" cy="12" r="1.6" />
+      <circle cx="19" cy="12" r="1.6" />
+    </svg>
+  );
+}

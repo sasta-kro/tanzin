@@ -19,6 +19,7 @@ import { AlbumCard } from '../components/cards';
 import { Tooltip } from '../components/Tooltip';
 import { TrackList } from '../components/TrackList';
 import { TrackLikeButton } from '../components/TrackLikeButton';
+import { TrackAddToPlaylistButton } from '../components/TrackAddToPlaylistButton';
 import { ErrorState, SectionHeader, SkeletonGrid, SkeletonRows } from '../components/states';
 import { PauseIcon, PlayIcon, PlayNextIcon, PlusIcon } from '../components/icons';
 
@@ -328,6 +329,7 @@ export function TrackPage({ trackId }: { trackId: string }) {
                 <PlusIcon size={20} />
               </button>
             </Tooltip>
+            <TrackAddToPlaylistButton track={detail} />
           </div>
         </div>
       </header>

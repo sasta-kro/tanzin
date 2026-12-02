@@ -9,6 +9,8 @@ import { formatMs } from '../lib/format';
 import { PlayingIndicator } from './controls';
 import { Tooltip } from './Tooltip';
 import { TrackLikeButton } from './TrackLikeButton';
+import { TrackAddToPlaylistButton } from './TrackAddToPlaylistButton';
+import { TrackRowMenu } from './TrackRowMenu';
 import { PlayNextIcon, PlayIcon, PlusIcon } from './icons';
 
 interface TrackListProps {
@@ -24,7 +26,9 @@ interface TrackListProps {
 
 // Shared track row. The title navigates to the song page while the row
 // keeps its own Play control and artist or album destinations, so opening
-// a song page never disturbs playback.
+// a song page never disturbs playback. Below the md breakpoint the queue
+// and playlist actions collapse behind the compact row menu so narrow rows
+// keep a readable title; every earlier behavior stays reachable.
 export function TrackList({ tracks, context, showAlbumColumn = false, showIndex = true, rowActions }: TrackListProps) {
   const { t } = useTranslation();
   const currentUid = playerStore((state) => state.queue.currentUid);
@@ -109,7 +113,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
               <Tooltip label={t('tracks.playNextTitle')}>
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="icon-btn md-only"
                   aria-label={t('tracks.playNext', { title: track.title })}
                   onClick={() => player.queueTrackNext(meta)}
                 >
@@ -119,13 +123,15 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
               <Tooltip label={t('tracks.addToQueueTitle')}>
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="icon-btn md-only"
                   aria-label={t('tracks.addToQueue', { title: track.title })}
                   onClick={() => player.queueTrackLast(meta)}
                 >
                   <PlusIcon size={20} />
                 </button>
               </Tooltip>
+              <TrackAddToPlaylistButton track={track} className="md-only" />
+              <TrackRowMenu track={track} meta={meta} />
               {rowActions?.(track, index)}
             </div>
             <span className="timecode w-12 text-right">{formatMs(track.durationMs)}</span>

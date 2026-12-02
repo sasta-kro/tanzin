@@ -13,6 +13,7 @@ import { LinkPlaybackStatus, PlaybackError } from '../components/PlayerBar';
 import { DeliveryStatus } from '../components/DeliveryStatus';
 import { LyricsPanel } from '../components/LyricsPanel';
 import { TrackLikeButton } from '../components/TrackLikeButton';
+import { TrackAddToPlaylistButton } from '../components/TrackAddToPlaylistButton';
 import { LyricsIcon } from '../components/icons';
 
 function revealLyrics(smooth: boolean): void {
@@ -62,6 +63,7 @@ export function NowPlayingPage() {
                 {entry.track.title}
               </h2>
               <TrackLikeButton track={entry.track} size={18} />
+              <TrackAddToPlaylistButton track={entry.track} size={18} />
             </div>
             <p className="mt-1 text-sm text-paper-dim">
               {entry.track.artistId != null ? (

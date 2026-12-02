@@ -21,6 +21,7 @@ import {
 import { PlayerBar } from '../components/PlayerBar';
 import { Tooltip } from '../components/Tooltip';
 import { TabPlaybackDialog } from '../components/TabPlaybackDialog';
+import { AddToPlaylistDialog } from '../components/AddToPlaylistDialog';
 import { LyricsPane } from '../components/LyricsPane';
 import { PaneDivider } from '../components/PaneDivider';
 import { AppearanceToggle } from '../appearance/AppearanceControls';
@@ -482,6 +483,7 @@ export function AppShell() {
       ) : null}
       <BottomNav pathname={pathname} />
       {linkPrompt ? <TabPlaybackDialog /> : null}
+      <AddToPlaylistDialog />
     </div>
   );
 }

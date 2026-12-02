@@ -242,6 +242,24 @@ body {
   cursor: not-allowed;
 }
 
+/* Track-row density: below the md breakpoint the queue and playlist row
+ * actions collapse behind the compact row menu, so narrow rows keep a
+ * readable title. Declared beside .icon-btn at its cascade strength
+ * because the utilities layer cannot override this class's display. */
+.icon-btn.md-only {
+  display: none;
+}
+@media (min-width: 48rem) {
+  .icon-btn.md-only {
+    display: inline-flex;
+  }
+}
+@media (min-width: 48rem) {
+  .icon-btn.md-hide {
+    display: none;
+  }
+}
+
 /* Shared control tooltip: portaled with fixed placement so overflow and
  * scroll regions never clip it, and pointer-transparent so it never blocks
  * the control it names. It appears without motion, so reduced-motion
