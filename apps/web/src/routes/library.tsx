@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
@@ -11,6 +12,7 @@ import {
   playlistListQuery,
   playlistTagFilterQuery,
 } from '../api/queries';
+import { useUiLocale } from '../i18n';
 import { useCreatePlaylist } from '../library/playlists';
 import { playSelectionInOrder, playSelectionShuffled } from '../library/playback';
 import {
@@ -18,12 +20,33 @@ import {
   collectTagChoices,
   foldTag,
   matchPlaylistsByName,
+  sortPlaylistTree,
   type PlaylistBranch,
 } from '../library/organization';
+import {
+  loadLibraryPrefs,
+  saveLibraryPrefs,
+  type LibraryPrefs,
+  type LibrarySortMode,
+  type LibraryViewMode,
+} from '../library/viewPrefs';
 import { trackFromApi } from '../player/queue';
-import { AlbumCard, ArtistCard, PlaylistCard, PlaylistSummaryRow } from '../components/cards';
+import { AlbumCard, ArtistCard, PlaylistCard, PlaylistListRow, PlaylistSummaryRow } from '../components/cards';
 import { EmptyState, ErrorState, SectionHeader, SkeletonGrid, SkeletonRows } from '../components/states';
-import { CloseIcon, HistoryIcon, HeartIcon, PlayIcon, SearchIcon, ShieldIcon, ShuffleIcon, TagIcon } from '../components/icons';
+import {
+  CheckIcon,
+  CloseIcon,
+  GridIcon,
+  HistoryIcon,
+  HeartIcon,
+  ListIcon,
+  PlayIcon,
+  SearchIcon,
+  ShieldIcon,
+  ShuffleIcon,
+  SortIcon,
+  TagIcon,
+} from '../components/icons';
 import type { PlaylistSummary } from '../api/client/types.gen';
 
 // The tag-filter request carries at most this many selected labels.
@@ -168,13 +191,248 @@ function NestedPlaylistRows({ branches, depth }: { branches: PlaylistBranch[]; d
   );
 }
 
-// The playlist grid renders one cell per root playlist, with that group's
-// nested playlists listed under the card.
-function PlaylistHierarchy({ playlists }: { playlists: PlaylistSummary[] }) {
-  const tree = useMemo(() => buildPlaylistTree(playlists), [playlists]);
+// Sort options in a modal sheet: one choice applies at once and dismisses
+// the sheet. The active option carries the accent color and a trailing
+// check so the current order stays readable while choosing. Escape, the
+// cancel control and a backdrop press all close it without changing the
+// order.
+const sortOptionOrder: LibrarySortMode[] = ['default', 'name', 'updatedAt'];
+
+function PlaylistSortSheet({
+  sortMode,
+  labels,
+  onChoose,
+  onClose,
+}: {
+  sortMode: LibrarySortMode;
+  labels: Record<LibrarySortMode, string>;
+  onChoose: (mode: LibrarySortMode) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const headingId = 'playlist-sort-heading';
+
+  useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  // A render that removes the focused option must not strand modal focus
+  // on the page body.
+  useEffect(() => {
+    if (document.activeElement === document.body) panelRef.current?.focus({ preventScroll: true });
+  });
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    // Keep focus inside the sheet while it is open; a focus resting on the
+    // surface or fallen outside re-enters in the pressed direction.
+    const panel = panelRef.current;
+    const focusable = panel?.querySelectorAll<HTMLElement>('button:not(:disabled)');
+    if (panel == null || focusable == null || focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    const inside = active === panel || (active instanceof HTMLElement && panel.contains(active));
+    if (!inside || active === panel) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+    if (event.shiftKey && active === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center sm:p-4"
+      data-testid="playlist-sort-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={headingId}
+        tabIndex={-1}
+        className="panel flex max-h-[calc(100dvh-1.5rem)] w-full max-w-xs flex-col p-4"
+        data-testid="playlist-sort-sheet"
+        onKeyDown={onKeyDown}
+      >
+        <h2 id={headingId} className="display text-lg text-paper">
+          {t('libraryPage.sortBy')}
+        </h2>
+        <ul className="mt-3 space-y-1">
+          {sortOptionOrder.map((mode) => {
+            const current = mode === sortMode;
+            return (
+              <li key={mode}>
+                <button
+                  type="button"
+                  className={`flex w-full items-center justify-between gap-3 rounded-md px-2 py-2 text-left text-sm transition hover:bg-white/5 ${
+                    current ? 'text-brass-300' : 'text-paper-dim hover:text-paper'
+                  }`}
+                  data-testid={`library-sort-option-${mode}`}
+                  aria-current={current ? 'true' : undefined}
+                  onClick={() => onChoose(mode)}
+                >
+                  <span>{labels[mode]}</span>
+                  {current ? <CheckIcon size={16} /> : null}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <button
+          type="button"
+          className="btn btn-ghost mt-4 self-center px-4 py-1.5 text-xs"
+          data-testid="playlist-sort-cancel"
+          onClick={onClose}
+        >
+          {t('common.cancel')}
+        </button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// Toolbar for the playlist section: the sort trigger names the active
+// order and the display switch carries the grid and list icons. Both
+// write through the device-local Library preferences; neither touches
+// playback or search.
+function PlaylistViewControls({
+  viewMode,
+  sortMode,
+  onViewMode,
+  onSortMode,
+}: {
+  viewMode: LibraryViewMode;
+  sortMode: LibrarySortMode;
+  onViewMode: (mode: LibraryViewMode) => void;
+  onSortMode: (mode: LibrarySortMode) => void;
+}) {
+  const { t } = useTranslation();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const labels: Record<LibrarySortMode, string> = {
+    default: t('libraryPage.sortDefault'),
+    name: t('libraryPage.sortName'),
+    updatedAt: t('libraryPage.sortUpdatedAt'),
+  };
+
+  const closeSheet = () => {
+    setSheetOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+  };
+
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-      {tree.roots.map((branch) => (
+    <div className="flex items-center gap-2" data-testid="playlist-view-controls">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="btn btn-ghost gap-2 px-3 py-1.5 text-xs"
+        data-testid="library-sort-trigger"
+        aria-haspopup="dialog"
+        aria-expanded={sheetOpen}
+        aria-label={t('libraryPage.sortTriggerLabel')}
+        onClick={() => setSheetOpen(true)}
+      >
+        <SortIcon size={14} className="text-brass-300" />
+        <span aria-hidden="true">{labels[sortMode]}</span>
+      </button>
+      <div
+        className="flex items-center gap-1"
+        role="group"
+        aria-label={t('libraryPage.displayMode')}
+        data-testid="playlist-display-toggle"
+      >
+        <button
+          type="button"
+          className={`btn btn-ghost px-2 py-1.5 ${viewMode === 'grid' ? 'text-brass-300' : 'text-paper-faint'}`}
+          aria-pressed={viewMode === 'grid'}
+          aria-label={t('libraryPage.gridView')}
+          data-testid="library-view-grid"
+          onClick={() => onViewMode('grid')}
+        >
+          <GridIcon size={16} />
+        </button>
+        <button
+          type="button"
+          className={`btn btn-ghost px-2 py-1.5 ${viewMode === 'list' ? 'text-brass-300' : 'text-paper-faint'}`}
+          aria-pressed={viewMode === 'list'}
+          aria-label={t('libraryPage.listView')}
+          data-testid="library-view-list"
+          onClick={() => onViewMode('list')}
+        >
+          <ListIcon size={16} />
+        </button>
+      </div>
+      {sheetOpen ? (
+        <PlaylistSortSheet
+          sortMode={sortMode}
+          labels={labels}
+          onChoose={(mode) => {
+            onSortMode(mode);
+            closeSheet();
+          }}
+          onClose={closeSheet}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+// The playlist section body: the grid renders one cell per root playlist
+// with that group's nested playlists listed under the card, and the compact
+// list renders each root as a full-width row with the same nested rows
+// indented beneath. Both orders come from the sorted tree, so a sort
+// choice reaches every sibling group at every depth.
+function PlaylistHierarchy({
+  playlists,
+  viewMode,
+  sortMode,
+  locale,
+}: {
+  playlists: PlaylistSummary[];
+  viewMode: LibraryViewMode;
+  sortMode: LibrarySortMode;
+  locale: string;
+}) {
+  const tree = useMemo(() => buildPlaylistTree(playlists), [playlists]);
+  const ordered = useMemo(() => sortPlaylistTree(tree.roots, sortMode, locale), [tree, sortMode, locale]);
+  if (viewMode === 'list') {
+    return (
+      <div className="space-y-1" data-testid="playlist-list">
+        {ordered.map((branch) => (
+          <div key={branch.playlist.id}>
+            <PlaylistListRow playlist={branch.playlist} locale={locale} />
+            {branch.children.length > 0 ? (
+              <div className="ml-4 border-l border-white/10 pl-2">
+                <NestedPlaylistRows branches={branch.children} depth={0} />
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" data-testid="playlist-grid">
+      {ordered.map((branch) => (
         <div key={branch.playlist.id} className="flex flex-col gap-3">
           <PlaylistCard playlist={branch.playlist} />
           {branch.children.length > 0 ? <NestedPlaylistRows branches={branch.children} depth={0} /> : null}
@@ -446,12 +704,22 @@ function PlaylistTagFilter({ playlists }: { playlists: PlaylistSummary[] }) {
 
 export function LibraryPage() {
   const { t } = useTranslation();
+  const locale = useUiLocale();
   const albumPages = useInfiniteQuery(albumPagesQuery('alphabetical'));
   const artistPages = useInfiniteQuery(artistPagesQuery());
   const playlists = useQuery(playlistListQuery());
   const liked = useQuery({ ...likedTracksQuery(), select: (tracks) => tracks.length });
   const history = useInfiniteQuery(historyPagesQuery());
   const identity = useQuery(meQuery());
+  const [viewPrefs, setViewPrefs] = useState<LibraryPrefs>(() => loadLibraryPrefs());
+
+  // Only an explicit control choice persists; a failed write keeps the
+  // session on the chosen display and the next visit starts from defaults.
+  const updateViewPrefs = (patch: Partial<Pick<LibraryPrefs, 'viewMode' | 'sortMode'>>) => {
+    const next = { ...viewPrefs, ...patch };
+    setViewPrefs(next);
+    saveLibraryPrefs(next);
+  };
 
   const albums = albumPages.data?.pages.flat() ?? [];
   const artists = artistPages.data?.pages.flat() ?? [];
@@ -481,7 +749,20 @@ export function LibraryPage() {
       <PlaylistTagFilter playlists={playlistRows} />
 
       <section aria-labelledby="playlists-heading">
-        <SectionHeader title={t('libraryPage.playlists')} id="playlists-heading" />
+        <SectionHeader
+          title={t('libraryPage.playlists')}
+          id="playlists-heading"
+          action={
+            playlistRows.length > 0 ? (
+              <PlaylistViewControls
+                viewMode={viewPrefs.viewMode}
+                sortMode={viewPrefs.sortMode}
+                onViewMode={(mode) => updateViewPrefs({ viewMode: mode })}
+                onSortMode={(mode) => updateViewPrefs({ sortMode: mode })}
+              />
+            ) : undefined
+          }
+        />
         <NewPlaylistControl />
         {playlists.isPending ? (
           <SkeletonGrid count={3} />
@@ -495,7 +776,12 @@ export function LibraryPage() {
         ) : (
           <div className="space-y-4">
             <PlaylistFinder playlists={playlistRows}>
-              <PlaylistHierarchy playlists={playlistRows} />
+              <PlaylistHierarchy
+                playlists={playlistRows}
+                viewMode={viewPrefs.viewMode}
+                sortMode={viewPrefs.sortMode}
+                locale={locale}
+              />
             </PlaylistFinder>
           </div>
         )}

@@ -6,6 +6,7 @@ import {
   descendantIds,
   matchPlaylistsByName,
   parentChoices,
+  sortPlaylistTree,
 } from './organization';
 
 function summary(id: string, parentId?: string, tags?: string[]): PlaylistSummary {
@@ -22,6 +23,10 @@ function summary(id: string, parentId?: string, tags?: string[]): PlaylistSummar
 
 function named(id: string, name: string, parentId?: string): PlaylistSummary {
   return { ...summary(id, parentId), name };
+}
+
+function stamped(id: string, name: string, updatedAt: string, parentId?: string): PlaylistSummary {
+  return { ...named(id, name, parentId), updatedAt };
 }
 
 describe('buildPlaylistTree', () => {
@@ -180,5 +185,102 @@ describe('matchPlaylistsByName', () => {
     // the loop rather than hanging.
     expect(matches?.find((match) => match.playlist.id === 'a')?.ancestors.map((ancestor) => ancestor.id)).toEqual(['b']);
     expect(matches?.find((match) => match.playlist.id === 'b')?.ancestors.map((ancestor) => ancestor.id)).toEqual(['a']);
+  });
+});
+
+describe('sortPlaylistTree', () => {
+  it('keeps the reported order unchanged for the default choice', () => {
+    const playlists = [named('b', 'Beta'), named('a', 'Alpha')];
+    const tree = buildPlaylistTree(playlists);
+    const ordered = sortPlaylistTree(tree.roots, 'default', 'en');
+    expect(ordered.map((branch) => branch.playlist.id)).toEqual(['b', 'a']);
+  });
+
+  it('sorts roots by name with the locale collation instead of code points', () => {
+    const playlists = [named('b', 'Banana'), named('c', 'apple'), named('a', 'Cherry')];
+    const tree = buildPlaylistTree(playlists);
+    const ordered = sortPlaylistTree(tree.roots, 'name', 'en');
+    expect(ordered.map((branch) => branch.playlist.id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('lets the listener language change the name order', () => {
+    const playlists = [named('z', 'Zebra'), named('a', 'Ärger')];
+    const tree = buildPlaylistTree(playlists);
+    const english = sortPlaylistTree(tree.roots, 'name', 'en');
+    const swedish = sortPlaylistTree(tree.roots, 'name', 'sv');
+    expect(english.map((branch) => branch.playlist.id)).toEqual(['a', 'z']);
+    expect(swedish.map((branch) => branch.playlist.id)).toEqual(['z', 'a']);
+  });
+
+  it('sorts every nested sibling group while keeping the hierarchy', () => {
+    const playlists = [
+      named('root-b', 'Beta'),
+      named('child-late', 'Late', 'root-b'),
+      named('child-early', 'Early', 'root-b'),
+      named('grandchild-2', 'Zulu', 'child-late'),
+      named('grandchild-1', 'Alpha', 'child-late'),
+      named('root-a', 'Alpha'),
+    ];
+    const tree = buildPlaylistTree(playlists);
+    const ordered = sortPlaylistTree(tree.roots, 'name', 'en');
+    expect(ordered.map((branch) => branch.playlist.id)).toEqual(['root-a', 'root-b']);
+    expect(ordered[1].children.map((branch) => branch.playlist.id)).toEqual(['child-early', 'child-late']);
+    const late = ordered[1].children[1];
+    expect(late.children.map((branch) => branch.playlist.id)).toEqual(['grandchild-1', 'grandchild-2']);
+  });
+
+  it('sorts orphans of missing parents together with the roots', () => {
+    const playlists = [named('zeta', 'Zeta'), named('orphan', 'Alpha', 'deleted-parent')];
+    const tree = buildPlaylistTree(playlists);
+    const ordered = sortPlaylistTree(tree.roots, 'name', 'en');
+    expect(ordered.map((branch) => branch.playlist.id)).toEqual(['orphan', 'zeta']);
+  });
+
+  it('keeps duplicate names in the reported order', () => {
+    const playlists = [named('second', 'Chill Mix'), named('first', 'Chill Mix'), named('aaa', 'Able')];
+    const tree = buildPlaylistTree(playlists);
+    const ordered = sortPlaylistTree(tree.roots, 'name', 'en');
+    expect(ordered.map((branch) => branch.playlist.id)).toEqual(['aaa', 'second', 'first']);
+  });
+
+  it('puts the most recently updated sibling first', () => {
+    const playlists = [
+      stamped('old', 'Old', '2026-01-01T00:00:00Z'),
+      stamped('new', 'New', '2026-03-01T00:00:00Z'),
+      stamped('mid', 'Mid', '2026-02-01T00:00:00Z'),
+    ];
+    const tree = buildPlaylistTree(playlists);
+    const ordered = sortPlaylistTree(tree.roots, 'updatedAt', 'en');
+    expect(ordered.map((branch) => branch.playlist.id)).toEqual(['new', 'mid', 'old']);
+  });
+
+  it('keeps equal update stamps in the reported order at every level', () => {
+    const playlists = [
+      stamped('root-b', 'Beta', '2026-02-01T00:00:00Z'),
+      stamped('c-2', 'Same', '2026-01-01T00:00:00Z', 'root-b'),
+      stamped('c-1', 'Same', '2026-01-01T00:00:00Z', 'root-b'),
+      stamped('root-a', 'Alpha', '2026-02-01T00:00:00Z'),
+    ];
+    const tree = buildPlaylistTree(playlists);
+    const ordered = sortPlaylistTree(tree.roots, 'updatedAt', 'en');
+    expect(ordered.map((branch) => branch.playlist.id)).toEqual(['root-b', 'root-a']);
+    expect(ordered[0].children.map((branch) => branch.playlist.id)).toEqual(['c-2', 'c-1']);
+  });
+
+  it('treats an unparseable stamp as the epoch instead of throwing', () => {
+    const playlists = [
+      stamped('broken', 'Broken', 'not-a-date'),
+      stamped('fresh', 'Fresh', '2026-05-01T00:00:00Z'),
+    ];
+    const tree = buildPlaylistTree(playlists);
+    const ordered = sortPlaylistTree(tree.roots, 'updatedAt', 'en');
+    expect(ordered.map((branch) => branch.playlist.id)).toEqual(['fresh', 'broken']);
+  });
+
+  it('leaves the reported tree untouched for later reuse', () => {
+    const playlists = [named('b', 'Beta'), named('a', 'Alpha')];
+    const tree = buildPlaylistTree(playlists);
+    sortPlaylistTree(tree.roots, 'name', 'en');
+    expect(tree.roots.map((branch) => branch.playlist.id)).toEqual(['b', 'a']);
   });
 });

@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import type { Album, Artist, PlaylistSummary } from '../api/client/types.gen';
 import { useAlbumPlayback } from '../player/useAlbumPlayback';
+import { formatDateTime } from '../lib/format';
 import { Artwork } from './Artwork';
 import { PlayIcon, PlaylistIcon } from './icons';
 
@@ -130,6 +131,46 @@ export function PlaylistSummaryRow({
       {context != null ? <span className="min-w-0 text-xs text-paper-faint [overflow-wrap:anywhere]">{context}</span> : null}
       <span className="text-xs text-paper-faint">{t('playlist.tracks', { count: playlist.trackCount })}</span>
       {tags.length > 0 ? <span className="text-xs text-paper-faint">{tags.join(', ')}</span> : null}
+    </Link>
+  );
+}
+
+// One Library compact-list row: artwork thumbnail beside the name, with the
+// track count, last updated stamp and tags as secondary text. It carries
+// the same information as the grid tile at list density, so both display
+// modes of one section stay comparable. The date line disappears when the
+// stamp does not parse rather than rendering an empty separator.
+export function PlaylistListRow({
+  playlist,
+  locale,
+  artworkId,
+}: {
+  playlist: PlaylistSummary;
+  locale: string;
+  artworkId?: string;
+}) {
+  const { t } = useTranslation();
+  const tags = playlist.tags ?? [];
+  const updated = formatDateTime(playlist.updatedAt, locale);
+  return (
+    <Link
+      to="/playlists/$playlistId"
+      params={{ playlistId: playlist.id }}
+      className="row-hover flex items-center gap-3 rounded-lg px-2 py-2"
+      data-testid="playlist-list-row"
+      data-playlist-id={playlist.id}
+    >
+      <span className="cover h-12 w-12 shrink-0 overflow-hidden rounded-md">
+        <Artwork opaqueId={artworkId} alt="" size={96} className="h-full w-full" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold text-paper">{playlist.name}</span>
+        <span className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-paper-faint">
+          <span>{t('playlist.tracks', { count: playlist.trackCount })}</span>
+          {updated.length > 0 ? <span>{t('libraryPage.lastUpdated', { datetime: updated })}</span> : null}
+          {tags.length > 0 ? <span>{tags.join(', ')}</span> : null}
+        </span>
+      </span>
     </Link>
   );
 }

@@ -1,4 +1,5 @@
 import type { PlaylistSummary } from '../api/client/types.gen';
+import type { LibrarySortMode } from './viewPrefs';
 
 // Playlist organization helpers shared by the Library hierarchy and the
 // playlist detail editor. All logic is pure: the playlist summaries arrive
@@ -58,6 +59,38 @@ function resolveParent(
     current = next.playlist;
   }
   return parentBranch.playlist.id;
+}
+
+// The time an updatedAt field stands for. An unparseable stamp counts as
+// the epoch, so a malformed field can never throw inside the comparator;
+// such siblings sort together and keep the reported list order.
+function updatedTime(iso: string): number {
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? 0 : time;
+}
+
+// Orders roots and every nested sibling group for one Library sort choice.
+// 'default' keeps the server-reported order untouched, so existing
+// installs see no change. 'name' compares with the listener's locale
+// collation so names sort the way the interface language reads. Equal
+// keys keep the reported list order at every level: Array#sort is stable
+// and no secondary key invents an order the library does not carry.
+export function sortPlaylistTree(
+  roots: PlaylistBranch[],
+  sort: LibrarySortMode,
+  locale: string,
+): PlaylistBranch[] {
+  if (sort === 'default') return roots;
+  const collator = new Intl.Collator(locale);
+  const compareSiblings = (a: PlaylistBranch, b: PlaylistBranch): number => {
+    if (sort === 'name') return collator.compare(a.playlist.name, b.playlist.name);
+    return updatedTime(b.playlist.updatedAt) - updatedTime(a.playlist.updatedAt);
+  };
+  const sortLevel = (branches: PlaylistBranch[]): PlaylistBranch[] =>
+    branches
+      .map((branch) => ({ ...branch, children: sortLevel(branch.children) }))
+      .sort(compareSiblings);
+  return sortLevel(roots);
 }
 
 // Collects the distinct tag choices of the library in first-seen order,

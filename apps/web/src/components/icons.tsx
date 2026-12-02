@@ -350,3 +350,46 @@ export function MoreIcon({ size, className }: IconProps) {
     </svg>
   );
 }
+
+export function GridIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <rect x="4" y="4" width="7" height="7" rx="1.5" />
+      <rect x="13" y="4" width="7" height="7" rx="1.5" />
+      <rect x="4" y="13" width="7" height="7" rx="1.5" />
+      <rect x="13" y="13" width="7" height="7" rx="1.5" />
+    </svg>
+  );
+}
+
+export function ListIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <rect x="4" y="5" width="5" height="5" rx="1" />
+      <path d="M12.5 6.5H20" />
+      <path d="M12.5 8.5H17" />
+      <rect x="4" y="14" width="5" height="5" rx="1" />
+      <path d="M12.5 15.5H20" />
+      <path d="M12.5 17.5H17" />
+    </svg>
+  );
+}
+
+export function SortIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M8 19.5v-15" />
+      <path d="M4.5 8 8 4.5 11.5 8" />
+      <path d="M16 4.5v15" />
+      <path d="M12.5 16 16 19.5 19.5 16" />
+    </svg>
+  );
+}
+
+export function CheckIcon({ size, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M5 12.5 10 17.5 19 7" />
+    </svg>
+  );
+}
