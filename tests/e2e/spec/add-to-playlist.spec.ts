@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ALICE, ORIGIN, signInThroughUi } from './helpers';
+import { ALICE, ORIGIN, audioFacts, expectAudioPlaying, markAudioElement, signInThroughUi } from './helpers';
 
 // Authenticated journey for the add-to-playlist chooser: desktop entry from
 // a track row, append order and duplicates through the explicit add-again
@@ -71,18 +71,27 @@ test('the desktop chooser appends by id, keeps order and duplicates, and returns
     await expect(row).toBeVisible();
     // The created playlists must be visible to the chooser's list query.
     await page.reload();
+    await row.getByRole('button', { name: `Play ${target.title}`, exact: true }).click();
+    await expectAudioPlaying(page);
+    await markAudioElement(page);
+    const playing = await audioFacts(page);
 
     const trigger = row.getByTestId('track-add-to-playlist');
     await trigger.click();
     const dialog = page.getByTestId('add-to-playlist-dialog');
     await expect(dialog).toBeVisible();
 
-    // Space on the dialog surface never reaches the global player shortcut:
-    // no audio element loads and the chooser stays open.
+    // The live stream keeps advancing on the same audio element while
+    // the dialog owns Space.
     await dialog.focus();
     await page.keyboard.press('Space');
-    await expect(page.locator('audio')).toHaveCount(0);
     await expect(dialog).toBeVisible();
+    await expectAudioPlaying(page);
+    expect(await audioFacts(page)).toMatchObject({
+      marker: playing.marker,
+      paused: false,
+      src: playing.src,
+    });
 
     // The track is already present: the state shows and only an explicit
     // add-again appends, keeping prior positions and the duplicate.
@@ -124,6 +133,9 @@ test('the desktop chooser appends by id, keeps order and duplicates, and returns
 });
 
 test('the mobile row menu reaches the chooser at 320 and 390', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('tanzin.appearance', JSON.stringify({ palette: 'lavender', mode: 'light' }));
+  });
   await signInThroughUi(page, ALICE);
   const headers = { Origin: ORIGIN };
   const suffix = Date.now().toString(36);
