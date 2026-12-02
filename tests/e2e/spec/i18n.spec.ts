@@ -2,7 +2,6 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   ALICE,
   ADMIN,
-  clearPlayEvents,
   expectAudioPlaying,
   markAudioElement,
   sidebarNav,
@@ -178,7 +177,6 @@ async function switchSettingsLanguageOnLibrary(page: Page, code: LanguageCode): 
 
 test('Burmese and Thai render counts and dates per locale', async ({ page }) => {
   test.setTimeout(120_000);
-  clearPlayEvents(['alice']);
   await signInThroughUi(page, ALICE);
 
   // Seed one qualified listen so the history surface has a row to render;
@@ -224,7 +222,7 @@ test('Burmese and Thai render counts and dates per locale', async ({ page }) => 
   // The seconds unit string equals the browser's own narrow unit format.
   const historyRows = page.locator('[data-testid="history-row"]');
   await expect(historyRows.first()).toBeVisible();
-  const seconds = await historyRows.locator('.timecode').last().innerText();
+  const seconds = await historyRows.first().locator('.timecode').last().innerText();
   const secondsMatchesIntl = await page.evaluate((text) => {
     const scripts = ['0123456789', '၀၁၂၃၄၅၆၇၈၉', '๐๑๒๓๔๕๖၇๘၉', '٠١٢٣٤٥٦٧٨٩', '০১২৩৪৫৬৭৮৯'];
     const digits = [...text].filter((ch) => scripts.some((script) => script.includes(ch)));
