@@ -2,6 +2,8 @@
 
 Tanzin is a self-hosted music player for a shared library. It provides private playlists, likes and listening history alongside catalog search, a playback queue, synchronized lyrics and audio quality controls.
 
+Tanzin is in beta.
+
 ## How it fits together
 
 | Area | Where to start |
@@ -40,3 +42,7 @@ Use the [production environment example](.env.production.example) to identify ho
 4. Use `scripts/prod-deploy.sh` for controlled upgrades and image rollback. Take a verified backup before updating an existing deployment. After a schema change, recovery may require restoring the pre-upgrade data as well as the images.
 
 For a handoff, record the Git revision, deployment mode, verification results and any open operational checks. Keep deployment logs and secret values in private operator storage.
+
+## License
+
+Tanzin source code is distributed under the GNU General Public License version 3 only (`GPL-3.0-only`). See [LICENSE](LICENSE). Third-party materials are governed by their own licenses.
