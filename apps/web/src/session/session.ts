@@ -10,6 +10,7 @@ import { apiErrorMessage, meQuery } from '../api/queries';
 import i18n from '../i18n';
 import { player } from '../player/controller';
 import { clearAllSnapshots } from '../player/persistence';
+import { clearRecentSelections } from './recentSelections';
 import { clearRecentSearches } from './recentSearches';
 
 let sharedQueryClient: QueryClient | null = null;
@@ -29,13 +30,14 @@ function requireClient(): QueryClient {
 
 // Catalog, search, personal library and admin reads belong to the signed-in
 // account; identity responses are separate. Everything else is kept.
-// Recent searches join the scrub: they are device memory bound to the
-// signed-in account, so an account switch or a lost session must forget
-// them together with the account's cached views.
+// Recent searches and result selections join the scrub: they are device
+// memory bound to the signed-in account, so an account switch or a lost
+// session must forget them together with the account's cached views.
 function clearAccountQueries(): void {
   const scoped = new Set(['catalog', 'search', 'library', 'admin']);
   requireClient().removeQueries({ predicate: (query) => scoped.has(String(query.queryKey[0])) });
   clearRecentSearches();
+  clearRecentSelections();
 }
 
 export interface Outcome {
@@ -106,6 +108,7 @@ export async function signOut(): Promise<void> {
   // go with it; the identity read re-fetches on the next sign-in.
   client.removeQueries({ predicate: (query) => String(query.queryKey[0]) !== 'me' });
   clearRecentSearches();
+  clearRecentSelections();
   signOutWasIntentional = true;
   client.setQueryData(meQuery().queryKey, null);
 }

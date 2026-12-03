@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { clearRecentSearches, getRecentSearches } from '../session/recentSearches';
+import { clearRecentSelections, getRecentSelections } from '../session/recentSelections';
 import { SearchPage } from './search';
 import '../i18n';
 
@@ -18,6 +19,8 @@ const fixtures = vi.hoisted(() => {
   const tide = { id: 'tr-tide', title: 'Low Tide', artist: 'Marea', artistId: 'ar-m', album: 'Saltwater', albumId: 'al-2', trackNumber: 1, durationMs: 84000 };
   return {
     tracks: [night, tide],
+    night,
+    tide,
     albums: [{ id: 'al-1', name: 'Café Lights', artist: 'Kesh Harbor', artistId: 'ar-k' }],
     artists: [{ id: 'ar-k', name: 'Kesh Harbor' }],
     playlists: [
@@ -29,6 +32,17 @@ const fixtures = vi.hoisted(() => {
 
 const catalogFetches = vi.hoisted(() => ({ count: 0, fail: false, playlistFail: false }));
 
+const personalState = vi.hoisted(() => ({
+  historyFail: false,
+  likesFail: false,
+  historyEvents: [] as Array<{ occurrenceId: string; occurredAt: string; listenedMs: number; track: { id: string; title: string; artist: string; artistId?: string; album: string; albumId?: string; trackNumber?: number; durationMs: number } }>,
+  likedTracks: [] as Array<{ id: string; title: string; artist: string; artistId?: string; album: string; albumId?: string; trackNumber?: number; durationMs: number }>,
+}));
+
+const accountState = vi.hoisted(() => ({
+  user: { id: 'ac-1', username: 'listener', role: 'listener' as const },
+}));
+
 const navigate = vi.hoisted(() => vi.fn());
 
 vi.mock('@tanstack/react-router', () => ({
@@ -37,9 +51,13 @@ vi.mock('@tanstack/react-router', () => ({
     params,
     to,
     ...rest
-  }: { children?: ReactNode; params?: Record<string, unknown>; to?: string } & Record<string, unknown>) => (
-    <a href={to ?? '#test'} {...rest}>{children}</a>
-  ),
+  }: { children?: ReactNode; params?: Record<string, unknown>; to?: string } & Record<string, unknown>) => {
+    let href = to ?? '#test';
+    for (const [key, value] of Object.entries(params ?? {})) {
+      href = href.replace(`$${key}`, String(value));
+    }
+    return <a href={href} {...rest}>{children}</a>;
+  },
   useNavigate: () => navigate,
 }));
 
@@ -58,7 +76,7 @@ vi.mock('../api/queries', async (importOriginal) => {
     ...actual,
     meQuery: () => ({
       queryKey: ['test', 'me'],
-      queryFn: async () => ({ id: 'ac-1', username: 'listener', role: 'listener' as const }),
+      queryFn: async () => accountState.user,
       staleTime: Infinity,
     }),
     searchQuery: (query: string) => ({
@@ -86,6 +104,24 @@ vi.mock('../api/queries', async (importOriginal) => {
         if (catalogFetches.playlistFail) throw new Error('playlists down');
         return fixtures.playlists;
       },
+      staleTime: Infinity,
+    }),
+    likedTracksQuery: () => ({
+      queryKey: ['test', 'likes'],
+      queryFn: async () => {
+        if (personalState.likesFail) throw new Error('likes down');
+        return personalState.likedTracks;
+      },
+      staleTime: Infinity,
+    }),
+    historyPagesQuery: () => ({
+      queryKey: ['test', 'history', 'paged'],
+      queryFn: async () => {
+        if (personalState.historyFail) throw new Error('history down');
+        return personalState.historyEvents;
+      },
+      initialPageParam: 0,
+      getNextPageParam: () => undefined,
       staleTime: Infinity,
     }),
   };
@@ -169,7 +205,13 @@ beforeEach(() => {
   catalogFetches.count = 0;
   catalogFetches.fail = false;
   catalogFetches.playlistFail = false;
+  personalState.historyFail = false;
+  personalState.likesFail = false;
+  personalState.historyEvents = [];
+  personalState.likedTracks = [];
+  accountState.user = { id: 'ac-1', username: 'listener', role: 'listener' as const };
   clearRecentSearches();
+  clearRecentSelections();
 });
 
 afterEach(() => {
@@ -296,5 +338,114 @@ describe('search page', () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({ to: '/search', search: { q: 'aurora' } }),
     );
+  });
+
+  it('leaves the field unfocused on entry', async () => {
+    const container = await renderPage('evening');
+    const field = container.querySelector('[data-testid="search-input"]');
+    expect(document.activeElement).not.toBe(field);
+    expect(field?.hasAttribute('autofocus')).toBe(false);
+  });
+
+  it('records a track selection only when the row title opens', async () => {
+    const container = await renderPage('evening');
+    await click(container, '[data-testid="track-row-title"]');
+    expect(getRecentSelections('ac-1')).toEqual([
+      { kind: 'track', id: 'tr-night', title: 'Nightdrive', artist: 'Kesh Harbor' },
+    ]);
+    // The results view never shows the start page sections mid-query.
+    expect(container.querySelector('[data-testid="recent-selections"]')).toBeNull();
+    // The artist reference inside the row is incidental activity.
+    await click(container, '[data-testid="track-row"] a[href^="/artists/"]');
+    expect(getRecentSelections('ac-1')).toHaveLength(1);
+  });
+
+  it('records album, artist and playlist selections from the result cards', async () => {
+    const container = await renderPage('evening');
+    await click(container, '[data-testid="album-card"] a');
+    await click(container, '[data-testid="artist-card"]');
+    await click(container, '[data-testid="search-playlist-matches"] a');
+    const selections = getRecentSelections('ac-1');
+    expect(selections).toEqual([
+      { kind: 'playlist', id: 'pl-parent', title: 'Evening Mix', trackCount: 4 },
+      { kind: 'artist', id: 'ar-k', title: 'Kesh Harbor' },
+      { kind: 'album', id: 'al-1', title: 'Café Lights', artist: 'Kesh Harbor' },
+    ]);
+  });
+
+  it('reopens and removes selections from the blank-field start page', async () => {
+    const container = await renderPage('evening');
+    await click(container, '[data-testid="track-row-title"]');
+    await click(container, '[data-testid="album-card"] a');
+    await switchProps(0, '', null);
+    const section = container.querySelector('[data-testid="recent-selections"]');
+    expect(section).not.toBeNull();
+    const entries = [...(section?.querySelectorAll('[data-testid="recent-selection-entry"]') ?? [])];
+    expect(entries.map((entry) => entry.getAttribute('href'))).toEqual(['/albums/al-1', '/tracks/tr-night']);
+    await click(container, '[data-testid="recent-selection-remove"]');
+    expect(getRecentSelections('ac-1')).toEqual([
+      { kind: 'track', id: 'tr-night', title: 'Nightdrive', artist: 'Kesh Harbor' },
+    ]);
+    await click(container, '[data-testid="recent-selections-clear"]');
+    expect(container.querySelector('[data-testid="recent-selections"]')).toBeNull();
+    expect(getRecentSelections('ac-1')).toEqual([]);
+  });
+
+  it('renders recently played with distinct tracks and liked tracks from the account queries', async () => {
+    personalState.historyEvents = [
+      { occurrenceId: 'occ-1', occurredAt: '2026-01-01T00:00:00Z', listenedMs: 96000, track: fixtures.night },
+      { occurrenceId: 'occ-2', occurredAt: '2026-01-01T01:00:00Z', listenedMs: 96000, track: fixtures.night },
+      { occurrenceId: 'occ-3', occurredAt: '2026-01-01T02:00:00Z', listenedMs: 84000, track: fixtures.tide },
+    ];
+    personalState.likedTracks = [fixtures.tide];
+    const container = await renderPage('');
+    const played = container.querySelector('[data-testid="search-recently-played"]');
+    expect(played?.querySelectorAll('[data-testid="track-row"]').length).toBe(2);
+    const liked = container.querySelector('[data-testid="search-liked"]');
+    expect(liked?.querySelectorAll('[data-testid="track-row"]').length).toBe(1);
+    // The blank field triggers no catalog search at all.
+    expect(catalogFetches.count).toBe(0);
+  });
+
+  it('omits empty groups and shows the fresh-account hint only when nothing exists', async () => {
+    const container = await renderPage('');
+    expect(container.querySelector('[data-testid="recent-searches"]')).toBeNull();
+    expect(container.querySelector('[data-testid="recent-selections"]')).toBeNull();
+    expect(container.querySelector('[data-testid="search-recently-played"]')).toBeNull();
+    expect(container.querySelector('[data-testid="search-liked"]')).toBeNull();
+    expect(container.textContent).toContain('Search the catalog');
+  });
+
+  it('keeps recently played usable while the liked source fails', async () => {
+    personalState.likesFail = true;
+    personalState.historyEvents = [
+      { occurrenceId: 'occ-1', occurredAt: '2026-01-01T00:00:00Z', listenedMs: 96000, track: fixtures.night },
+    ];
+    const container = await renderPage('');
+    expect(container.querySelector('[data-testid="search-liked-error"]')?.textContent).toContain('likes down');
+    expect(container.querySelector('[data-testid="search-recently-played"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="search-start"]')?.textContent).not.toContain('Search the catalog');
+  });
+
+  it('keeps liked tracks usable while the history source fails', async () => {
+    personalState.historyFail = true;
+    personalState.likedTracks = [fixtures.tide];
+    const container = await renderPage('');
+    expect(container.querySelector('[data-testid="search-history-error"]')?.textContent).toContain('history down');
+    expect(container.querySelector('[data-testid="search-liked"]')).not.toBeNull();
+  });
+
+  it('hides recent queries and selections after an account switch', async () => {
+    const container = await renderPage('evening');
+    await click(container, '[data-testid="track-row-title"]');
+    expect(getRecentSelections('ac-1')).toHaveLength(1);
+    await switchProps(0, '', null);
+    expect(container.querySelector('[data-testid="recent-selections"]')).not.toBeNull();
+    accountState.user = { id: 'ac-2', username: 'second', role: 'listener' as const };
+    const other = await renderPage('');
+    expect(other.querySelector('[data-testid="recent-selections"]')).toBeNull();
+    expect(other.querySelector('[data-testid="recent-searches"]')).toBeNull();
+    // Entries stay bound to the first account until the lifecycle clears them.
+    expect(getRecentSelections('ac-1')).toHaveLength(1);
   });
 });

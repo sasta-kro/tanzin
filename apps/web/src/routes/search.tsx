@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { meQuery, playlistListQuery, searchQuery } from '../api/queries';
+import { historyPagesQuery, likedTracksQuery, meQuery, playlistListQuery, searchQuery } from '../api/queries';
+import type { Album, Artist, PlaylistSummary, Track } from '../api/client/types.gen';
 import { matchPlaylistsByName } from '../library/organization';
-import { AlbumCard, ArtistCard, PlaylistSummaryRow } from '../components/cards';
+import { AlbumCard, ArtistCard, PlaylistSummaryRow, RecentSelectionRow } from '../components/cards';
 import { TrackList } from '../components/TrackList';
 import { EmptyState, ErrorState, SectionHeader, SkeletonRows } from '../components/states';
 import { CloseIcon, HistoryIcon, SearchIcon } from '../components/icons';
@@ -15,8 +16,19 @@ import {
   removeRecentSearch,
   useRecentSearches,
 } from '../session/recentSearches';
+import {
+  clearRecentSelections,
+  recordRecentSelection,
+  removeRecentSelection,
+  useRecentSelections,
+  type RecentSelection,
+} from '../session/recentSelections';
 
 const DEBOUNCE_MS = 300;
+
+// The start page shows a bounded slice of each personal section; the full
+// lists stay on their own pages.
+const START_TRACK_LIMIT = 6;
 
 export const SEARCH_TYPE_FILTERS = ['tracks', 'albums', 'artists', 'playlists'] as const;
 export type SearchTypeFilter = (typeof SEARCH_TYPE_FILTERS)[number];
@@ -136,6 +148,39 @@ export function SearchPage({
   const matches = playlistMatches ?? [];
 
   const recents = useRecentSearches(accountId);
+  const selections = useRecentSelections(accountId);
+
+  // The personal start-page sections only read while the field is blank; a
+  // committed query keeps the page on results and pauses the reads.
+  const history = useInfiniteQuery({ ...historyPagesQuery(), enabled: text.length === 0 });
+  const liked = useQuery({ ...likedTracksQuery(), enabled: text.length === 0 });
+  const recentPlayedTracks = useMemo(() => {
+    const seen = new Set<string>();
+    const distinct: Track[] = [];
+    for (const event of history.data?.pages.flat() ?? []) {
+      if (seen.has(event.track.id)) continue;
+      seen.add(event.track.id);
+      distinct.push(event.track);
+      if (distinct.length === START_TRACK_LIMIT) break;
+    }
+    return distinct;
+  }, [history.data]);
+  const likedSlice = useMemo(() => (liked.data ?? []).slice(0, START_TRACK_LIMIT), [liked.data]);
+
+  // Selections record the destination the listener opened from the result
+  // list. The artist and album references inside a track row, and the play
+  // controls, are incidental activity and never record their own entries.
+  const recordSelection = (selection: RecentSelection) => {
+    if (accountId != null) recordRecentSelection(accountId, selection);
+  };
+  const recordTrackSelection = (track: Track) =>
+    recordSelection({ kind: 'track', id: track.id, title: track.title, artist: track.artist });
+  const recordAlbumSelection = (album: Album) =>
+    recordSelection({ kind: 'album', id: album.id, title: album.name, artist: album.artist });
+  const recordArtistSelection = (artist: Artist) =>
+    recordSelection({ kind: 'artist', id: artist.id, title: artist.name });
+  const recordPlaylistSelection = (playlist: PlaylistSummary) =>
+    recordSelection({ kind: 'playlist', id: playlist.id, title: playlist.name, trackCount: playlist.trackCount });
 
   const renderPlaylistMatches = () => (
     <section aria-label={t('search.matchingPlaylists')} data-testid="search-playlist-matches">
@@ -153,6 +198,7 @@ export function SearchPage({
                     })
                   : undefined
               }
+              onOpen={recordPlaylistSelection}
             />
           </li>
         ))}
@@ -201,14 +247,14 @@ export function SearchPage({
     }
     if (kind === 'tracks') {
       return (
-        <TrackList tracks={tracks} context={{ label: t('search.resultsFor', { query }) }} showAlbumColumn />
+        <TrackList tracks={tracks} context={{ label: t('search.resultsFor', { query }) }} showAlbumColumn onRowOpen={recordTrackSelection} />
       );
     }
     if (kind === 'albums') {
       return (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {albums.map((album) => (
-            <AlbumCard key={album.id} album={album} />
+            <AlbumCard key={album.id} album={album} onOpen={recordAlbumSelection} />
           ))}
         </div>
       );
@@ -216,7 +262,7 @@ export function SearchPage({
     return (
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
         {artists.map((artist) => (
-          <ArtistCard key={artist.id} artist={artist} />
+          <ArtistCard key={artist.id} artist={artist} onOpen={recordArtistSelection} />
         ))}
       </div>
     );
@@ -243,7 +289,6 @@ export function SearchPage({
           type="search"
           placeholder={t('search.placeholder')}
           aria-label={t('search.label')}
-          autoFocus
           value={text}
           onChange={(event) => {
             const next = event.target.value;
@@ -256,48 +301,128 @@ export function SearchPage({
         />
       </div>
 
-      {text.length === 0 && recents.length > 0 ? (
-        <section aria-label={t('search.recentSearches')} data-testid="recent-searches" className="max-w-2xl">
-          <SectionHeader
-            title={t('search.recentSearches')}
-            action={
-              <button
-                type="button"
-                className="btn btn-ghost px-3 py-1.5 text-sm"
-                data-testid="recent-searches-clear"
-                onClick={() => clearRecentSearches()}
-              >
-                {t('search.clearRecentSearches')}
-              </button>
-            }
-          />
-          <ul className="space-y-1">
-            {recents.map((recent) => (
-              <li key={recent} className="flex items-center gap-1">
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-paper-dim transition hover:bg-white/5 hover:text-paper"
-                  data-testid="recent-search-entry"
-                  onClick={() => runRecentSearch(recent)}
-                >
-                  <HistoryIcon size={15} className="shrink-0 text-paper-faint" />
-                  <span className="truncate">{recent}</span>
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn shrink-0"
-                  aria-label={t('search.removeRecentSearch', { query: recent })}
-                  data-testid="recent-search-remove"
-                  onClick={() => {
-                    if (accountId != null) removeRecentSearch(accountId, recent);
-                  }}
-                >
-                  <CloseIcon size={14} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+      {text.length === 0 ? (
+        <div className="space-y-8" data-testid="search-start">
+          {recents.length > 0 ? (
+            <section aria-label={t('search.recentSearches')} data-testid="recent-searches" className="max-w-2xl">
+              <SectionHeader
+                title={t('search.recentSearches')}
+                action={
+                  <button
+                    type="button"
+                    className="btn btn-ghost px-3 py-1.5 text-sm"
+                    data-testid="recent-searches-clear"
+                    onClick={() => clearRecentSearches()}
+                  >
+                    {t('search.clearRecentSearches')}
+                  </button>
+                }
+              />
+              <ul className="space-y-1">
+                {recents.map((recent) => (
+                  <li key={recent} className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-paper-dim transition hover:bg-white/5 hover:text-paper"
+                      data-testid="recent-search-entry"
+                      onClick={() => runRecentSearch(recent)}
+                    >
+                      <HistoryIcon size={15} className="shrink-0 text-paper-faint" />
+                      <span className="truncate">{recent}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn shrink-0"
+                      aria-label={t('search.removeRecentSearch', { query: recent })}
+                      data-testid="recent-search-remove"
+                      onClick={() => {
+                        if (accountId != null) removeRecentSearch(accountId, recent);
+                      }}
+                    >
+                      <CloseIcon size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {selections.length > 0 ? (
+            <section aria-label={t('search.recentSelections')} data-testid="recent-selections" className="max-w-2xl">
+              <SectionHeader
+                title={t('search.recentSelections')}
+                action={
+                  <button
+                    type="button"
+                    className="btn btn-ghost px-3 py-1.5 text-sm"
+                    data-testid="recent-selections-clear"
+                    onClick={() => clearRecentSelections()}
+                  >
+                    {t('search.clearRecentSelections')}
+                  </button>
+                }
+              />
+              <ul className="space-y-1">
+                {selections.map((selection) => (
+                  <RecentSelectionRow
+                    key={`${selection.kind}:${selection.id}`}
+                    selection={selection}
+                    removeLabel={t('search.removeRecentSelection', { name: selection.title })}
+                    onRemove={() => {
+                      if (accountId != null) removeRecentSelection(accountId, selection);
+                    }}
+                  />
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {history.isPending ? (
+            <section aria-label={t('search.recentlyPlayed')}>
+              <SectionHeader title={t('search.recentlyPlayed')} />
+              <SkeletonRows count={3} />
+            </section>
+          ) : history.isError ? (
+            <div data-testid="search-history-error" className="max-w-2xl">
+              <ErrorState message={history.error.message} onRetry={() => void history.refetch()} />
+            </div>
+          ) : recentPlayedTracks.length > 0 ? (
+            <section aria-label={t('search.recentlyPlayed')} data-testid="search-recently-played">
+              <SectionHeader title={t('search.recentlyPlayed')} />
+              <TrackList
+                tracks={recentPlayedTracks}
+                context={{ label: t('search.recentlyPlayed') }}
+                showAlbumColumn
+                showIndex={false}
+              />
+            </section>
+          ) : null}
+
+          {liked.isPending ? (
+            <section aria-label={t('liked.title')}>
+              <SectionHeader title={t('liked.title')} />
+              <SkeletonRows count={3} />
+            </section>
+          ) : liked.isError ? (
+            <div data-testid="search-liked-error" className="max-w-2xl">
+              <ErrorState message={liked.error.message} onRetry={() => void liked.refetch()} />
+            </div>
+          ) : likedSlice.length > 0 ? (
+            <section aria-label={t('liked.title')} data-testid="search-liked">
+              <SectionHeader title={t('liked.title')} />
+              <TrackList tracks={likedSlice} context={{ label: t('liked.title') }} showAlbumColumn />
+            </section>
+          ) : null}
+
+          {recents.length === 0
+            && selections.length === 0
+            && history.isSuccess
+            && liked.isSuccess
+            && recentPlayedTracks.length === 0
+            && likedSlice.length === 0 ? (
+              <EmptyState title={t('search.startTitle')} hint={t('search.startHint')} />
+            ) : null}
+        </div>
       ) : null}
 
       {query.length === 0 ? null : (
@@ -346,6 +471,7 @@ export function SearchPage({
                         tracks={tracks}
                         context={{ label: t('search.resultsFor', { query }) }}
                         showAlbumColumn
+                        onRowOpen={recordTrackSelection}
                       />
                     </section>
                   ) : null}
@@ -354,7 +480,7 @@ export function SearchPage({
                       <SectionHeader title={t('search.albums')} />
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                         {albums.map((album) => (
-                          <AlbumCard key={album.id} album={album} />
+                          <AlbumCard key={album.id} album={album} onOpen={recordAlbumSelection} />
                         ))}
                       </div>
                     </section>
@@ -364,7 +490,7 @@ export function SearchPage({
                       <SectionHeader title={t('search.artists')} />
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                         {artists.map((artist) => (
-                          <ArtistCard key={artist.id} artist={artist} />
+                          <ArtistCard key={artist.id} artist={artist} onOpen={recordArtistSelection} />
                         ))}
                       </div>
                     </section>

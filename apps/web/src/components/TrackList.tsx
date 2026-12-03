@@ -28,6 +28,11 @@ interface TrackListProps {
   // position column shows that original position, and rowActions receive
   // it so positional edits address the correct occurrence.
   origin?: { tracks: Track[]; positions: number[] };
+  // Optional hook for the row's own destination: it fires when the title
+  // link opens the song page, not for the artist, album or playback
+  // controls beside it, so callers can distinguish an explicit selection
+  // from incidental row activity.
+  onRowOpen?: (track: Track) => void;
 }
 
 // Shared track row. The title navigates to the song page while the row
@@ -35,7 +40,7 @@ interface TrackListProps {
 // a song page never disturbs playback. Below the md breakpoint the queue
 // and playlist actions collapse behind the compact row menu so narrow rows
 // keep a readable title; every earlier behavior stays reachable.
-export function TrackList({ tracks, context, showAlbumColumn = false, showIndex = true, rowActions, origin }: TrackListProps) {
+export function TrackList({ tracks, context, showAlbumColumn = false, showIndex = true, rowActions, origin, onRowOpen }: TrackListProps) {
   const { t } = useTranslation();
   const currentUid = playerStore((state) => state.queue.currentUid);
   const entries = playerStore((state) => state.queue.entries);
@@ -88,6 +93,7 @@ export function TrackList({ tracks, context, showAlbumColumn = false, showIndex 
                   params={{ trackId: track.id }}
                   className="hover:text-brass-300 hover:underline"
                   data-testid="track-row-title"
+                  onClick={() => onRowOpen?.(track)}
                 >
                   {track.title}
                 </Link>
