@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { historyPagesQuery, likedTracksQuery, meQuery, playlistListQuery, searchQuery } from '../api/queries';
 import type { Album, Artist, PlaylistSummary, Track } from '../api/client/types.gen';
@@ -155,17 +155,25 @@ export function SearchPage({
   // committed query keeps the page on results and pauses the reads.
   const history = useInfiniteQuery({ ...historyPagesQuery(), enabled: showStartPage });
   const liked = useQuery({ ...likedTracksQuery(), enabled: showStartPage });
-  const recentPlayedTracks = useMemo(() => {
-    const seen = new Set<string>();
-    const distinct: Track[] = [];
-    for (const event of history.data?.pages.flat() ?? []) {
-      if (seen.has(event.track.id)) continue;
-      seen.add(event.track.id);
-      distinct.push(event.track);
-      if (distinct.length === START_TRACK_LIMIT) break;
+  const recentTracks = useMemo(() => {
+    const termsByTrackId = new Map<string, string>();
+    for (const { track } of history.data?.pages.flat() ?? []) {
+      if (termsByTrackId.has(track.id)) continue;
+      termsByTrackId.set(track.id, track.title.trim().slice(0, 100));
+      if (termsByTrackId.size === START_TRACK_LIMIT) break;
     }
-    return distinct;
+    return { ids: [...termsByTrackId.keys()], terms: [...new Set(termsByTrackId.values())].filter(Boolean) };
   }, [history.data]);
+  // Navidrome can still return a missing track by ID. Search excludes those
+  // records, so validate the bounded shelf against the searchable catalog.
+  const recentPlayed = useQueries({
+    queries: recentTracks.terms.map((term) => ({ ...searchQuery(term), enabled: showStartPage, retry: false })),
+    combine: (entries) => {
+      const available = new Map(entries.flatMap(({ data }) => data?.tracks.map((track) => [track.id, track] as const) ?? []));
+      const tracks = recentTracks.ids.map((id) => available.get(id)).filter((track) => track != null);
+      return { tracks, isPending: entries.some((entry) => entry.isPending) };
+    },
+  });
   const likedSlice = useMemo(() => (liked.data ?? []).slice(0, START_TRACK_LIMIT), [liked.data]);
 
   // Selections record the destination the listener opened from the result
@@ -378,7 +386,7 @@ export function SearchPage({
             </section>
           ) : null}
 
-          {history.isPending ? (
+          {history.isPending || recentPlayed.isPending ? (
             <section aria-label={t('search.recentlyPlayed')}>
               <SectionHeader title={t('search.recentlyPlayed')} />
               <SkeletonRows count={3} />
@@ -387,11 +395,11 @@ export function SearchPage({
             <div data-testid="search-history-error" className="max-w-2xl">
               <ErrorState message={history.error.message} onRetry={() => void history.refetch()} />
             </div>
-          ) : recentPlayedTracks.length > 0 ? (
+          ) : recentPlayed.tracks.length > 0 ? (
             <section aria-label={t('search.recentlyPlayed')} data-testid="search-recently-played">
               <SectionHeader title={t('search.recentlyPlayed')} />
               <TrackList
-                tracks={recentPlayedTracks}
+                tracks={recentPlayed.tracks}
                 context={{ label: t('search.recentlyPlayed') }}
                 showAlbumColumn
                 showIndex={false}
@@ -419,7 +427,8 @@ export function SearchPage({
             && selections.length === 0
             && history.isSuccess
             && liked.isSuccess
-            && recentPlayedTracks.length === 0
+            && !recentPlayed.isPending
+            && recentPlayed.tracks.length === 0
             && likedSlice.length === 0 ? (
               <EmptyState title={t('search.startTitle')} hint={t('search.startHint')} />
             ) : null}

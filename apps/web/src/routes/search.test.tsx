@@ -35,6 +35,7 @@ const catalogFetches = vi.hoisted(() => ({ count: 0, fail: false, playlistFail: 
 const personalState = vi.hoisted(() => ({
   historyFail: false,
   likesFail: false,
+  retiredTracks: [] as string[],
   historyEvents: [] as Array<{ occurrenceId: string; occurredAt: string; listenedMs: number; track: { id: string; title: string; artist: string; artistId?: string; album: string; albumId?: string; trackNumber?: number; durationMs: number } }>,
   likedTracks: [] as Array<{ id: string; title: string; artist: string; artistId?: string; album: string; albumId?: string; trackNumber?: number; durationMs: number }>,
 }));
@@ -85,15 +86,15 @@ vi.mock('../api/queries', async (importOriginal) => {
         catalogFetches.count += 1;
         if (catalogFetches.fail) throw new Error('catalog down');
         const searched = String(queryKey[2]);
-        if (!searched.includes('evening')) {
-          return { query: searched, limit: 20, tracks: [], artists: [], albums: [] };
-        }
+        const matchesFixtureSearch = searched.includes('evening');
         return {
           query: searched,
           limit: 20,
-          tracks: fixtures.tracks,
-          artists: fixtures.artists,
-          albums: fixtures.albums,
+          tracks: matchesFixtureSearch
+            ? fixtures.tracks
+            : fixtures.tracks.filter((track) => track.title === searched && !personalState.retiredTracks.includes(track.id)),
+          artists: matchesFixtureSearch ? fixtures.artists : [],
+          albums: matchesFixtureSearch ? fixtures.albums : [],
         };
       },
       staleTime: Infinity,
@@ -207,6 +208,7 @@ beforeEach(() => {
   catalogFetches.playlistFail = false;
   personalState.historyFail = false;
   personalState.likesFail = false;
+  personalState.retiredTracks = [];
   personalState.historyEvents = [];
   personalState.likedTracks = [];
   accountState.user = { id: 'ac-1', username: 'listener', role: 'listener' as const };
@@ -415,8 +417,20 @@ describe('search page', () => {
     expect(played?.querySelectorAll('[data-testid="track-row"]').length).toBe(2);
     const liked = container.querySelector('[data-testid="search-liked"]');
     expect(liked?.querySelectorAll('[data-testid="track-row"]').length).toBe(1);
-    // The blank field triggers no catalog search at all.
-    expect(catalogFetches.count).toBe(0);
+    // The only catalog requests confirm the two distinct history tracks.
+    expect(catalogFetches.count).toBe(2);
+  });
+
+  it('omits unavailable tracks from recently played', async () => {
+    personalState.retiredTracks = [fixtures.night.id];
+    personalState.historyEvents = [
+      { occurrenceId: 'occ-1', occurredAt: '2026-01-01T01:00:00Z', listenedMs: 96000, track: fixtures.night },
+      { occurrenceId: 'occ-2', occurredAt: '2026-01-01T00:00:00Z', listenedMs: 84000, track: fixtures.tide },
+    ];
+    const container = await renderPage('');
+    const played = container.querySelector('[data-testid="search-recently-played"]');
+    expect(played?.textContent).toContain(fixtures.tide.title);
+    expect(played?.textContent).not.toContain(fixtures.night.title);
   });
 
   it('omits empty groups and shows the fresh-account hint only when nothing exists', async () => {
