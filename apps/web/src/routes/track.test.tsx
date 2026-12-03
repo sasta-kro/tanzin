@@ -72,6 +72,9 @@ vi.mock('../player/controller', () => ({
     togglePlayPause: vi.fn(),
     queueTrackNext: vi.fn(),
     queueTrackLast: vi.fn(),
+    previous: vi.fn(),
+    next: vi.fn(),
+    seekMs: vi.fn(),
   },
 }));
 
@@ -162,6 +165,8 @@ afterEach(() => {
   vi.mocked(player.togglePlayPause).mockClear();
   vi.mocked(player.queueTrackNext).mockClear();
   vi.mocked(player.queueTrackLast).mockClear();
+  vi.mocked(player.previous).mockClear();
+  vi.mocked(player.next).mockClear();
   resetQueue();
   for (const { root, container } of roots.splice(0)) {
     act(() => {
@@ -171,6 +176,28 @@ afterEach(() => {
   }
   document.body.querySelectorAll('[data-testid="tooltip"]').forEach((node) => node.remove());
 });
+
+function setCurrentTrack(track: Track): void {
+  playerStore.setState({
+    queue: {
+      entries: [{ uid: 'uid-1', track: trackFromApi(track) }],
+      order: ['uid-1'],
+      naturalOrder: ['uid-1'],
+      currentUid: 'uid-1',
+      repeat: 'off',
+      shuffle: false,
+    },
+    status: 'paused',
+    positionMs: 0,
+    durationMs: track.durationMs,
+  });
+}
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+}
 
 describe('song page', () => {
   it('renders the hero, artist context, releases, catalog picks, album tracks and metadata', async () => {
@@ -207,23 +234,44 @@ describe('song page', () => {
   });
 
   it('offers resume for the current track instead of restarting it', async () => {
-    playerStore.setState({
-      queue: {
-        entries: [{ uid: 'uid-1', track: trackFromApi(fixtures.albumTracks[1]) }],
-        order: ['uid-1'],
-        naturalOrder: ['uid-1'],
-        currentUid: 'uid-1',
-        repeat: 'off',
-        shuffle: false,
-      },
-      status: 'paused',
-    });
+    setCurrentTrack(fixtures.albumTracks[1]);
     const container = await renderPage();
     const play = find(container, 'play-track');
     expect(play.textContent).toContain('Resume');
     click(play);
     expect(vi.mocked(player.togglePlayPause)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(player.playTrackList)).not.toHaveBeenCalled();
+  });
+
+  it('shows the scrubber and step controls only while this page is the playing song', async () => {
+    const container = await renderPage();
+    // A different song page never steers the playing track.
+    expect(container.querySelector('[data-testid="track-hero-seek"]')).toBeNull();
+    expect(container.querySelector('[data-testid="track-hero-previous"]')).toBeNull();
+    expect(container.querySelector('[data-testid="track-hero-next"]')).toBeNull();
+
+    // Starting the page's song brings the controls up, with elapsed and
+    // total time and the pill as the single hero play control.
+    setCurrentTrack(fixtures.albumTracks[1]);
+    await flush();
+    const seek = find(container, 'track-hero-seek');
+    expect(seek.getAttribute('type')).toBe('range');
+    expect(find(container, 'track-hero-seek-current').textContent).toBe('0:00');
+    expect(find(container, 'track-hero-seek-duration').textContent).toBe('1:21');
+    expect(container.querySelectorAll('[data-testid="play-track"]').length).toBe(1);
+    expect(container.querySelector('[data-testid="play-pause"]')).toBeNull();
+    click(find(container, 'track-hero-previous'));
+    expect(vi.mocked(player.previous)).toHaveBeenCalledTimes(1);
+    click(find(container, 'track-hero-next'));
+    expect(vi.mocked(player.next)).toHaveBeenCalledTimes(1);
+
+    // The rule follows a track change: another current song takes the
+    // surface away again.
+    setCurrentTrack(fixtures.albumTracks[0]);
+    await flush();
+    expect(container.querySelector('[data-testid="track-hero-seek"]')).toBeNull();
+    expect(container.querySelector('[data-testid="track-hero-previous"]')).toBeNull();
+    expect(container.querySelector('[data-testid="track-hero-next"]')).toBeNull();
   });
 
   it('expands long lyrics from the preview', async () => {

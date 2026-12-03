@@ -16,6 +16,7 @@ import type { Track } from '../api/client/types.gen';
 import { formatMs } from '../lib/format';
 import { Artwork } from '../components/Artwork';
 import { AlbumCard } from '../components/cards';
+import { NextTrackButton, PreviousTrackButton, SeekBar } from '../components/controls';
 import { Tooltip } from '../components/Tooltip';
 import { TrackList } from '../components/TrackList';
 import { TrackLikeButton } from '../components/TrackLikeButton';
@@ -162,6 +163,10 @@ function StaticLyrics({ trackId }: { trackId: string }) {
 export function TrackPage({ trackId }: { trackId: string }) {
   const { t } = useTranslation();
   const track = useQuery(trackDetailQuery(trackId));
+  // The hero playback surface exists only while this page's song is the one
+  // the queue is playing: a different song page never steers or seeks the
+  // playing track, and starting the page's song brings the controls up.
+  const { isCurrent } = useIsTrackCurrent(track.data?.id ?? '');
 
   const albumId = track.data?.albumId ?? null;
   const artistId = track.data?.artistId ?? null;
@@ -307,7 +312,11 @@ export function TrackPage({ trackId }: { trackId: string }) {
             <span>{formatMs(detail.durationMs)}</span>
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3 sm:justify-start">
+            {isCurrent ? (
+              <PreviousTrackButton className="icon-btn transport md-hide" testid="track-hero-previous" />
+            ) : null}
             <TrackPlayControl track={detail} albumTracks={albumTracks} testid="play-track" />
+            {isCurrent ? <NextTrackButton className="icon-btn transport md-hide" testid="track-hero-next" /> : null}
             <TrackLikeButton track={detail} size={20} />
             <Tooltip label={t('tracks.playNextTitle')}>
               <button
@@ -331,6 +340,15 @@ export function TrackPage({ trackId }: { trackId: string }) {
             </Tooltip>
             <TrackAddToPlaylistButton track={detail} />
           </div>
+          {/* The current-track scrubber rides under the hero actions below
+            * the desktop dock breakpoint; the dock owns seeking from there
+            * up. It carries no play control, so the pill stays the one hero
+            * play button on every width. */}
+          {isCurrent ? (
+            <div className="mt-4 md:hidden" data-testid="track-hero-seek-surface">
+              <SeekBar testid="track-hero-seek" touch />
+            </div>
+          ) : null}
         </div>
       </header>
 

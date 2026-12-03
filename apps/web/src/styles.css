@@ -260,6 +260,14 @@ body {
   }
 }
 
+/* Song hero transport on the phone: the shared step buttons at the 44px
+ * touch size. Declared beside .icon-btn at its cascade strength because
+ * the utilities layer cannot override this class's dimensions. */
+.icon-btn.transport {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
 /* Shared control tooltip: portaled with fixed placement so overflow and
  * scroll regions never clip it, and pointer-transparent so it never blocks
  * the control it names. It appears without motion, so reduced-motion
@@ -370,6 +378,15 @@ input[type="range"].rail::-moz-range-thumb {
   border-radius: 999px;
   background: var(--ink);
   border: none;
+}
+
+/* Touch seek target: symmetric padding widens the hit surface to 44 CSS
+ * pixels while the drawn track and thumb keep their exact geometry inside
+ * the unchanged 18px content box. Only surfaces shown below the desktop
+ * dock breakpoint carry the class. */
+input[type="range"].rail.rail-touch {
+  height: 44px;
+  padding-block: 13px;
 }
 
 /* --------------------------------------------------------------------------

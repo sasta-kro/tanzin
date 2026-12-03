@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
+import { currentEntry } from '../player/queue';
 import { spokenTime, formatMs } from '../lib/format';
 import { Tooltip } from './Tooltip';
 import {
@@ -53,16 +54,46 @@ export function PlayPauseButton({ testid, size = 'md' }: { testid: string; size?
 }
 
 // Seek rail with local scrub preview; commits on release so dragging does
-// not hammer the audio element.
-export function SeekBar({ testid = 'seek', large = false }: { testid?: string; large?: boolean }) {
+// not hammer the audio element. The pending scrub carries the queue entry
+// it started on: a track change while dragging (auto advance, queue reset,
+// a linked-tab update) drops it, so a release can never seek the new track.
+// Interrupted gestures (pointercancel, touchcancel) clear the preview
+// without committing, instead of freezing it or leaking into a later
+// release.
+export function SeekBar({
+  testid = 'seek',
+  large = false,
+  touch = false,
+}: {
+  testid?: string;
+  large?: boolean;
+  touch?: boolean;
+}) {
   const { t } = useTranslation();
   const positionMs = playerStore((state) => state.positionMs);
   const durationMs = playerStore((state) => state.durationMs);
-  const [scrubMs, setScrubMs] = useState<number | null>(null);
+  const entryUid = playerStore((state) => currentEntry(state.queue)?.uid ?? null);
+  const [scrub, setScrub] = useState<{ uid: string | null; ms: number } | null>(null);
 
-  const value = scrubMs ?? positionMs;
+  // A scrub from a superseded entry is never shown either: the value snaps
+  // back to the live position the moment the entry changes.
+  const pendingMs = scrub != null && scrub.uid === entryUid ? scrub.ms : null;
+  const value = pendingMs ?? positionMs;
   const max = Math.max(durationMs, 1);
   const fill = `${Math.min(100, (value / max) * 100)}%`;
+
+  const commitScrub = () => {
+    if (scrub == null) return;
+    setScrub(null);
+    // The live entry is read at release: a store update can land between
+    // the last render and this event, still inside the same drag.
+    const liveUid = currentEntry(playerStore.getState().queue)?.uid ?? null;
+    if (scrub.uid !== liveUid) return;
+    player.seekMs(scrub.ms);
+  };
+  const cancelScrub = () => {
+    setScrub(null);
+  };
 
   return (
     <div className={`flex w-full items-center gap-3 ${large ? 'gap-4' : ''}`}>
@@ -71,7 +102,7 @@ export function SeekBar({ testid = 'seek', large = false }: { testid?: string; l
       </span>
       <input
         type="range"
-        className="rail flex-1"
+        className={`rail flex-1 ${touch ? 'rail-touch' : ''}`}
         data-testid={testid}
         min={0}
         max={Math.max(durationMs, 1)}
@@ -80,27 +111,64 @@ export function SeekBar({ testid = 'seek', large = false }: { testid?: string; l
         aria-label={t('controls.seek')}
         aria-valuetext={t('controls.seekValue', { current: spokenTime(value), total: spokenTime(durationMs) })}
         style={{ ['--fill' as string]: fill }}
-        onChange={(event) => setScrubMs(Number(event.target.value))}
-        onPointerUp={() => {
-          if (scrubMs != null) player.seekMs(scrubMs);
-          setScrubMs(null);
-        }}
+        onChange={(event) => setScrub({ uid: entryUid, ms: Number(event.target.value) })}
+        onPointerUp={commitScrub}
+        onPointerCancel={cancelScrub}
         onKeyUp={(event) => {
           // Keyboard steps commit per press so arrow keys seek audibly.
           if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') {
-            if (scrubMs != null) player.seekMs(scrubMs);
-            setScrubMs(null);
+            commitScrub();
           }
         }}
-        onTouchEnd={() => {
-          if (scrubMs != null) player.seekMs(scrubMs);
-          setScrubMs(null);
-        }}
+        onTouchEnd={commitScrub}
+        onTouchCancel={cancelScrub}
       />
       <span className="timecode w-10" data-testid={`${testid}-duration`}>
         {formatMs(durationMs)}
       </span>
     </div>
+  );
+}
+
+// Shared step controls so the dock transport and the song hero drive the
+// same queue actions with the same accessible names.
+export function PreviousTrackButton({
+  size = 20,
+  className = 'icon-btn',
+  testid = 'previous',
+}: {
+  size?: number;
+  className?: string;
+  testid?: string;
+}) {
+  const { t } = useTranslation();
+  const label = t('controls.previousTrack');
+  return (
+    <Tooltip label={label}>
+      <button type="button" className={className} data-testid={testid} aria-label={label} onClick={() => player.previous()}>
+        <PreviousIcon size={size} />
+      </button>
+    </Tooltip>
+  );
+}
+
+export function NextTrackButton({
+  size = 20,
+  className = 'icon-btn',
+  testid = 'next',
+}: {
+  size?: number;
+  className?: string;
+  testid?: string;
+}) {
+  const { t } = useTranslation();
+  const label = t('controls.nextTrack');
+  return (
+    <Tooltip label={label}>
+      <button type="button" className={className} data-testid={testid} aria-label={label} onClick={() => player.next()}>
+        <NextIcon size={size} />
+      </button>
+    </Tooltip>
   );
 }
 
@@ -110,8 +178,6 @@ export function TransportControls({ size = 'md' }: { size?: 'md' | 'lg' }) {
   const repeat = playerStore((state) => state.queue.repeat);
   const iconSize = size === 'lg' ? 22 : 18;
   const shuffleLabel = shuffle ? t('controls.shuffleOn') : t('controls.shuffleOff');
-  const previousLabel = t('controls.previousTrack');
-  const nextLabel = t('controls.nextTrack');
   const repeatLabel =
     repeat === 'off' ? t('controls.repeatOff') : repeat === 'one' ? t('controls.repeatOne') : t('controls.repeatAll');
   return (
@@ -128,17 +194,9 @@ export function TransportControls({ size = 'md' }: { size?: 'md' | 'lg' }) {
           <ShuffleIcon size={iconSize} />
         </button>
       </Tooltip>
-      <Tooltip label={previousLabel}>
-        <button type="button" className="icon-btn" data-testid="previous" aria-label={previousLabel} onClick={() => player.previous()}>
-          <PreviousIcon size={iconSize + 2} />
-        </button>
-      </Tooltip>
+      <PreviousTrackButton size={iconSize + 2} />
       <PlayPauseButton testid={size === 'lg' ? 'play-pause-lg' : 'play-pause'} size={size} />
-      <Tooltip label={nextLabel}>
-        <button type="button" className="icon-btn" data-testid="next" aria-label={nextLabel} onClick={() => player.next()}>
-          <NextIcon size={iconSize + 2} />
-        </button>
-      </Tooltip>
+      <NextTrackButton size={iconSize + 2} />
       <Tooltip label={repeatLabel}>
         <button
           type="button"
