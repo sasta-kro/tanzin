@@ -251,6 +251,30 @@ describe('seek bar scrub commits', () => {
     bar.unmount();
   });
 
+  it.each([
+    ['pointerdown', 'pointerup'],
+    ['touchstart', 'touchend'],
+  ])('does not transfer a held %s gesture to the next entry', (start, release) => {
+    playingState();
+    const bar = mountBar();
+    fire(bar.input, start);
+    scrubTo(bar.input, 30000);
+    act(() => {
+      playerStore.setState({ queue: queueWithEntry(nextEntry), positionMs: 1000, durationMs: 81000 });
+    });
+    scrubTo(bar.input, 43000);
+    fire(bar.input, release);
+    expect(playerActions.seekMs).not.toHaveBeenCalled();
+    expect(bar.input.value).toBe('1000');
+
+    fire(bar.input, start);
+    scrubTo(bar.input, 45000);
+    fire(bar.input, release);
+    expect(playerActions.seekMs).toHaveBeenCalledOnce();
+    expect(playerActions.seekMs).toHaveBeenCalledWith(45000);
+    bar.unmount();
+  });
+
   it('drops a pending seek when the queue empties mid-drag', () => {
     playingState();
     const bar = mountBar();

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { player } from '../player/controller';
 import { playerStore } from '../player/store';
@@ -74,6 +74,7 @@ export function SeekBar({
   const durationMs = playerStore((state) => state.durationMs);
   const entryUid = playerStore((state) => currentEntry(state.queue)?.uid ?? null);
   const [scrub, setScrub] = useState<{ uid: string | null; ms: number } | null>(null);
+  const gestureUid = useRef<string | null | undefined>(undefined);
 
   // A scrub from a superseded entry is never shown either: the value snaps
   // back to the live position the moment the entry changes.
@@ -82,17 +83,25 @@ export function SeekBar({
   const max = Math.max(durationMs, 1);
   const fill = `${Math.min(100, (value / max) * 100)}%`;
 
-  const commitScrub = () => {
-    if (scrub == null) return;
+  const beginScrub = () => {
+    // A touch produces both pointer and touch events. Keep the first entry
+    // for the entire gesture, including movement after a track change.
+    if (gestureUid.current === undefined) {
+      gestureUid.current = currentEntry(playerStore.getState().queue)?.uid ?? null;
+    }
+  };
+  const cancelScrub = () => {
+    gestureUid.current = undefined;
     setScrub(null);
+  };
+  const commitScrub = () => {
+    cancelScrub();
+    if (scrub == null) return;
     // The live entry is read at release: a store update can land between
     // the last render and this event, still inside the same drag.
     const liveUid = currentEntry(playerStore.getState().queue)?.uid ?? null;
     if (scrub.uid !== liveUid) return;
     player.seekMs(scrub.ms);
-  };
-  const cancelScrub = () => {
-    setScrub(null);
   };
 
   return (
@@ -111,7 +120,12 @@ export function SeekBar({
         aria-label={t('controls.seek')}
         aria-valuetext={t('controls.seekValue', { current: spokenTime(value), total: spokenTime(durationMs) })}
         style={{ ['--fill' as string]: fill }}
-        onChange={(event) => setScrub({ uid: entryUid, ms: Number(event.target.value) })}
+        onPointerDown={beginScrub}
+        onTouchStart={beginScrub}
+        onChange={(event) => {
+          const uid = gestureUid.current === undefined ? entryUid : gestureUid.current;
+          setScrub({ uid, ms: Number(event.target.value) });
+        }}
         onPointerUp={commitScrub}
         onPointerCancel={cancelScrub}
         onKeyUp={(event) => {
