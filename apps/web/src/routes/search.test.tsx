@@ -347,6 +347,18 @@ describe('search page', () => {
     expect(field?.hasAttribute('autofocus')).toBe(false);
   });
 
+  it('shows the start page immediately when the field is cleared or only contains whitespace', async () => {
+    const container = await renderPage('evening');
+    expect(container.querySelector('[data-testid="search-filters"]')).not.toBeNull();
+    await type(container, '   ');
+    expect(container.querySelector('[data-testid="search-start"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="search-filters"]')).toBeNull();
+
+    await type(container, '');
+    expect(container.querySelector('[data-testid="search-start"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="search-filters"]')).toBeNull();
+  });
+
   it('records a track selection only when the row title opens', async () => {
     const container = await renderPage('evening');
     await click(container, '[data-testid="track-row-title"]');

@@ -65,6 +65,7 @@ export function SearchPage({
   const [draft, setDraft] = useState<{ baseQuery: string; text: string } | null>(null);
   const draftText = draft?.baseQuery === initialQuery ? draft.text : null;
   const text = draftText ?? initialQuery;
+  const showStartPage = text.trim().length === 0;
   const typingCommit = useRef<{
     accountId: string;
     query: string;
@@ -152,8 +153,8 @@ export function SearchPage({
 
   // The personal start-page sections only read while the field is blank; a
   // committed query keeps the page on results and pauses the reads.
-  const history = useInfiniteQuery({ ...historyPagesQuery(), enabled: text.length === 0 });
-  const liked = useQuery({ ...likedTracksQuery(), enabled: text.length === 0 });
+  const history = useInfiniteQuery({ ...historyPagesQuery(), enabled: showStartPage });
+  const liked = useQuery({ ...likedTracksQuery(), enabled: showStartPage });
   const recentPlayedTracks = useMemo(() => {
     const seen = new Set<string>();
     const distinct: Track[] = [];
@@ -301,7 +302,7 @@ export function SearchPage({
         />
       </div>
 
-      {text.length === 0 ? (
+      {showStartPage ? (
         <div className="space-y-8" data-testid="search-start">
           {recents.length > 0 ? (
             <section aria-label={t('search.recentSearches')} data-testid="recent-searches" className="max-w-2xl">
@@ -410,7 +411,7 @@ export function SearchPage({
           ) : likedSlice.length > 0 ? (
             <section aria-label={t('liked.title')} data-testid="search-liked">
               <SectionHeader title={t('liked.title')} />
-              <TrackList tracks={likedSlice} context={{ label: t('liked.title') }} showAlbumColumn />
+              <TrackList tracks={likedSlice} context={{ label: t('liked.title') }} showAlbumColumn showIndex={false} />
             </section>
           ) : null}
 
@@ -425,7 +426,7 @@ export function SearchPage({
         </div>
       ) : null}
 
-      {query.length === 0 ? null : (
+      {showStartPage || query.length === 0 ? null : (
         <>
           <div className="flex flex-wrap gap-2" role="group" aria-label={t('search.filterLabel')} data-testid="search-filters">
             <button
