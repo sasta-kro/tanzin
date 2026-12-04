@@ -112,7 +112,7 @@ jobs:
           set +a
           mkdir -p "$TANZIN_MUSIC_DIR"
           docker compose -f compose.prod.yml config >/tmp/tanzin-ci-compose.yaml
-          grep -q 'tanzin-prod-api' /tmp/tanzin-ci-compose.yaml
+          grep -q 'tanzin-api' /tmp/tanzin-ci-compose.yaml
           echo "resolved services:"
           docker compose -f compose.prod.yml config --services
       - name: Compose fails closed without secrets
@@ -150,14 +150,14 @@ jobs:
         run: |
           docker build --platform linux/amd64 \
             --build-arg TANZIN_SERVICE_VERSION="${GITHUB_SHA::12}" \
-            -t tanzin-prod-api:ci services/api
+            -t tanzin-api:ci services/api
       - name: Build web/Nginx image for linux/amd64
         run: |
           docker build --platform linux/amd64 --target production \
-            -f apps/web/Dockerfile -t tanzin-prod-nginx:ci .
+            -f apps/web/Dockerfile -t tanzin-web:ci .
       - name: Built API fails closed without configuration
         run: |
-          out=$(docker run --rm tanzin-prod-api:ci 2>&1 || true)
+          out=$(docker run --rm tanzin-api:ci 2>&1 || true)
           echo "$out" | grep -q 'startup failed'
 
   integration:

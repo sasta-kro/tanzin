@@ -16,7 +16,7 @@
 # the operator notes) so a container restart never rewrites labels across a
 # whole disk. The preflight script checks the context.
 
-name: tanzin-prod
+name: tanzin
 
 x-logging: &default-logging
   driver: json-file
@@ -29,15 +29,17 @@ x-deploy-defaults: &deploy-defaults
     condition: unless-stopped
 
 services:
-  nginx:
+  web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
       target: production
-    image: tanzin-prod-nginx:latest
+    image: tanzin-web:latest
     networks:
       edge:
         ipv4_address: 172.30.0.10
+        # Compatibility with the existing Cloudflare origin hostname.
+        aliases: [nginx]
     depends_on:
       api:
         condition: service_healthy
@@ -63,7 +65,7 @@ services:
       args:
         # Baked into the binary so traces and /metrics identify the release.
         TANZIN_SERVICE_VERSION: ${TANZIN_RELEASE_VERSION:-dev}
-    image: tanzin-prod-api:latest
+    image: tanzin-api:latest
     environment:
       TANZIN_LISTEN_ADDR: ":8080"
       # The URL carries the database password and comes from the mounted
@@ -194,10 +196,17 @@ services:
     # The tunnel token never enters the environment or the command line: it
     # is read from the mounted secret file. Flag placement matters:
     # --metrics and --no-autoupdate belong to the parent `tunnel` command,
-    # --token-file to the `run` subcommand; either flag on the other level
-    # aborts with "flag provided but not defined" and the stack stays
-    # private (fail closed).
-    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run", "--token-file", "/run/secrets/tunnel_token"]
+    # --token-file and --url to the `run` subcommand; either flag on the
+    # other level aborts with "flag provided but not defined" and the stack
+    # stays private (fail closed).
+    #
+    # --url is the single-origin catch-all for a token-run (remotely
+    # managed) tunnel until ingress rules are pushed from Cloudflare; any
+    # remote configuration replaces it wholesale. Tanzin routes one
+    # hostname (the same-account CNAME for TANZIN_PUBLIC_ORIGIN pointing
+    # at <tunnel-id>.cfargotunnel.com), so the catch-all forwards that
+    # hostname to web on the shared `edge` network.
+    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run", "--token-file", "/run/secrets/tunnel_token", "--url", "http://web:8080"]
     secrets:
       - tunnel_token
     networks:

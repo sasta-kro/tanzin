@@ -78,12 +78,12 @@ service_containers() {
 # state already drifted from the intended single-instance pair. Plain
 # while-read keeps this runnable on bash 3.2.
 API_COUNT=0
-NGINX_COUNT=0
+WEB_COUNT=0
 API_CID=""
-NGINX_CID=""
+WEB_CID=""
 load_running_pair() {
-    local line api_containers nginx_containers
-    if ! api_containers=$(service_containers api) || ! nginx_containers=$(service_containers nginx); then
+    local line api_containers web_containers
+    if ! api_containers=$(service_containers api) || ! web_containers=$(service_containers web); then
         echo "FAIL: unable to inspect Compose service state; deployment stopped." >&2
         exit 1
     fi
@@ -93,19 +93,19 @@ load_running_pair() {
         API_COUNT=$((API_COUNT + 1))
         API_CID="$line"
     done <<< "$api_containers"
-    NGINX_COUNT=0; NGINX_CID=""
+    WEB_COUNT=0; WEB_CID=""
     while IFS= read -r line; do
         [ -n "$line" ] || continue
-        NGINX_COUNT=$((NGINX_COUNT + 1))
-        NGINX_CID="$line"
-    done <<< "$nginx_containers"
-    if [ "$API_COUNT" -gt 1 ] || [ "$NGINX_COUNT" -gt 1 ]; then
-        echo "FAIL: ambiguous running state: api=$API_COUNT nginx=$NGINX_COUNT containers." >&2
+        WEB_COUNT=$((WEB_COUNT + 1))
+        WEB_CID="$line"
+    done <<< "$web_containers"
+    if [ "$API_COUNT" -gt 1 ] || [ "$WEB_COUNT" -gt 1 ]; then
+        echo "FAIL: ambiguous running state: api=$API_COUNT nginx=$WEB_COUNT containers." >&2
         echo "      Exactly one container per service is required; inspect with: ${COMPOSE[*]} ps" >&2
         exit 1
     fi
-    if [ "$API_COUNT" -ne "$NGINX_COUNT" ]; then
-        echo "FAIL: partial running pair: api=$API_COUNT nginx=$NGINX_COUNT containers." >&2
+    if [ "$API_COUNT" -ne "$WEB_COUNT" ]; then
+        echo "FAIL: partial running pair: api=$API_COUNT nginx=$WEB_COUNT containers." >&2
         echo "      A snapshot of a half-running stack cannot protect a rollback; bring the" >&2
         echo "      stack to a consistent state first." >&2
         exit 1
@@ -116,20 +116,20 @@ load_running_pair() {
 # images with rollback tags, and prints ONLY the file path on stdout (all
 # logging goes to stderr).
 snapshot() {
-    local api_image nginx_image file pending
+    local api_image web_image file pending
     api_image=$(docker inspect -f '{{.Image}}' "$API_CID") || return 1
-    nginx_image=$(docker inspect -f '{{.Image}}' "$NGINX_CID") || return 1
-    [ -n "$api_image" ] && [ -n "$nginx_image" ] || return 1
+    web_image=$(docker inspect -f '{{.Image}}' "$WEB_CID") || return 1
+    [ -n "$api_image" ] && [ -n "$web_image" ] || return 1
     file="$STATE_DIR/deploy-$(date -u +%Y%m%d-%H%M%S)-$$.txt"
     pending=$(mktemp "$STATE_DIR/.snapshot.XXXXXX") || return 1
     if ! {
         echo "# tanzin deploy snapshot $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        echo "tanzin-prod-api ${api_image:-missing}"
-        echo "tanzin-prod-nginx ${nginx_image:-missing}"
+        echo "tanzin-api ${api_image:-missing}"
+        echo "tanzin-web ${web_image:-missing}"
         echo "deployment_checkout $(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
     } > "$pending" ||
-        ! docker tag "$api_image" tanzin-prod-api:rollback >/dev/null ||
-        ! docker tag "$nginx_image" tanzin-prod-nginx:rollback >/dev/null ||
+        ! docker tag "$api_image" tanzin-api:rollback >/dev/null ||
+        ! docker tag "$web_image" tanzin-web:rollback >/dev/null ||
         ! mv "$pending" "$file"; then
         rm -f -- "$pending"
         return 1
@@ -179,7 +179,7 @@ wait_healthy() {
     local deadline=$((SECONDS + 180))
     while [ $SECONDS -lt $deadline ]; do
         if "${COMPOSE[@]}" exec -T api wget -q -O /dev/null http://127.0.0.1:8080/readyz 2>/dev/null &&
-            "${COMPOSE[@]}" exec -T nginx wget -q -O /dev/null http://127.0.0.1:8080/ 2>/dev/null; then
+            "${COMPOSE[@]}" exec -T web wget -q -O /dev/null http://127.0.0.1:8080/ 2>/dev/null; then
             echo "    readyz and web entry point ok"
             return 0
         fi
@@ -240,26 +240,26 @@ case "$COMMAND" in
             exit 1
         fi
         echo "==> rolling back to $LATEST_SNAP"
-        API_ID=$(awk '$1=="tanzin-prod-api"{print $2}' "$LATEST_SNAP")
-        NGINX_ID=$(awk '$1=="tanzin-prod-nginx"{print $2}' "$LATEST_SNAP")
-        if [ -z "$API_ID" ] || [ "$API_ID" = "missing" ] || [ -z "$NGINX_ID" ] || [ "$NGINX_ID" = "missing" ]; then
+        API_ID=$(awk '$1=="tanzin-api" || $1=="tanzin-prod-api"{print $2}' "$LATEST_SNAP")
+        WEB_ID=$(awk '$1=="tanzin-web" || $1=="tanzin-prod-nginx"{print $2}' "$LATEST_SNAP")
+        if [ -z "$API_ID" ] || [ "$API_ID" = "missing" ] || [ -z "$WEB_ID" ] || [ "$WEB_ID" = "missing" ]; then
             echo "FAIL: the snapshot does not record a complete image pair; refusing to roll back a half-known state" >&2
             exit 1
         fi
         # Validate BOTH images before touching any tag: a half rollback
         # would pair an old api with a new nginx and prove nothing.
-        for id in "$API_ID" "$NGINX_ID"; do
+        for id in "$API_ID" "$WEB_ID"; do
             if ! docker image inspect "$id" >/dev/null 2>&1; then
                 echo "FAIL: image $id from the snapshot no longer exists locally." >&2
                 echo "      No tag was changed. Recover the exact image from retained storage" >&2
                 echo "      or use pre-upgrade database recovery. The rollback tags" >&2
-                echo "      tanzin-prod-api:rollback / tanzin-prod-nginx:rollback protect the pair" >&2
+                echo "      tanzin-api:rollback / tanzin-web:rollback protect the pair" >&2
                 echo "      while they are kept." >&2
                 exit 1
             fi
         done
-        docker tag "$API_ID" tanzin-prod-api:latest
-        docker tag "$NGINX_ID" tanzin-prod-nginx:latest
+        docker tag "$API_ID" tanzin-api:latest
+        docker tag "$WEB_ID" tanzin-web:latest
         echo "    image pair restored to the snapshotted identifiers"
         "${COMPOSE[@]}" up -d --no-build
         if ! wait_healthy; then
