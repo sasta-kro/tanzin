@@ -202,19 +202,6 @@ export function ErrorIcon({ size, className }: IconProps) {
   );
 }
 
-// Provisional music note used across both palettes.
-export function BrandGlyph({ size = 26, className }: IconProps) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden>
-      <rect width="64" height="64" rx="20" fill="var(--chrome-progress)" />
-      <g stroke="var(--on-primary)" strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round" fill="none">
-        <path d="M32 21v22M32 21l11 4" />
-      </g>
-      <circle cx="26" cy="43" r="7.5" fill="var(--on-primary)" />
-    </svg>
-  );
-}
-
 export function HeartIcon({ size, className, filled = false }: IconProps & { filled?: boolean }) {
   return (
     <svg {...base(size, className)} fill={filled ? 'currentColor' : 'none'}>

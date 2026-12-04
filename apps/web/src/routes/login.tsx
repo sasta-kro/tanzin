@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { signIn } from '../session/session';
-import { BrandGlyph } from '../components/icons';
+import { BrandLogo } from '../components/Brand';
 import { LanguageSelect } from '../i18n/LanguagePicker';
 
 const REASON_KEYS: Record<string, string> = {
@@ -25,9 +25,8 @@ export function LoginPage({ reason }: { reason?: string }) {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm">
-        <div className="mb-8 flex flex-col items-center gap-3">
-          <BrandGlyph size={44} />
-          <p className="wordmark text-3xl text-paper">Tanzin</p>
+        <div className="mb-8 flex justify-center">
+          <BrandLogo />
         </div>
         <div className="panel p-6">
           <h1 className="display mb-1 text-xl text-paper">{t('login.heading')}</h1>

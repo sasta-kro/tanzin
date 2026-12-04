@@ -35,6 +35,8 @@
   --hero-tint: #fad7cf82;
   --hero-ink: #332129;
   --shadow: #3d21381d;
+  --brand-symbol: url('/brand/symbol-light.png');
+  --brand-logo: url('/brand/logo-light.png');
   color-scheme: light;
 }
 
@@ -103,6 +105,8 @@
   --hero-tint: #f791b126;
   --hero-ink: #fff8f0;
   --shadow: #0d071c40;
+  --brand-symbol: url('/brand/symbol-dark.png');
+  --brand-logo: url('/brand/logo-dark.png');
   color-scheme: dark;
 }
 

@@ -167,6 +167,25 @@ body {
 }
 
 /* --------------------------------------------------------------------------
+ * Brand
+ * ------------------------------------------------------------------------ */
+
+/* Figma exports. The image variables live in theme.css and follow the mode. */
+.brand-symbol {
+  display: inline-block;
+  flex: none;
+  background: var(--brand-symbol) center / contain no-repeat;
+}
+
+.brand-logo {
+  display: inline-block;
+  width: 11rem;
+  max-width: 100%;
+  aspect-ratio: 224 / 210;
+  background: var(--brand-logo) center / contain no-repeat;
+}
+
+/* --------------------------------------------------------------------------
  * Surfaces
  * ------------------------------------------------------------------------ */
 

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { redeemAccountInvitation } from '../session/session';
-import { BrandGlyph } from '../components/icons';
+import { BrandLogo, BrandSymbol } from '../components/Brand';
 import { LanguageSelect } from '../i18n/LanguagePicker';
 
 // Invitation redemption. The token is typed or pasted, lives only in this
@@ -22,7 +22,7 @@ export function RedeemPage() {
       <div className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
         <div className="w-full max-w-sm panel p-6 text-center">
           <div className="mb-4 flex justify-center">
-            <BrandGlyph size={40} />
+            <BrandSymbol size={40} />
           </div>
           <h1 className="display text-xl text-paper">{t('redeem.successTitle')}</h1>
           <p className="mt-2 text-sm text-paper-dim" data-testid="redeem-success">
@@ -39,9 +39,8 @@ export function RedeemPage() {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm">
-        <div className="mb-8 flex flex-col items-center gap-3">
-          <BrandGlyph size={44} />
-          <p className="wordmark text-3xl text-paper">Tanzin</p>
+        <div className="mb-8 flex justify-center">
+          <BrandLogo />
         </div>
         <div className="panel p-6">
           <h1 className="display mb-1 text-xl text-paper">{t('redeem.heading')}</h1>

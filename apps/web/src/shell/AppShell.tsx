@@ -8,7 +8,6 @@ import { meQuery, playlistListQuery } from '../api/queries';
 import { consumeIntentionalSignOut, useSignOut } from '../session/session';
 import { useGlobalPlaybackKeys } from './playbackKeys';
 import {
-  BrandGlyph,
   ChevronsLeftIcon,
   ChevronsRightIcon,
   HeartIcon,
@@ -19,6 +18,7 @@ import {
   SearchIcon,
   ShieldIcon,
 } from '../components/icons';
+import { BrandSymbol } from '../components/Brand';
 import { PlayerBar } from '../components/PlayerBar';
 import { Tooltip } from '../components/Tooltip';
 import { TabPlaybackDialog } from '../components/TabPlaybackDialog';
@@ -143,7 +143,7 @@ function Sidebar({
       data-collapsed={collapsed ? 'true' : 'false'}
     >
       <Link to="/" className="shell-brand" aria-label="Tanzin">
-        <BrandGlyph size={34} />
+        <BrandSymbol size={34} />
         <span className="sidebar-label wordmark">Tanzin</span>
       </Link>
       <nav className="flex flex-col gap-1" aria-label={t('nav.catalogRegion')}>
@@ -296,7 +296,7 @@ function ListeningHeader({ pathname }: { pathname: string }) {
   return (
     <header className="listening-header">
       <Link to="/" className="shell-brand md:hidden">
-        <BrandGlyph size={30} />
+        <BrandSymbol size={30} />
         <span className="wordmark">Tanzin</span>
       </Link>
       <button type="button"

@@ -40,7 +40,12 @@
   text-align: left;
 }
 
-.listening-sidebar > .shell-brand > svg,
+/* The sidebar uses dark chrome in both appearance modes. */
+.listening-sidebar {
+  --brand-symbol: url('/brand/symbol-dark.png');
+}
+
+.listening-sidebar > .shell-brand > .brand-symbol,
 .sidebar-link > svg,
 .shell-tool > svg {
   grid-column: 1;
